@@ -2,11 +2,11 @@
 
 ## 1. Resumo
 
-O projeto pretende criar uma **plataforma pessoal de desenvolvimento de software**, começando como uma IDE Java com interface própria e evoluindo, ao longo do tempo, para um ambiente extensível que reúna edição, execução, ferramentas de desenvolvimento, infraestrutura, colaboração e recursos de inteligência artificial.
+O projeto pretende criar uma **plataforma de desenvolvimento de software**, começando como uma IDE Java com interface própria e evoluindo, ao longo do tempo, para um ambiente extensível que reúna edição, execução, ferramentas de desenvolvimento, infraestrutura, colaboração e recursos de inteligência artificial.
 
-A intenção não é reimplementar todos os compiladores, depuradores ou ferramentas existentes. A plataforma deverá aproveitar motores maduros — inicialmente o ecossistema Eclipse JDT para Java — e construir uma experiência de usuário e uma camada de orquestração próprias.
+A intenção não é reimplementar todos os compiladores, depuradores ou ferramentas existentes. A plataforma deverá aproveitar motores maduros, inicialmente o ecossistema Eclipse JDT para Java, e construir uma experiência de usuário e uma camada de orquestração próprias.
 
-O produto será desenvolvido para uso pessoal prolongado, com prioridade para manutenção, extensibilidade, controle da experiência e independência de fornecedores.
+O produto será desenvolvido para uso prolongado, com prioridade para manutenção, extensibilidade, controle da experiência e independência de fornecedores.
 
 ## 2. Problema que motiva o projeto
 
@@ -18,7 +18,7 @@ As IDEs e editores existentes não atendem integralmente à experiência desejad
 - O ambiente deverá evoluir para reunir ferramentas que hoje ficam espalhadas entre IDE, navegador, cliente SQL, Git, Docker e ferramentas de IA.
 - O produto deve permitir incorporar novas linguagens e stacks sem reconstruir a plataforma.
 
-## 3. Visão de longo prazo
+ ## 3. Visão de longo prazo
 
 Uma aplicação desktop modular, local-first e multilíngue, com:
 
@@ -54,7 +54,7 @@ Essa condição permite priorizar:
 - Evolução incremental.
 - Decisões pragmáticas, desde que não criem limitações arquiteturais desnecessárias.
 
-## 6. O que o produto não é (neste momento)
+## 6. O que o produto não é
 
 - Não é uma nova implementação de compilador Java.
 - Não é um fork obrigatório do Eclipse.
