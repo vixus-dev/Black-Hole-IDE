@@ -1,0 +1,150 @@
+# Módulos futuros
+
+Este documento organiza módulos desejados depois do MVP. A ordem não é definitiva.
+
+## 1. Database Manager
+**Objetivo:** administrar conexões, explorar bancos e executar SQL dentro da IDE.
+
+Capacidades:
+- Providers/drivers de banco.
+- Perfis de conexão por ambiente.
+- Armazenamento seguro de credenciais.
+- Schema explorer.
+- Editor SQL.
+- Autocomplete contextual.
+- Result grids.
+- Histórico e exportação.
+- Transações e controle de permissões.
+
+Candidato inicial: JDBC. Não assumir JDBC como única abstração para sempre.
+
+## 2. API Client
+**Objetivo:** testar e documentar chamadas HTTP sem sair do workspace.
+
+Capacidades:
+- Métodos HTTP, URL, headers, query e body.
+- Autenticação.
+- Variáveis e ambientes.
+- Coleções.
+- Histórico.
+- Resposta formatada.
+- Status, headers e duração.
+- Scripts/encadeamento quando necessário.
+- Integração com arquivos e documentação do projeto.
+
+## 3. Browser / Web Preview
+**Objetivo:** oferecer preview local e ferramentas de desenvolvimento web.
+
+Capacidades:
+- Servidor local.
+- Live reload.
+- Preview em painéis/abas.
+- Várias aplicações simultâneas.
+- Console e inspeção.
+- Integração com tarefas Node.
+- Possível suporte a WebView2 no Windows e alternativas conforme plataforma.
+
+Não construir motor de navegador próprio.
+
+## 4. Git Manager
+**Objetivo:** fornecer controle de versão visual integrado.
+
+Capacidades:
+- Status, stage e unstage.
+- Diff.
+- Commit.
+- Branches.
+- Histórico gráfico.
+- Merge/rebase.
+- Conflitos.
+- Remotes.
+- Blame.
+- Integração com serviços de hospedagem.
+
+Candidatos: Git CLI inicialmente; avaliar libgit2 ou outra biblioteca se trouxer benefício.
+
+## 5. Docker / Container Manager
+**Objetivo:** administrar containers relacionados ao desenvolvimento.
+
+Capacidades:
+- Containers, imagens, volumes e redes.
+- Logs.
+- Start/stop/restart.
+- Exec.
+- Portas e inspeção.
+- Docker Compose.
+- Associação contextual ao workspace.
+- Provider futuro para Podman.
+
+## 6. Project Intelligence
+**Objetivo:** criar uma representação navegável e atualizada da estrutura e das relações do projeto.
+
+Capacidades:
+- Índice de arquivos e símbolos.
+- Grafo de módulos e dependências.
+- Relações entre classes, métodos e referências.
+- Pontos de entrada.
+- Fluxos e dependências relevantes.
+- Visões por linguagem.
+- Atualização incremental.
+- API de consulta para recursos e agentes de IA.
+
+A fonte de verdade deve ser o parser, language server, build system ou ferramenta apropriada. A IA pode explicar e explorar os dados, mas não deve inventar relações.
+
+## 7. Quality & Security Intelligence
+**Objetivo:** reunir resultados de testes, cobertura, análise estática e dependências.
+
+Possíveis integrações:
+- JaCoCo para cobertura Java.
+- SonarQube para qualidade/análise.
+- SpotBugs.
+- OWASP Dependency-Check.
+- Semgrep.
+- Outras ferramentas conforme linguagem.
+
+A IA pode resumir, priorizar, explicar e sugerir correções. Achados devem preservar referência à ferramenta, regra, arquivo e linha. Correções precisam ser verificadas por testes/análise.
+
+## 8. AI & Agent Platform
+**Objetivo:** disponibilizar assistentes e agentes que compreendam o workspace e executem tarefas controladas.
+
+Capacidades:
+- Provedores locais e remotos.
+- Seleção de modelo.
+- Contexto de projeto.
+- Ferramentas e tool calling.
+- Planejamento.
+- Agentes especializados.
+- Memória de projeto.
+- Histórico de decisões.
+- Avaliação de resultados.
+- Integração MCP.
+- Aprovação para ações sensíveis.
+
+### Melhoria contínua
+A evolução deverá ser baseada inicialmente em:
+- Memória persistente.
+- Feedback.
+- Avaliação de tarefas.
+- Testes de prompts e ferramentas.
+- Comparação de resultados.
+- Promoção controlada de melhorias.
+
+Não permitir autoalteração irrestrita do Core, credenciais ou políticas de segurança.
+
+## 9. Sync & Collaboration
+Separar:
+- **Settings Sync:** preferências, layouts, atalhos e extensões.
+- **Workspace Sync:** arquivos e configurações do projeto.
+- **Remote Workspace:** execução em uma máquina remota.
+- **Live Collaboration:** edição simultânea.
+
+Tecnologias CRDT/OT, como Yjs, podem ser avaliadas para edição colaborativa. Não assumir que sincronizar arquivos equivale a colaboração em tempo real.
+
+## 10. Profiler e ferramentas adicionais
+- CPU, memória e threads.
+- Análise de performance.
+- API Client.
+- Documentação e notas por projeto.
+- Scratch files.
+- Diagramas.
+- Integração com pipelines e deployment.
