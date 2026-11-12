@@ -27,12 +27,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "10-REQUISITOS.md",
+                "file": "01-visao-geral.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "10-REQUISITOS"
+              "title": "01-visao-geral"
             }
           }
         ],
@@ -57,7 +57,7 @@
               "state": {
                 "sortOrder": "alphabetical",
                 "autoReveal": false,
-                "showSearch": false,
+                "showSearch": true,
                 "searchQuery": ""
               },
               "icon": "lucide-folder-closed",
@@ -205,8 +205,11 @@
   },
   "active": "bc008de31ababf8c",
   "lastOpenFiles": [
+    "02-escopo-produto.md",
     "01-visao-geral.md",
     "10-REQUISITOS.md",
+    "09-glossario.md",
+    "03-arquitetura-conceitual.md",
     "06-modulos-futuros.md",
     "Bem-vindo.md"
   ]
