@@ -6,7 +6,7 @@ Validar a arquitetura e entregar uma IDE Java realmente utilizável, com HUD pr�
 
 O MVP deve ser pequeno o suficiente para ser concluído e amplo o suficiente para provar os fundamentos da plataforma.
 
-Direção confirmada em 2026-11-11: desktop com interface e Core nativos em Rust; abrir projetos Maven existentes e criar novos. A interface web, Java sem ferramenta de build e Gradle ficam para etapas posteriores. O [épico inicial](11-epico-0001-base-ide-java.md) aprofunda esse recorte como rascunho, ainda sem implementação ou aceite validado.
+Direção confirmada em 2026-11-11: desktop com interface e Core nativos em Rust; abrir projetos Maven existentes e criar novos. A interface web, Java sem ferramenta de build e Gradle ficam para etapas posteriores. O [épico inicial](10-epico-001-base-ide-java.md) aprofunda esse recorte como rascunho, ainda sem implementação ou aceite validado.
 
 ## 2. Escopo incluído
 

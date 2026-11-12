@@ -22,13 +22,8 @@ Sugestões ao digitar ponto são opcionais, conforme esforço de integração. S
 
 ## Salvamento automático antes do Run
 
-O usuário confirmou salvamento automático antes do Run, configurável. O valor padrão e quais arquivos serão salvos — por exemplo, os do projeto alvo da configuração — ainda não foram definidos. A configuração se refere ao acionamento de Run, sem incluir salvamento periódico.
+O usuário confirmou salvamento automático antes do Run configurável, **desativado por padrão**. Quando ativado, abrange os arquivos modificados do projeto executado. A configuração se refere ao acionamento de Run, sem incluir salvamento periódico. Fonte da decisão: resposta explícita do usuário em 2026-11-12, registrada em [INV-04](investigacoes/INV-04-salvamento-e-run.md).
 
-Com esse salvamento automático desligado e arquivos modificados, a decisão permanece **pendente entre**:
-
-1. Bloquear Run e solicitar salvamento.
-2. Oferecer escolha explícita entre salvar e executar, executar a última compilação válida disponível, ou cancelar.
-
-Nenhuma alternativa foi adotada por silêncio. “Última compilação válida” não significa usar código antigo silenciosamente. Se não houver uma versão válida disponível, essa opção não poderá ser apresentada como executável. Falha de build tampouco autoriza lançamento silencioso de versão anterior.
+Com esse salvamento automático desligado e arquivos modificados, o Run oferece escolha explícita entre **salvar e executar**, **executar a última compilação válida disponível** ou **cancelar**. “Última compilação válida” não significa usar código antigo silenciosamente. Se não houver uma versão válida disponível, essa opção não poderá ser apresentada como executável. Falha de build tampouco autoriza lançamento silencioso de versão anterior. A implementação e os cenários da matriz ainda não foram testados na IDE.
 
 Fechar documentos ou a IDE com alterações não salvas, restaurar buffers e lidar com falha de escrita exigem decisões antes de implementar esses fluxos.

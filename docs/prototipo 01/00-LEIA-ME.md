@@ -10,7 +10,7 @@ O objetivo é uma IDE desktop nativa Rust para Windows, inicialmente Java/Maven,
 2. [Arquitetura e limites dos componentes](02-arquitetura.md).
 3. [Workspace, projetos e editor](03-workspace-e-editor.md).
 4. [Build, execuções e console](04-execucao-e-console.md).
-5. [Épico e critérios de aceite](05-epico-0001.md).
+5. [Épico e critérios de aceite](05-epico-001.md).
 6. [Decisões confirmadas e pendências](06-decisoes-e-pendencias.md).
 
 ## Como interpretar
@@ -20,6 +20,10 @@ O objetivo é uma IDE desktop nativa Rust para Windows, inicialmente Java/Maven,
 - **Pendente:** escolha sem resposta que afeta parte do comportamento ou da implementação.
 - **Opcional:** capacidade que pode ser adiada sem reprovar o recorte principal.
 
-O [epico-0001](05-epico-0001.md) preserva a identidade do [rascunho anterior](../ideias%20IDE/11-epico-0001-base-ide-java.md). Este pacote é a fonte principal do planejamento do Protótipo 01; o documento anterior permanece como histórico, sem backlog concorrente. A divisão por áreas ainda não foi confirmada, portanto o épico usa marcos técnicos, sem issues formais.
+O épico atual é [epico-001](05-epico-001.md), ligado ao [rascunho anterior](../ideias%20IDE/10-epico-001-base-ide-java.md); registros históricos anteriores usam `epico-0001`. Este pacote é a fonte principal do planejamento do Protótipo 01; o documento anterior permanece como histórico, sem backlog concorrente. A divisão por áreas ainda não foi confirmada, portanto o épico usa marcos técnicos, sem issues formais.
 
 As decisões vêm da conversa de planejamento com Nexus, consolidada em 2026-11-12. Paulo registrou o pacote a partir desse contrato. As fontes técnicas citadas dão contexto às propostas; não comprovam a integração da IDE. A criação da branch será feita pelo usuário posteriormente; nenhuma branch, publicação ou commit faz parte desta entrega.
+
+## Anotações para outra conversa
+
+Usar [iniciar outra conversa](investigacoes/00-INICIAR-OUTRA-CONVERSA.md), seguir o [roteiro INV-01 a INV-05](investigacoes/01-roteiro-das-investigacoes.md) e registrar [resultados e resumo de retorno](investigacoes/02-resultados.md). As notas foram preparadas em 2026-11-12; todas as investigações estão não iniciadas, sem PoCs executadas.

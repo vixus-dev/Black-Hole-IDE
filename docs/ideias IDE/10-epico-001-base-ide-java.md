@@ -1,6 +1,6 @@
 # I. Primeiro ciclo Java Maven na IDE nativa Rust
 
-> **Registro histórico de 2026-11-11.** O planejamento canônico de `epico-001` está agora em [docs/prototipo 01/05-epico-001.md](../prototipo%2001/05-epico-0001.md), consolidado em 2026-11-12 como rascunho para revisão. Consulte a [ordem de leitura](../prototipo%2001/00-LEIA-ME.md). O conteúdo abaixo foi preservado como histórico; seus critérios foram refinados no documento novo, sem duplicar o épico ou criar outro backlog.
+> **Registro histórico de 2026-11-11.** O planejamento canônico de `epico-001` está agora em [docs/prototipo 01/05-epico-001.md](../prototipo%2001/05-epico-001.md), consolidado em 2026-11-12 como rascunho para revisão. Consulte a [ordem de leitura](../prototipo%2001/00-LEIA-ME.md). O conteúdo abaixo foi preservado como histórico; seus critérios foram refinados no documento novo, sem duplicar o épico ou criar outro backlog.
 
 - **ID:** `epico-001`.
 - **Estado:** em elaboração; planejamento local, sem implementação.

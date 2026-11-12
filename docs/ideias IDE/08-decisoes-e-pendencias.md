@@ -93,6 +93,6 @@ Esse formato pode evoluir para Architecture Decision Records (ADRs).
 - Abrir projetos Maven existentes e criar novos são os dois fluxos iniciais confirmados. Java sem ferramenta de build e Gradle ficam para depois.
 - Para novos projetos, o usuário confirmou uma aplicação Java com `main` e estrutura Maven padrão; não um criador Spring Boot. Os campos e o método de geração ainda serão detalhados.
 - O usuário reafirmou Eclipse como motor Java. O JDT LS permanece a base de linguagem/modelo de projeto; a JVM da aplicação tem ciclo de vida separado. A integração exata de build/run com serviços/extensões Eclipse e Maven continua aberta.
-- O planejamento está no [epico-0001](11-epico-0001-base-ide-java.md), em elaboração e sem publicação externa. Seus critérios e recortes adicionais são propostas, não aceite concluído.
+- O planejamento está no [epico-0001](10-epico-001-base-ide-java.md), em elaboração e sem publicação externa. Seus critérios e recortes adicionais são propostas, não aceite concluído.
 
 As anotações de `10-REQUISITOS.md` foram preservadas. A expressão ali usada, “JDT Language Server para execução de java”, deverá ser aprofundada pela definição da ponte de build/run; a conexão LSP sozinha não especifica esse fluxo.

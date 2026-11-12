@@ -14,7 +14,7 @@ Abrir um workspace com projetos Maven independentes, editar Java, criar uma apli
 | Projetos | Maven independentes, cada um com seu `pom.xml`; abertura de existentes e criação de novos |
 | Novo projeto | Aplicação Java com `main` e estrutura Maven padrão |
 | Editor | Árvore lateral, edição, salvamento e indicação de erros |
-| Salvamento | Salvamento automático antes do Run, configurável; padrão, alcance dos arquivos e política quando desligado com alterações não salvas pendentes |
+| Salvamento | Salvamento automático antes do Run configurável, desativado por padrão; quando ligado, salva arquivos modificados do projeto executado. Quando desligado com alterações não salvas, oferece salvar e executar, última compilação válida disponível ou cancelar |
 | Execução | Várias JVMs coexistentes, inclusive instâncias do mesmo projeto com versões diferentes |
 | Lançamento | Uma inicialização por vez; aplicações já iniciadas continuam executando |
 | Console | Abas por execução, stdout/stderr e entrada de linhas enviadas por Enter |
