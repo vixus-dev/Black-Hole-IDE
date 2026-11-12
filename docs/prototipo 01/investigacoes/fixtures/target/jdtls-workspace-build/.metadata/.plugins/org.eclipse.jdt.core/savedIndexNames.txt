@@ -1,0 +1,5 @@
+INDEX VERSION 1.134+C:\Users\vixus\Desktop\Black-Hole-IDE\docs\prototipo 01\investigacoes\fixtures\target\jdtls-workspace-build\.metadata\.plugins\org.eclipse.jdt.core
+3785753399.index
+1359860286.index
+1865797976.index
+1405905581.index
