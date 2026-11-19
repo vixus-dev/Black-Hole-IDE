@@ -309,14 +309,23 @@ pub(in crate::app) fn file_icon_for_name(name: &str) -> (Icon, Color32) {
         .to_ascii_lowercase();
     match ext.as_str() {
         "java" => (Icon::FileJava, Color32::from_rgb(106, 168, 255)),
-        "xml" => (Icon::FileXml, Color32::from_rgb(242, 158, 56)),
+        "xml" | "html" | "htm" => (Icon::FileXml, Color32::from_rgb(242, 158, 56)),
         "json" => (Icon::FileJson, Color32::from_rgb(240, 204, 102)),
         "md" | "markdown" => (Icon::FileMarkdown, Color32::from_rgb(122, 198, 245)),
         "toml" | "yaml" | "yml" | "properties" | "ini" => {
             (Icon::FileConfig, Color32::from_rgb(176, 152, 240))
         }
         "zip" | "jar" => (Icon::Archive, WARNING),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "svg" => {
+            (Icon::FileImage, Color32::from_rgb(138, 212, 184))
+        }
         "rs" => (Icon::Code, Color32::from_rgb(235, 134, 92)),
+        "py" => (Icon::Code, Color32::from_rgb(95, 179, 238)),
+        "js" | "jsx" => (Icon::Code, Color32::from_rgb(240, 204, 102)),
+        "ts" | "tsx" => (Icon::Code, Color32::from_rgb(88, 166, 255)),
+        "css" | "scss" => (Icon::Code, Color32::from_rgb(122, 198, 245)),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" => (Icon::Code, Color32::from_rgb(120, 175, 245)),
+        "sh" | "ps1" | "bat" | "cmd" => (Icon::Console, Color32::from_rgb(148, 215, 176)),
         _ => (Icon::File, SECONDARY),
     }
 }

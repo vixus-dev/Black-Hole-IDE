@@ -42,6 +42,9 @@ pub enum Icon {
     FileJson,
     FileMarkdown,
     FileConfig,
+    FileImage,
+    SymbolMethod,
+    SymbolVariable,
 }
 
 /// Paints a crisp vector icon scaled proportionally to `rect`'s smallest side.
@@ -251,7 +254,14 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::JavaClass => {
             painter.circle_stroke(c, 6.8 * scale, stroke);
-            line(&[(2.4, -2.5), (-0.8, -2.5), (-2.4, -0.8), (-2.4, 0.8), (-0.8, 2.5), (2.4, 2.5)]);
+            line(&[
+                (2.4, -2.5),
+                (-0.8, -2.5),
+                (-2.4, -0.8),
+                (-2.4, 0.8),
+                (-0.8, 2.5),
+                (2.4, 2.5),
+            ]);
         }
         Icon::JavaInterface => {
             painter.circle_stroke(c, 6.8 * scale, stroke);
@@ -261,7 +271,14 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::JavaRecord => {
             painter.circle_stroke(c, 6.8 * scale, stroke);
-            line(&[(-2.2, 2.8), (-2.2, -2.8), (1.2, -2.8), (2.2, -1.6), (1.2, -0.2), (-2.2, -0.2)]);
+            line(&[
+                (-2.2, 2.8),
+                (-2.2, -2.8),
+                (1.2, -2.8),
+                (2.2, -1.6),
+                (1.2, -0.2),
+                (-2.2, -0.2),
+            ]);
             line(&[(0.2, -0.2), (2.4, 2.8)]);
         }
         Icon::JavaEnum => {
@@ -272,12 +289,7 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Trash => {
             line(&[(-6.5, -4.5), (6.5, -4.5)]);
             line(&[(-2.5, -4.5), (-2.0, -7.0), (2.0, -7.0), (2.5, -4.5)]);
-            line(&[
-                (-5.2, -4.5),
-                (-4.4, 6.8),
-                (4.4, 6.8),
-                (5.2, -4.5),
-            ]);
+            line(&[(-5.2, -4.5), (-4.4, 6.8), (4.4, 6.8), (5.2, -4.5)]);
             line(&[(-1.8, -1.8), (-1.5, 4.2)]);
             line(&[(1.8, -1.8), (1.5, 4.2)]);
         }
@@ -298,7 +310,10 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::FileJava => {
             // Vapor laranja-avermelhado inspirado na logo clássica do Java
-            let steam_stroke = Stroke::new((1.5 * scale.sqrt()).clamp(1.15, 2.1), Color32::from_rgb(232, 93, 53));
+            let steam_stroke = Stroke::new(
+                (1.5 * scale.sqrt()).clamp(1.15, 2.1),
+                Color32::from_rgb(232, 93, 53),
+            );
             let cup_stroke = Stroke::new((1.45 * scale.sqrt()).clamp(1.15, 2.0), color);
             let steam_line = |points: &[(f32, f32)]| {
                 painter.add(egui::Shape::line(
@@ -316,7 +331,13 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             steam_line(&[(-0.8, -1.2), (-2.2, -3.6), (-0.4, -5.6), (-1.0, -7.8)]);
             steam_line(&[(2.0, -1.4), (0.8, -3.4), (2.6, -5.4)]);
             // Corpo da xícara + alça + pires em azul/ciano
-            cup_line(&[(-5.0, 0.8), (3.2, 0.8), (2.2, 4.8), (-4.0, 4.8), (-5.0, 0.8)]);
+            cup_line(&[
+                (-5.0, 0.8),
+                (3.2, 0.8),
+                (2.2, 4.8),
+                (-4.0, 4.8),
+                (-5.0, 0.8),
+            ]);
             cup_line(&[(3.2, 1.3), (5.8, 1.5), (5.5, 3.6), (2.6, 4.0)]);
             cup_line(&[(-6.6, 7.0), (-2.0, 7.6), (2.8, 7.6), (6.2, 6.8)]);
         }
@@ -335,12 +356,34 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::FileJson => {
             // Chaves { }
-            line(&[(-2.2, -6.0), (-4.5, -4.8), (-4.5, -1.2), (-6.2, 0.0), (-4.5, 1.2), (-4.5, 4.8), (-2.2, 6.0)]);
-            line(&[(2.2, -6.0), (4.5, -4.8), (4.5, -1.2), (6.2, 0.0), (4.5, 1.2), (4.5, 4.8), (2.2, 6.0)]);
+            line(&[
+                (-2.2, -6.0),
+                (-4.5, -4.8),
+                (-4.5, -1.2),
+                (-6.2, 0.0),
+                (-4.5, 1.2),
+                (-4.5, 4.8),
+                (-2.2, 6.0),
+            ]);
+            line(&[
+                (2.2, -6.0),
+                (4.5, -4.8),
+                (4.5, -1.2),
+                (6.2, 0.0),
+                (4.5, 1.2),
+                (4.5, 4.8),
+                (2.2, 6.0),
+            ]);
         }
         Icon::FileMarkdown => {
             // M estilizado com seta para baixo
-            line(&[(-6.8, 4.8), (-6.8, -4.8), (-3.2, 0.5), (0.4, -4.8), (0.4, 4.8)]);
+            line(&[
+                (-6.8, 4.8),
+                (-6.8, -4.8),
+                (-3.2, 0.5),
+                (0.4, -4.8),
+                (0.4, 4.8),
+            ]);
             line(&[(4.8, -4.2), (4.8, 4.5)]);
             line(&[(2.6, 2.0), (4.8, 4.6), (7.0, 2.0)]);
         }
@@ -352,6 +395,33 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_filled(p(2.5, 0.0), (1.7 * scale).max(1.2), color);
             line(&[(-6.8, 4.0), (6.8, 4.0)]);
             painter.circle_filled(p(-1.0, 4.0), (1.7 * scale).max(1.2), color);
+        }
+        Icon::FileImage => {
+            line(&[
+                (-7.0, -5.5),
+                (7.0, -5.5),
+                (7.0, 5.5),
+                (-7.0, 5.5),
+                (-7.0, -5.5),
+            ]);
+            line(&[
+                (-6.0, 4.2),
+                (-2.0, -0.5),
+                (1.2, 2.8),
+                (3.6, 0.5),
+                (6.2, 4.2),
+            ]);
+            painter.circle_filled(p(3.5, -2.5), (1.35 * scale).max(0.9), color);
+        }
+        Icon::SymbolMethod => {
+            // Parênteses () para métodos/funções
+            line(&[(-1.8, -5.8), (-4.6, -2.8), (-4.6, 2.8), (-1.8, 5.8)]);
+            line(&[(1.8, -5.8), (4.6, -2.8), (4.6, 2.8), (1.8, 5.8)]);
+        }
+        Icon::SymbolVariable => {
+            // Caractere único 'v' para variáveis
+            line(&[(-3.8, -3.8), (0.0, 4.6), (3.8, -3.8)]);
+            line(&[(-4.8, -3.8), (-2.8, -3.8)]);
         }
     }
 }
@@ -435,7 +505,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> Response {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 35] = [
+    const ALL_ICONS: [Icon; 38] = [
         Icon::Files,
         Icon::Search,
         Icon::Console,
@@ -471,6 +541,9 @@ mod tests {
         Icon::FileJson,
         Icon::FileMarkdown,
         Icon::FileConfig,
+        Icon::FileImage,
+        Icon::SymbolMethod,
+        Icon::SymbolVariable,
     ];
 
     fn run_test_ui(
