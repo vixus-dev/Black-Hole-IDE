@@ -87,12 +87,7 @@ impl BlackHoleApp {
                     };
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(header_text)
-                                .size(11.0)
-                                .color(MUTED)
-                                .strong(),
-                        );
+                        ui.label(RichText::new(header_text).size(11.0).color(MUTED).strong());
                     });
                     draw_context_menu_separator(ui);
 
@@ -332,12 +327,7 @@ impl BlackHoleApp {
                                         "Novo Record",
                                         NewItemMockKind::Record,
                                     ),
-                                    (
-                                        Icon::JavaEnum,
-                                        ERROR,
-                                        "Novo Enum",
-                                        NewItemMockKind::Enum,
-                                    ),
+                                    (Icon::JavaEnum, ERROR, "Novo Enum", NewItemMockKind::Enum),
                                 ];
                                 for (icon, color, label_txt, kind) in java_items {
                                     if draw_context_menu_row(
@@ -425,9 +415,7 @@ impl BlackHoleApp {
                                     chosen_action = Some(MenuAction::RemoveWorkspace);
                                 }
                                 let erase_label = match target.as_ref().map(|t| t.kind) {
-                                    Some(ExplorerNodeKind::Project) => {
-                                        "Apagar projeto do disco..."
-                                    }
+                                    Some(ExplorerNodeKind::Project) => "Apagar projeto do disco...",
                                     Some(ExplorerNodeKind::Folder | ExplorerNodeKind::Package) => {
                                         "Apagar pasta do disco..."
                                     }
@@ -597,11 +585,7 @@ fn draw_context_menu_row(
             MUTED
         };
         let hint_galley = ui.fonts_mut(|f| {
-            f.layout_no_wrap(
-                hint_text.to_owned(),
-                FontId::proportional(11.0),
-                hint_color,
-            )
+            f.layout_no_wrap(hint_text.to_owned(), FontId::proportional(11.0), hint_color)
         });
         ui.painter().galley(
             egui::pos2(

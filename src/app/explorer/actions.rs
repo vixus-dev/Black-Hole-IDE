@@ -39,8 +39,10 @@ impl BlackHoleApp {
                 expand_project_defaults(&root, &mut self.explorer.expanded_nodes);
                 self.explorer.projects.push(root);
                 self.ui.explorer_open = true;
-                self.ui.notification =
-                    Some(("Projeto importado para o explorador desta sessão".into(), false));
+                self.ui.notification = Some((
+                    "Projeto importado para o explorador desta sessão".into(),
+                    false,
+                ));
             }
             Err(error) => self.failure(error),
         }
@@ -121,10 +123,7 @@ impl BlackHoleApp {
         }
     }
 
-    pub(in crate::app) fn paste_into_explorer_target(
-        &mut self,
-        target: Option<ExplorerSelection>,
-    ) {
+    pub(in crate::app) fn paste_into_explorer_target(&mut self, target: Option<ExplorerSelection>) {
         let Some(clip) = self.explorer.clipboard.clone() else {
             self.ui.notification = Some(("Nada copiado no explorador para colar".into(), false));
             return;

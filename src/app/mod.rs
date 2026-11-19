@@ -4,6 +4,7 @@ mod editor;
 mod execution;
 mod explorer;
 mod overlays_ui;
+mod palette;
 mod samples;
 mod state;
 
@@ -84,8 +85,7 @@ impl BlackHoleApp {
             self.save_document(self.editor.active, false);
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::P)) {
-            self.ui.palette_open = true;
-            self.ui.palette_focus = true;
+            self.open_palette();
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::B)) {
             self.ui.explorer_open = !self.ui.explorer_open;
@@ -122,11 +122,10 @@ impl BlackHoleApp {
         self.capture.frames += 1;
         let ready_for_screenshot = if self.exec.has_auto_run {
             let instance_ready = self.exec.active_instance.is_some_and(|id| {
-                let has_out = self
-                    .exec
-                    .runtime
-                    .instance_output(id)
-                    .is_some_and(|o| o.entries().iter().any(|e| e.stream == StreamKind::Stdout));
+                let has_out =
+                    self.exec.runtime.instance_output(id).is_some_and(|o| {
+                        o.entries().iter().any(|e| e.stream == StreamKind::Stdout)
+                    });
                 if self.exec.auto_stdin_line.is_some() {
                     matches!(
                         self.exec.runtime.instance_state(id),

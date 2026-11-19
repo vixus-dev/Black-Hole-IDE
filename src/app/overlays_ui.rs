@@ -1,105 +1,15 @@
 use super::BlackHoleApp;
-use super::explorer::tree::collect_paths;
 use super::state::PendingClose;
 use crate::{
     runtime::ProjectKey,
-    theme::{ACCENT, BORDER, CANVAS, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, TEXT, WARNING, label},
+    theme::{
+        ACCENT, BORDER, CANVAS, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, TEXT, WARNING, label,
+    },
 };
 use eframe::egui::{self, Key, RichText, Stroke, TextEdit, Vec2};
 use std::path::PathBuf;
 
 impl BlackHoleApp {
-    pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
-        if !self.ui.palette_open {
-            return;
-        }
-        let mut open = self.ui.palette_open;
-        let mut select_id = None;
-        let mut select_path = None;
-        egui::Window::new("Ir para arquivo")
-            .id(egui::Id::unique("palette"))
-            .collapsible(false)
-            .resizable(false)
-            .default_width(560.)
-            .anchor(egui::Align2::CENTER_TOP, [0., 100.])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.ui.query)
-                        .hint_text("Digite o nome de um arquivo…")
-                        .desired_width(f32::INFINITY),
-                );
-                if self.ui.palette_focus {
-                    response.request_focus();
-                    self.ui.palette_focus = false;
-                }
-                ui.add_space(6.);
-                let query = self.ui.query.to_lowercase();
-                let mut count = 0;
-                for doc in &self.editor.documents {
-                    if doc.name.to_lowercase().contains(&query) {
-                        if ui
-                            .selectable_label(
-                                false,
-                                format!(
-                                    "{}     {}",
-                                    doc.name,
-                                    if doc.path.is_none() {
-                                        "exemplo"
-                                    } else {
-                                        "aberto"
-                                    }
-                                ),
-                            )
-                            .clicked()
-                        {
-                            select_id = Some(doc.id);
-                        }
-                        count += 1;
-                    }
-                }
-                let mut files = Vec::new();
-                for root in &self.explorer.projects {
-                    collect_paths(root, &mut files);
-                }
-                for path in files
-                    .iter()
-                    .filter(|p| {
-                        p.file_name()
-                            .is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&query))
-                    })
-                    .take(30)
-                {
-                    if ui
-                        .selectable_label(false, path.display().to_string())
-                        .clicked()
-                    {
-                        select_path = Some(path.clone());
-                    }
-                    count += 1;
-                }
-                if count == 0 {
-                    label(ui, "Nenhum arquivo encontrado nesta sessão.", MUTED, 12.);
-                }
-                ui.separator();
-                label(
-                    ui,
-                    "Esc para fechar · Ctrl+O para abrir do disco",
-                    MUTED,
-                    11.,
-                );
-            });
-        self.ui.palette_open = open;
-        if let Some(id) = select_id {
-            self.editor.activate(id);
-            self.ui.palette_open = false;
-        }
-        if let Some(path) = select_path {
-            self.open_path(path);
-            self.ui.palette_open = false;
-        }
-    }
-
     pub(super) fn settings_ui(&mut self, ctx: &egui::Context) {
         if !self.ui.settings_open {
             return;
@@ -130,6 +40,22 @@ impl BlackHoleApp {
                 ui.add_space(8.);
                 ui.checkbox(&mut self.ui.explorer_open, "Mostrar explorador");
                 ui.checkbox(&mut self.ui.console_open, "Mostrar painel de console");
+                ui.add_space(12.);
+                ui.separator();
+                ui.add_space(10.);
+                label(ui, "BUSCA (CTRL+P)", MUTED, 11.);
+                ui.add_space(6.);
+                ui.checkbox(
+                    &mut self.ui.global_search,
+                    "Busca global em todos os projetos do workspace",
+                );
+                ui.label(
+                    RichText::new(
+                        "Quando desligado (padrão), Ctrl+P busca apenas no projeto do arquivo selecionado e exibe caminhos relativos.",
+                    )
+                    .size(12.)
+                    .color(SECONDARY),
+                );
                 ui.add_space(15.);
                 ui.separator();
                 ui.add_space(12.);
@@ -297,14 +223,12 @@ impl BlackHoleApp {
                 if self.commit_dirty_documents_for_run(&plan.dirty_doc_ids)
                     && let Some(active_doc) = self.editor.target_document().cloned()
                 {
-                    match self.exec.runtime.plan_run(
+                    let fresh_preflight = self.exec.runtime.prepare_run_preflight(
                         &active_doc,
                         &self.editor.documents,
                         &self.explorer.projects,
-                    ) {
-                        Ok(fresh_plan) => self.begin_build_and_run(fresh_plan),
-                        Err(error) => self.failure(error),
-                    }
+                    );
+                    self.begin_build_and_run(fresh_preflight);
                 }
             }
             2 => {

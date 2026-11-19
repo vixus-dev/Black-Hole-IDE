@@ -189,15 +189,11 @@ fn inv04_matrix_all_eight_cases_and_ui_flows() {
         .expect("modal must open in Case 7");
     assert!(app.commit_dirty_documents_for_run(&plan_case7.dirty_doc_ids));
     let refreshed_doc = app.editor.target_document().cloned().unwrap();
-    let fresh_plan7 = app
-        .exec
-        .runtime
-        .plan_run(
-            &refreshed_doc,
-            &app.editor.documents,
-            &app.explorer.projects,
-        )
-        .unwrap();
+    let fresh_plan7 = app.exec.runtime.prepare_run_preflight(
+        &refreshed_doc,
+        &app.editor.documents,
+        &app.explorer.projects,
+    );
     app.begin_build_and_run(fresh_plan7);
     let inst3 = app.exec.active_instance.unwrap();
     assert!(wait_app_until(&mut app, Duration::from_secs(15), |a| {
@@ -547,12 +543,11 @@ fn explorer_delete_workspace_vs_disk_and_file_icons() {
     app.add_project_path(&proj_a);
     app.open_path(file_a.clone());
     let file_a_canon = fs::canonicalize(&file_a).unwrap();
-    assert!(
-        app.editor
-            .documents
-            .iter()
-            .any(|d| d.path.as_ref().is_some_and(|p| same_file_path(p, &file_a_canon)))
-    );
+    assert!(app.editor.documents.iter().any(|d| {
+        d.path
+            .as_ref()
+            .is_some_and(|p| same_file_path(p, &file_a_canon))
+    }));
     app.request_delete_from_disk(Some(ExplorerSelection {
         key: disk_node_key(&file_a_canon),
         name: "App.java".to_owned(),
@@ -563,12 +558,11 @@ fn explorer_delete_workspace_vs_disk_and_file_icons() {
     assert!(app.explorer.pending_delete.is_some());
     app.confirm_delete_from_disk();
     assert!(!file_a.exists());
-    assert!(
-        !app.editor
-            .documents
-            .iter()
-            .any(|d| d.path.as_ref().is_some_and(|p| same_file_path(p, &file_a_canon)))
-    );
+    assert!(!app.editor.documents.iter().any(|d| {
+        d.path
+            .as_ref()
+            .is_some_and(|p| same_file_path(p, &file_a_canon))
+    }));
 
     // 3. Apagar projeto inteiro do disco remove do workspace e do disco
     app.request_delete_from_disk(Some(ExplorerSelection {

@@ -164,10 +164,8 @@ impl BlackHoleApp {
         let mut close = None;
         let bar_height = 34.0;
         let slant = 10.0;
-        let bar_rect = egui::Rect::from_min_size(
-            ui.cursor().min,
-            Vec2::new(ui.available_width(), bar_height),
-        );
+        let bar_rect =
+            egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), bar_height));
         ui.painter()
             .rect_filled(bar_rect, 0.0, Color32::from_rgb(19, 28, 38));
         ui.painter()
@@ -202,8 +200,8 @@ impl BlackHoleApp {
                             )
                         });
                         let left_pad = if idx == 0 { 14. } else { 18. };
-                        let tab_w = (left_pad + 14. + 8. + galley.size().x + 10. + 16. + 18.)
-                            .max(116.);
+                        let tab_w =
+                            (left_pad + 14. + 8. + galley.size().x + 10. + 16. + 18.).max(116.);
                         let (rect, resp) =
                             ui.allocate_exact_size(Vec2::new(tab_w, bar_height), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -379,7 +377,7 @@ impl BlackHoleApp {
                             }
                             ui.fonts_mut(|f| f.layout_job(job))
                         };
-                    let output = TextEdit::multiline(&mut self.editor.documents[index].text)
+                    let mut output = TextEdit::multiline(&mut self.editor.documents[index].text)
                         .id(egui::Id::unique(("document", doc_id)))
                         .font(font.clone())
                         .code_editor()
@@ -388,7 +386,34 @@ impl BlackHoleApp {
                         .frame(egui::Frame::NONE)
                         .layouter(&mut layouter)
                         .show(ui);
-                    if let Some(range) = output.cursor_range {
+                    if let Some((target_id, jump_line, jump_col)) = self.editor.pending_jump
+                        && target_id == doc_id
+                    {
+                        let char_idx = char_offset_for_line_col(
+                            &self.editor.documents[index].text,
+                            jump_line,
+                            jump_col,
+                        );
+                        let ccursor = egui::text::CCursor::new(char_idx);
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
+                        output.state.store(ui.ctx(), output.response.id);
+                        output.response.request_focus();
+                        let target_y =
+                            output.galley_pos.y + (jump_line.saturating_sub(1) as f32) * row_height;
+                        ui.scroll_to_rect(
+                            egui::Rect::from_min_size(
+                                egui::pos2(output.galley_pos.x, target_y),
+                                Vec2::new(10., row_height),
+                            ),
+                            Some(egui::Align::Center),
+                        );
+                        self.editor.line = jump_line;
+                        self.editor.column = jump_col;
+                        self.editor.pending_jump = None;
+                    } else if let Some(range) = output.cursor_range {
                         let char_index: usize = range.primary.index.into();
                         let preceding: String = self.editor.documents[index]
                             .text
@@ -433,4 +458,24 @@ impl BlackHoleApp {
                 });
             });
     }
+}
+
+fn char_offset_for_line_col(text: &str, target_line: usize, target_col: usize) -> usize {
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for (idx, ch) in text.chars().enumerate() {
+        if line == target_line && col >= target_col {
+            return idx;
+        }
+        if ch == '\n' {
+            if line == target_line {
+                return idx;
+            }
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    text.chars().count()
 }

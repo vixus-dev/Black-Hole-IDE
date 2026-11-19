@@ -3,11 +3,12 @@ use super::state::{ExecutionHistoryEntry, TerminalSession};
 use crate::{
     documents::Document,
     runtime::{
-        InstanceTimingSnapshot, RunInstanceId, RunState, RunTargetPlan, RuntimeEvent,
-        SnapshotSummary, StreamKind,
+        InstanceOutputBuffer, InstanceTimingSnapshot, RunInstanceId, RunPreflight, RunState,
+        RuntimeEvent, SnapshotSummary,
     },
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 impl BlackHoleApp {
     pub(super) fn commit_dirty_documents_for_run(&mut self, ids: &[u64]) -> bool {
@@ -47,6 +48,8 @@ impl BlackHoleApp {
                 stdin_input: String::new(),
                 focus_stdin: false,
                 auto_stdin_sent: false,
+                cached_output: Arc::new(InstanceOutputBuffer::default()),
+                cached_output_rev: None,
             });
         }
         if !self.exec.history.iter().any(|h| h.instance_id == id) {
@@ -66,16 +69,16 @@ impl BlackHoleApp {
         self.ui.problems_open = false;
     }
 
-    pub(super) fn begin_build_and_run(&mut self, plan: RunTargetPlan) {
-        let initial_main = plan
+    pub(super) fn begin_build_and_run(&mut self, preflight: RunPreflight) {
+        let initial_main = preflight
             .main_source_hint
             .as_deref()
             .and_then(|s| Path::new(s).file_stem())
             .and_then(|s| s.to_str())
             .unwrap_or("Main")
             .to_owned();
-        let display_name = plan.display_name.clone();
-        let instance_id = self.exec.runtime.start_build_and_run(plan);
+        let display_name = preflight.display_name.clone();
+        let instance_id = self.exec.runtime.start_background_build_and_run(preflight);
         self.register_instance_session(instance_id, display_name, initial_main, None);
     }
 
@@ -102,42 +105,34 @@ impl BlackHoleApp {
             self.failure("Abra ou selecione um arquivo Java antes de executar.".into());
             return;
         };
-        let plan = match self.exec.runtime.plan_run(
+        let preflight = self.exec.runtime.prepare_run_preflight(
             &active_doc,
             &self.editor.documents,
             &self.explorer.projects,
-        ) {
-            Ok(plan) => plan,
-            Err(error) => {
-                self.failure(error);
-                return;
-            }
-        };
+        );
 
-        if !plan.dirty_doc_ids.is_empty() {
+        if !preflight.dirty_doc_ids.is_empty() {
             if self.ui.auto_save_run {
-                let dirty_ids = plan.dirty_doc_ids.clone();
+                let dirty_ids = preflight.dirty_doc_ids.clone();
                 if !self.commit_dirty_documents_for_run(&dirty_ids) {
                     return;
                 }
                 let Some(refreshed_active) = self.editor.target_document().cloned() else {
                     return;
                 };
-                match self.exec.runtime.plan_run(
+                let fresh_preflight = self.exec.runtime.prepare_run_preflight(
                     &refreshed_active,
                     &self.editor.documents,
                     &self.explorer.projects,
-                ) {
-                    Ok(fresh_plan) => self.begin_build_and_run(fresh_plan),
-                    Err(error) => self.failure(error),
-                }
+                );
+                self.begin_build_and_run(fresh_preflight);
             } else {
-                self.exec.pre_run_modal = Some(plan);
+                self.exec.pre_run_modal = Some(preflight);
             }
             return;
         }
 
-        self.begin_build_and_run(plan);
+        self.begin_build_and_run(preflight);
     }
 
     pub(super) fn process_runtime_events(&mut self) {
@@ -269,22 +264,14 @@ impl BlackHoleApp {
                         && let Some(session) =
                             self.exec.instances.iter_mut().find(|s| s.id == instance_id)
                         && !session.auto_stdin_sent
-                        && let Some(out) = self.exec.runtime.instance_output(instance_id)
+                        && self.exec.runtime.instance_has_stdout(instance_id)
+                        && self
+                            .exec
+                            .runtime
+                            .send_stdin_line(instance_id, auto_line)
+                            .is_ok()
                     {
-                        let has_process_stdout = out
-                            .entries()
-                            .iter()
-                            .any(|e| matches!(e.stream, StreamKind::Stdout));
-                        if has_process_stdout
-                            && !out.combined_text().is_empty()
-                            && self
-                                .exec
-                                .runtime
-                                .send_stdin_line(instance_id, auto_line)
-                                .is_ok()
-                        {
-                            session.auto_stdin_sent = true;
-                        }
+                        session.auto_stdin_sent = true;
                     }
                 }
                 RuntimeEvent::InputWaitChanged {

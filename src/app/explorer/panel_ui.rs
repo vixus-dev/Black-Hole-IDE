@@ -204,10 +204,8 @@ impl BlackHoleApp {
             );
             ui.add_space(10.);
             ui.label(
-                RichText::new(
-                    "Esta ação apaga permanentemente do disco e não pode ser desfeita.",
-                )
-                .color(ERROR),
+                RichText::new("Esta ação apaga permanentemente do disco e não pode ser desfeita.")
+                    .color(ERROR),
             );
             ui.add_space(14.);
             ui.horizontal(|ui| {
@@ -216,9 +214,7 @@ impl BlackHoleApp {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let delete_btn = egui::Button::new(
-                        RichText::new("Apagar permanentemente")
-                            .strong()
-                            .color(TEXT),
+                        RichText::new("Apagar permanentemente").strong().color(TEXT),
                     )
                     .fill(Color32::from_rgb(138, 42, 54))
                     .stroke(Stroke::new(1.0, ERROR));
@@ -286,11 +282,7 @@ impl BlackHoleApp {
                                         .strong()
                                         .color(SUCCESS),
                                 );
-                                ui.label(
-                                    RichText::new(&toast.detail)
-                                        .size(12.0)
-                                        .color(SECONDARY),
-                                );
+                                ui.label(RichText::new(&toast.detail).size(12.0).color(SECONDARY));
                             });
                             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                                 if icons::small_button(ui, Icon::Close, "Fechar", 18.0, SECONDARY)

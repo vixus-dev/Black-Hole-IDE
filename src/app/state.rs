@@ -1,15 +1,17 @@
 use super::explorer::tree::{ExplorerNodeKind, default_expanded_nodes};
+use super::palette::PaletteState;
 use super::samples::{GREETER, MAIN, POM, sample_text};
 use crate::{
     documents::{Document, FileNode},
     runtime::{
-        CompileDiagnostic, ExecutionCoordinator, InstanceTimingSnapshot, RunInstanceId, RunState,
-        RunTargetPlan,
+        CompileDiagnostic, ExecutionCoordinator, InstanceOutputBuffer, InstanceTimingSnapshot,
+        RunInstanceId, RunPreflight, RunState,
     },
 };
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy)]
@@ -28,6 +30,8 @@ pub(super) struct TerminalSession {
     pub(super) stdin_input: String,
     pub(super) focus_stdin: bool,
     pub(super) auto_stdin_sent: bool,
+    pub(super) cached_output: Arc<InstanceOutputBuffer>,
+    pub(super) cached_output_rev: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +113,7 @@ pub(super) struct EditorState {
     pub(super) next_id: u64,
     pub(super) line: usize,
     pub(super) column: usize,
+    pub(super) pending_jump: Option<(u64, usize, usize)>,
 }
 
 impl EditorState {
@@ -124,6 +129,7 @@ impl EditorState {
             next_id: 4,
             line: 1,
             column: 1,
+            pending_jump: None,
         }
     }
 
@@ -138,6 +144,15 @@ impl EditorState {
         self.active = id;
         self.line = 1;
         self.column = 1;
+    }
+
+    pub(super) fn jump_to(&mut self, id: u64, line: usize, column: usize) {
+        self.activate(id);
+        let line = line.max(1);
+        let column = column.max(1);
+        self.line = line;
+        self.column = column;
+        self.pending_jump = Some((id, line, column));
     }
 
     pub(super) fn close_tab(&mut self, id: u64) {
@@ -202,7 +217,7 @@ pub(super) struct ExecutionState {
     pub(super) active_instance: Option<RunInstanceId>,
     pub(super) diagnostics: Vec<CompileDiagnostic>,
     pub(super) last_build_checked: Option<u64>,
-    pub(super) pre_run_modal: Option<RunTargetPlan>,
+    pub(super) pre_run_modal: Option<RunPreflight>,
     pub(super) jdk_path_input: String,
     pub(super) run_on_start: bool,
     pub(super) has_auto_run: bool,
@@ -236,6 +251,8 @@ pub(super) struct UiState {
     pub(super) palette_open: bool,
     pub(super) palette_focus: bool,
     pub(super) query: String,
+    pub(super) global_search: bool,
+    pub(super) palette: PaletteState,
     pub(super) font_size: f32,
     pub(super) auto_save_run: bool,
     pub(super) notification: Option<(String, bool)>,
@@ -254,6 +271,8 @@ impl Default for UiState {
             palette_open: false,
             palette_focus: false,
             query: String::new(),
+            global_search: false,
+            palette: PaletteState::default(),
             font_size: 15.,
             auto_save_run: false,
             notification: None,

@@ -50,8 +50,7 @@ impl BlackHoleApp {
                 Stroke::new(1., Color32::from_rgba_unmultiplied(109, 148, 171, 35)),
             );
             if response.clicked() {
-                self.ui.palette_open = true;
-                self.ui.palette_focus = true;
+                self.open_palette();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.);
@@ -148,29 +147,17 @@ impl BlackHoleApp {
             )
             .clicked()
             {
-                self.ui.palette_open = true;
-                self.ui.palette_focus = true;
+                self.open_palette();
             }
             ui.add_space(10.);
-            if icons::button(
-                ui,
-                Icon::Console,
-                "Console · Ctrl+J",
-                self.ui.console_open,
-            )
-            .clicked()
+            if icons::button(ui, Icon::Console, "Console · Ctrl+J", self.ui.console_open).clicked()
             {
                 self.ui.console_open = !self.ui.console_open;
             }
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                 ui.add_space(12.);
-                if icons::button(
-                    ui,
-                    Icon::Settings,
-                    "Configurações",
-                    self.ui.settings_open,
-                )
-                .clicked()
+                if icons::button(ui, Icon::Settings, "Configurações", self.ui.settings_open)
+                    .clicked()
                 {
                     self.ui.settings_open = !self.ui.settings_open;
                 }

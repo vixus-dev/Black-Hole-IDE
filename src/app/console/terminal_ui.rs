@@ -5,9 +5,14 @@ use super::presentation::{
 use crate::{
     icons::{self, Icon},
     runtime::{RunState, StreamKind},
-    theme::{ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING, label},
+    theme::{
+        ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT,
+        WARNING, label,
+    },
 };
-use eframe::egui::{self, Align, Color32, FontId, Key, Layout, RichText, Sense, Stroke, TextEdit, Vec2};
+use eframe::egui::{
+    self, Align, Color32, FontId, Key, Layout, RichText, Sense, Stroke, TextEdit, Vec2,
+};
 use std::time::Duration;
 
 impl BlackHoleApp {
@@ -46,12 +51,13 @@ impl BlackHoleApp {
 
         let header_h = 30.0;
         let slant = 10.0;
-        let header_rect = egui::Rect::from_min_size(
-            ui.cursor().min,
-            Vec2::new(ui.available_width(), header_h),
+        let header_rect =
+            egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), header_h));
+        ui.painter().hline(
+            header_rect.x_range(),
+            header_rect.top(),
+            Stroke::new(1., BORDER),
         );
-        ui.painter()
-            .hline(header_rect.x_range(), header_rect.top(), Stroke::new(1., BORDER));
         ui.painter().hline(
             header_rect.x_range(),
             header_rect.bottom() - 1.,
@@ -93,7 +99,11 @@ impl BlackHoleApp {
                     true,
                     header_h,
                     slant,
-                    if !self.ui.problems_open { TEXT } else { SECONDARY },
+                    if !self.ui.problems_open {
+                        TEXT
+                    } else {
+                        SECONDARY
+                    },
                 );
                 if term_clicked {
                     self.ui.problems_open = false;
@@ -115,7 +125,8 @@ impl BlackHoleApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.;
                     ui.add_space(4.);
-                    if icons::button(ui, Icon::Close, "Recolher painel · Ctrl+J", false).clicked() {
+                    if icons::button(ui, Icon::Close, "Recolher painel · Ctrl+J", false).clicked()
+                    {
                         self.ui.console_open = false;
                     }
                     if self.ui.problems_open {
@@ -267,11 +278,17 @@ impl BlackHoleApp {
             RunState::Running { .. }
         );
         let show_stdin_bar = is_running && timing.waiting_for_input;
-        let output_buffer = self
+        let known_rev = self.exec.instances[session_idx].cached_output_rev;
+        if let Some(fresh_buf) = self
             .exec
             .runtime
-            .instance_output(active_id)
-            .unwrap_or_default();
+            .instance_output_if_changed(active_id, known_rev)
+        {
+            let session = &mut self.exec.instances[session_idx];
+            session.cached_output_rev = Some(fresh_buf.revision());
+            session.cached_output = std::sync::Arc::new(fresh_buf);
+        }
+        let output_buffer = std::sync::Arc::clone(&self.exec.instances[session_idx].cached_output);
 
         let total_w = ui.available_width();
         let right_w = 196.0_f32
@@ -346,47 +363,64 @@ impl BlackHoleApp {
                             let inner_h = (output_height - 14.).max(36.);
                             ui.set_min_height(inner_h);
                             ui.set_max_height(inner_h);
-                            egui::ScrollArea::vertical()
+                            let mono_font = FontId::monospace(13.);
+                            let row_height = ui.fonts_mut(|f| f.row_height(&mono_font)).max(15.);
+                            let truncated_offset = usize::from(output_buffer.is_truncated());
+                            let total_rows = truncated_offset + output_buffer.row_count();
+                            egui::ScrollArea::both()
                                 .id_salt(("terminal-output-scroll", active_id))
                                 .max_height(inner_h)
                                 .auto_shrink([false, false])
                                 .stick_to_bottom(true)
-                                .show(ui, |ui| {
+                                .show_rows(ui, row_height, total_rows, |ui, row_range| {
                                     ui.spacing_mut().item_spacing.y = 2.;
-                                    if output_buffer.is_truncated() {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "[sistema] Saída anterior truncada para preservar o limite da sessão.",
+                                    for row_idx in row_range {
+                                        if output_buffer.is_truncated() && row_idx == 0 {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(
+                                                        "[sistema] Saída anterior truncada para preservar o limite da sessão.",
+                                                    )
+                                                    .font(FontId::monospace(12.5))
+                                                    .color(SECONDARY),
                                                 )
-                                                .font(FontId::monospace(12.5))
-                                                .color(SECONDARY),
-                                            )
-                                            .selectable(true),
-                                        );
-                                    }
-                                    for entry in output_buffer.entries() {
-                                        if entry.complete_line {
-                                            let (line_text, color) = match entry.stream {
-                                                StreamKind::Stdout => (entry.text, TEXT),
-                                                StreamKind::Stderr => (entry.text, ERROR),
+                                                .wrap_mode(egui::TextWrapMode::Extend)
+                                                .selectable(true),
+                                            );
+                                            continue;
+                                        }
+                                        let Some((stream, text, complete_line)) =
+                                            output_buffer.row_at(row_idx - truncated_offset)
+                                        else {
+                                            continue;
+                                        };
+                                        if complete_line {
+                                            let (line_text, color) = match stream {
+                                                StreamKind::Stdout => {
+                                                    (std::borrow::Cow::Borrowed(text), TEXT)
+                                                }
+                                                StreamKind::Stderr => {
+                                                    (std::borrow::Cow::Borrowed(text), ERROR)
+                                                }
                                                 StreamKind::StdinEcho => {
-                                                    (format!("> {}", entry.text), ACCENT)
+                                                    (std::borrow::Cow::Owned(format!("> {text}")), ACCENT)
                                                 }
-                                                StreamKind::System => {
-                                                    (format!("[sistema] {}", entry.text), SECONDARY)
-                                                }
+                                                StreamKind::System => (
+                                                    std::borrow::Cow::Owned(format!("[sistema] {text}")),
+                                                    SECONDARY,
+                                                ),
                                             };
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(line_text)
-                                                        .font(FontId::monospace(13.))
+                                                    RichText::new(line_text.as_ref())
+                                                        .font(mono_font.clone())
                                                         .color(color),
                                                 )
+                                                .wrap_mode(egui::TextWrapMode::Extend)
                                                 .selectable(true),
                                             );
                                         } else {
-                                            let color = match entry.stream {
+                                            let color = match stream {
                                                 StreamKind::Stderr => ERROR,
                                                 _ => TEXT,
                                             };
@@ -394,10 +428,11 @@ impl BlackHoleApp {
                                                 ui.spacing_mut().item_spacing.x = 2.;
                                                 ui.add(
                                                     egui::Label::new(
-                                                        RichText::new(entry.text)
-                                                            .font(FontId::monospace(13.))
+                                                        RichText::new(text)
+                                                            .font(mono_font.clone())
                                                             .color(color),
                                                     )
+                                                    .wrap_mode(egui::TextWrapMode::Extend)
                                                     .selectable(true),
                                                 );
                                                 if is_running {
