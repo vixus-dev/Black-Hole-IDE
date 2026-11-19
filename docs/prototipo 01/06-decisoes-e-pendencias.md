@@ -1,5 +1,7 @@
 # Decisões e pendências
 
+> Atualização de 2026-11-18 (2ª fatia): o usuário confirmou para a 2ª fatia (1) compilação e execução direta com JDK 21 (`D1`), (2) ocultação de `.class` em `.black-hole/build` com atributo `Hidden` no Windows + execução imediata do exemplo `orbit-demo` em cache oculto da sessão (`D2`), (3) encerramento automático das árvores de processos Java ativas ao fechar a IDE (`D3`) e (4) inclusão da integração futura com **PowerShell** no roadmap ([06-modulos-futuros.md](../ideias%20IDE/06-modulos-futuros.md#11-terminal-integrado-e-powershell)). Ver [registro da 2ª fatia](implementacao/09-entrega-execucao-java.md).
+
 Origem: requisitos explícitos da conversa de planejamento com Nexus, consolidados em 2026-11-12. O usuário solicitou documentos para ler e validar. **O pacote é rascunho; requisitos confirmados não tornam as propostas técnicas aprovadas.**
 
 ## Confirmado
@@ -9,6 +11,8 @@ Origem: requisitos explícitos da conversa de planejamento com Nexus, consolidad
 | Plataforma | Desktop nativo Rust, interface e Core; Windows primeiro |
 | Evolução | Web futura; Linux possibilidade posterior, sem suporte prometido |
 | Java | Eclipse/JDT LS como base; Java 21 padrão dos projetos e outros JDKs por caminho |
+| Baseline Java para o próximo ensaio | Par instalado JDT LS `1.63.0.202610161533` + Java Debug `0.53.2`; servidor Java `25.0.4.1` e aplicação Oracle Java `21.0.10`, separados. [Inventário escolhido](investigacoes/03-baseline-java-fixada.md); aplicação do pin e reteste pendentes |
+| Organização inicial do desenvolvimento | Opção 2 aceita pelo usuário: um responsável, o próprio usuário no Windows, com revisões dirigidas da equipe; sem publicação de issues nesta etapa |
 | Workspace | Arquivo lógico com referências a vários projetos em pastas distintas |
 | Maven | Projetos independentes com `pom.xml` próprio; abrir existentes e criar `main` com estrutura padrão |
 | Editor | Árvore lateral, edição, salvar e indicação de erros; autocomplete ao ponto opcional conforme esforço |
@@ -33,7 +37,7 @@ Origem: requisitos explícitos da conversa de planejamento com Nexus, consolidad
 | --- | --- |
 | Toolkit/editor nativo | Define integração de documentos, eventos, renderização e acessibilidade |
 | Build e ponte de lançamento | Definir JDT LS/extensão/adaptador e relação entre incremental e lifecycle Maven/plugins |
-| Runtime e distribuição Java | Fixar versão JDT LS, runtime compatível, descoberta de JDKs e configuração manual ou gerenciada |
+| Runtime e distribuição Java | Preparar snapshot isolado e verificação dos hashes da baseline escolhida; validar servidor 25/aplicação 21, descoberta de JDKs e distribuição. O lock ainda não é consumido pelos scripts |
 | Arquivo de workspace | Definir formato, caminhos, referências ausentes, duplicatas, caches e configurações compartilháveis |
 | Fila e versões | Aprovar ponto de liberação, cancelamento/falha e forma de preservar artefatos/classpath |
 | Fechamento e arquivos externos | Decidir processos ativos, buffers modificados, falha de escrita e conflitos externos |

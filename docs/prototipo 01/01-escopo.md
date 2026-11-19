@@ -1,5 +1,7 @@
 # Escopo do Protótipo 01
 
+> Atualização de 2026-11-18 (2ª fatia): a compilação e execução Java direta via JDK 21 (`javac`/`java`), a geração de artefatos `.class` ocultos em `.black-hole/build/snapshots/` e o **Terminal Nativo** multi-instância da IDE foram implementados e validados conforme [registro da 2ª fatia](implementacao/09-entrega-execucao-java.md). A integração futura do terminal com **PowerShell (ConPTY)** foi adicionada ao roadmap em [06-modulos-futuros.md](../ideias%20IDE/06-modulos-futuros.md#11-terminal-integrado-e-powershell). O texto abaixo preserva o escopo de referência do protótipo.
+
 ## Resultado desejado
 
 Abrir um workspace com projetos Maven independentes, editar Java, criar uma aplicação com `main`, executar aplicações e interagir com seus consoles sem perder o contexto de cada execução. O ciclo editar/executar deve buscar a agilidade do Eclipse, com compilação incremental automática e serviço persistente; a técnica e o desempenho ainda precisam ser demonstrados.
