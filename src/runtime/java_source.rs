@@ -4,14 +4,14 @@ use super::workspace::is_symlink_or_reparse;
 use crate::documents::{
     Document, FileNode, MAX_FILE_BYTES, MAX_TREE_DEPTH, MAX_TREE_NODES, same_file_path,
 };
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
-pub(super) struct StagedSource {
+pub(super) struct StagedSource<'a> {
     pub(super) file_path: PathBuf,
-    pub(super) name: String,
-    pub(super) text: String,
+    pub(super) source: &'a SourceInput,
 }
 
 pub(super) fn resolve_project_key(active_doc: &Document, projects: &[FileNode]) -> ProjectKey {
@@ -125,7 +125,26 @@ fn find_standard_java_root_ancestor(root: &Path, file_path: &Path) -> Option<Pat
     None
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn detect_source_roots(root: &Path, active_doc: &Document) -> Vec<PathBuf> {
+    let active_path = if active_doc.language() == "java" {
+        active_doc.path.as_deref()
+    } else {
+        None
+    };
+    let active_text = if active_doc.language() == "java" {
+        Some(active_doc.text.as_str())
+    } else {
+        None
+    };
+    detect_source_roots_for_path(root, active_path, active_text)
+}
+
+pub(super) fn detect_source_roots_for_path(
+    root: &Path,
+    active_doc_path: Option<&Path>,
+    active_doc_text: Option<&str>,
+) -> Vec<PathBuf> {
     fn push_unique(roots: &mut Vec<PathBuf>, cand: PathBuf) {
         if cand.is_dir() && !roots.iter().any(|r| same_file_path(r, &cand)) {
             roots.push(cand);
@@ -135,12 +154,11 @@ pub(super) fn detect_source_roots(root: &Path, active_doc: &Document) -> Vec<Pat
     let safe_root = jvm_safe_path(root);
     let mut roots: Vec<PathBuf> = Vec::new();
 
-    if let Some(doc_path) = &active_doc.path
-        && active_doc.language() == "java"
-    {
+    if let Some(doc_path) = active_doc_path {
         if let Some(std_root) = find_standard_java_root_ancestor(&safe_root, doc_path) {
             push_unique(&mut roots, std_root);
-        } else if let Some(pkg_root) = infer_source_root_from_package(doc_path, &active_doc.text)
+        } else if let Some(text) = active_doc_text
+            && let Some(pkg_root) = infer_source_root_from_package(doc_path, text)
             && (pkg_root.starts_with(&safe_root) || same_file_path(&pkg_root, &safe_root))
         {
             push_unique(&mut roots, pkg_root);
@@ -163,25 +181,60 @@ pub(super) fn detect_source_roots(root: &Path, active_doc: &Document) -> Vec<Pat
     roots
 }
 
+fn normalized_path_key(path: &Path) -> String {
+    let safe = jvm_safe_path(path);
+    #[cfg(windows)]
+    {
+        safe.to_string_lossy().to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        safe.to_string_lossy().into_owned()
+    }
+}
+
+fn canonical_path_key(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    normalized_path_key(&resolved)
+}
+
+pub(super) fn collect_open_java_sources(
+    project_key: &ProjectKey,
+    all_docs: &[Document],
+) -> Vec<SourceInput> {
+    all_docs
+        .iter()
+        .filter(|doc| doc.language() == "java" && doc_belongs_to_project(doc, project_key))
+        .map(|doc| SourceInput {
+            path: doc.path.as_deref().map(jvm_safe_path),
+            name: doc.name.clone(),
+            text: doc.text.clone(),
+            from_disk: false,
+        })
+        .collect()
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn collect_project_sources(
     project_key: &ProjectKey,
     build_mode: &BuildMode,
     all_docs: &[Document],
 ) -> Result<Vec<SourceInput>, String> {
+    let open_java_docs = collect_open_java_sources(project_key, all_docs);
+    collect_project_sources_from_inputs(project_key, build_mode, &open_java_docs)
+}
+
+pub(super) fn collect_project_sources_from_inputs(
+    project_key: &ProjectKey,
+    build_mode: &BuildMode,
+    open_java_docs: &[SourceInput],
+) -> Result<Vec<SourceInput>, String> {
     match project_key {
-        ProjectKey::InMemorySample => {
-            let mut out = Vec::new();
-            for doc in all_docs {
-                if doc.path.is_none() && doc.language() == "java" {
-                    out.push(SourceInput {
-                        path: None,
-                        name: doc.name.clone(),
-                        text: doc.text.clone(),
-                    });
-                }
-            }
-            Ok(out)
-        }
+        ProjectKey::InMemorySample => Ok(open_java_docs
+            .iter()
+            .filter(|doc| doc.path.is_none())
+            .cloned()
+            .collect()),
         ProjectKey::Directory(root) => {
             let scan_roots: Vec<PathBuf> = match build_mode {
                 BuildMode::BaseJavac { source_roots, .. }
@@ -193,33 +246,41 @@ pub(super) fn collect_project_sources(
                 _ => vec![root.clone()],
             };
 
+            let mut open_by_key: HashMap<String, &SourceInput> =
+                HashMap::with_capacity(open_java_docs.len());
+            for doc in open_java_docs {
+                if let Some(doc_path) = &doc.path {
+                    open_by_key.insert(canonical_path_key(doc_path), doc);
+                }
+            }
+
             let mut disk_java_files = Vec::new();
             for scan_root in &scan_roots {
                 let is_project_root = same_file_path(scan_root, root);
+                let canonical_root = fs::canonicalize(scan_root)
+                    .map(|p| jvm_safe_path(&p))
+                    .unwrap_or_else(|_| jvm_safe_path(scan_root));
                 collect_java_files_recursive_scoped(
-                    scan_root,
+                    &canonical_root,
                     0,
                     is_project_root,
                     &mut disk_java_files,
                 )?;
             }
 
-            let mut out = Vec::new();
+            let mut seen_keys: HashSet<String> = HashSet::with_capacity(disk_java_files.len());
+            let mut out = Vec::with_capacity(disk_java_files.len());
             for path in disk_java_files {
-                if out
-                    .iter()
-                    .any(|s: &SourceInput| s.path.as_ref().is_some_and(|p| same_file_path(p, &path)))
-                {
+                let key = normalized_path_key(&path);
+                if !seen_keys.insert(key.clone()) {
                     continue;
                 }
-                if let Some(open_doc) = all_docs
-                    .iter()
-                    .find(|d| d.path.as_ref().is_some_and(|p| same_file_path(p, &path)))
-                {
+                if let Some(open_doc) = open_by_key.get(&key) {
                     out.push(SourceInput {
                         path: Some(jvm_safe_path(&path)),
                         name: open_doc.name.clone(),
                         text: open_doc.text.clone(),
+                        from_disk: false,
                     });
                     continue;
                 }
@@ -250,23 +311,36 @@ pub(super) fn collect_project_sources(
                     path: Some(jvm_safe_path(&path)),
                     name,
                     text,
+                    from_disk: true,
                 });
             }
-            for doc in all_docs {
-                if let Some(doc_path) = &doc.path
-                    && doc.language() == "java"
-                    && scan_roots
+
+            let canonical_scan_roots: Vec<PathBuf> = scan_roots
+                .iter()
+                .map(|sr| {
+                    fs::canonicalize(sr)
+                        .map(|p| jvm_safe_path(&p))
+                        .unwrap_or_else(|_| jvm_safe_path(sr))
+                })
+                .collect();
+            for doc in open_java_docs {
+                if let Some(doc_path) = &doc.path {
+                    let canonical_doc = fs::canonicalize(doc_path)
+                        .map(|p| jvm_safe_path(&p))
+                        .unwrap_or_else(|_| jvm_safe_path(doc_path));
+                    let key = normalized_path_key(&canonical_doc);
+                    if canonical_scan_roots
                         .iter()
-                        .any(|sr| jvm_safe_path(doc_path).starts_with(jvm_safe_path(sr)))
-                    && !out
-                        .iter()
-                        .any(|s| s.path.as_ref().is_some_and(|p| same_file_path(p, doc_path)))
-                {
-                    out.push(SourceInput {
-                        path: Some(jvm_safe_path(doc_path)),
-                        name: doc.name.clone(),
-                        text: doc.text.clone(),
-                    });
+                        .any(|sr| canonical_doc.starts_with(sr))
+                        && seen_keys.insert(key)
+                    {
+                        out.push(SourceInput {
+                            path: Some(jvm_safe_path(doc_path)),
+                            name: doc.name.clone(),
+                            text: doc.text.clone(),
+                            from_disk: false,
+                        });
+                    }
                 }
             }
             Ok(out)
@@ -352,19 +426,25 @@ fn collect_java_files_recursive_scoped(
     Ok(())
 }
 
-pub(super) fn resolve_main_class(
-    sources: &[StagedSource],
+pub(super) fn resolve_main_class<'a, I>(
+    sources: I,
     main_source_hint: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, String>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)> + Clone,
+{
     if let Some(hint) = main_source_hint
-        && let Some(src) = sources.iter().find(|s| s.name.eq_ignore_ascii_case(hint))
-        && has_main_method(&src.text)
+        && let Some((name, text)) = sources
+            .clone()
+            .into_iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(hint))
+        && has_main_method(text)
     {
-        return Ok(qualified_class_name(&src.name, &src.text));
+        return Ok(qualified_class_name(name, text));
     }
-    for src in sources {
-        if has_main_method(&src.text) {
-            return Ok(qualified_class_name(&src.name, &src.text));
+    for (name, text) in sources {
+        if has_main_method(text) {
+            return Ok(qualified_class_name(name, text));
         }
     }
     Err("Nenhum método 'public static void main(String[] args)' foi encontrado nos arquivos Java do projeto.".to_owned())
@@ -456,6 +536,9 @@ pub(super) fn parse_package_name(source: &str) -> Option<String> {
 }
 
 fn has_main_method(source: &str) -> bool {
+    if !source.contains("main") {
+        return false;
+    }
     let stripped = strip_comments_and_strings(source);
     let normalized = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     normalized.contains("static void main(String[]")

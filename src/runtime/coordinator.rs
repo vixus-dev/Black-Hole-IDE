@@ -3,20 +3,27 @@ use super::build::{
     compute_source_hashes,
 };
 use super::java_source::{
-    StagedSource, collect_project_sources, detect_maven_module, detect_source_roots,
-    doc_belongs_to_project, resolve_main_class, resolve_project_key,
+    collect_open_java_sources, collect_project_sources, collect_project_sources_from_inputs,
+    detect_maven_module, detect_source_roots, detect_source_roots_for_path, doc_belongs_to_project,
+    resolve_main_class, resolve_project_key,
 };
 use super::jdk::{jvm_safe_path, probe_jdk};
 use super::launcher::spawn_java_instance;
 use super::output::InstanceOutputBuffer;
 use super::process_job::RunningInstanceHandle;
+use super::snapshot_cache::{
+    discover_last_valid_snapshot_fast, find_reusable_black_hole_snapshot,
+    import_reusable_external_build, jdk_max_class_major, load_latest_snapshot_for_incremental,
+    main_class_to_rel_path, resolve_maven_cp_for_snapshot_run, source_hashes_match,
+    validate_class_file,
+};
 use super::timing::InstanceTimingSnapshot;
 use super::types::{
-    BuildMode, JdkInfo, ProjectKey, RunInstanceId, RunState, RunTargetPlan, RuntimeEvent,
-    SnapshotId, SnapshotSummary, StreamKind, WakeCallback,
+    BuildMode, JdkInfo, ProjectKey, RunInstanceId, RunPreflight, RunState, RunTargetPlan,
+    RuntimeEvent, SnapshotId, SnapshotSummary, StreamKind, WakeCallback,
 };
 use super::{next_instance_id, next_sequence};
-use crate::documents::{Document, FileNode};
+use crate::documents::{Document, FileNode, same_file_path};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
@@ -24,9 +31,15 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 enum WorkerCommand {
+    #[cfg_attr(not(test), allow(dead_code))]
     BuildAndRun {
         instance_id: RunInstanceId,
         plan: RunTargetPlan,
+        custom_jdk: Option<PathBuf>,
+    },
+    PrepareAndRun {
+        instance_id: RunInstanceId,
+        preflight: RunPreflight,
         custom_jdk: Option<PathBuf>,
     },
     RunSnapshot {
@@ -39,6 +52,7 @@ enum WorkerCommand {
 
 pub(super) struct SharedState {
     custom_jdk_home: Option<PathBuf>,
+    cached_jdk_status: Option<Result<JdkInfo, String>>,
     last_valid_snapshots: HashMap<ProjectKey, SnapshotSummary>,
     snapshots_by_id: HashMap<SnapshotId, SnapshotSummary>,
     snapshot_meta: HashMap<SnapshotId, SnapshotCacheMeta>,
@@ -58,6 +72,7 @@ impl ExecutionCoordinator {
     pub fn new(waker: WakeCallback) -> Self {
         let shared = Arc::new(Mutex::new(SharedState {
             custom_jdk_home: None,
+            cached_jdk_status: None,
             last_valid_snapshots: HashMap::new(),
             snapshots_by_id: HashMap::new(),
             snapshot_meta: HashMap::new(),
@@ -82,12 +97,21 @@ impl ExecutionCoordinator {
     }
 
     pub fn jdk_status(&self) -> Result<JdkInfo, String> {
-        let custom = self
-            .shared
-            .lock()
-            .ok()
-            .and_then(|s| s.custom_jdk_home.clone());
-        probe_jdk(custom.as_deref())
+        let (cached, custom) = match self.shared.lock() {
+            Ok(guard) => (
+                guard.cached_jdk_status.clone(),
+                guard.custom_jdk_home.clone(),
+            ),
+            Err(_) => (None, None),
+        };
+        if let Some(status) = cached {
+            return status;
+        }
+        let status = probe_jdk(custom.as_deref());
+        if let Ok(mut guard) = self.shared.lock() {
+            guard.cached_jdk_status = Some(status.clone());
+        }
+        status
     }
 
     pub fn custom_jdk_home(&self) -> Option<PathBuf> {
@@ -98,25 +122,43 @@ impl ExecutionCoordinator {
     }
 
     pub fn set_custom_jdk_home(&self, path: Option<PathBuf>) -> Result<JdkInfo, String> {
+        let status = probe_jdk(path.as_deref());
         if let Ok(mut guard) = self.shared.lock() {
-            guard.custom_jdk_home = path.clone();
+            guard.custom_jdk_home = path;
+            guard.cached_jdk_status = Some(status.clone());
         }
-        probe_jdk(path.as_deref())
+        status
     }
 
     pub fn last_valid_snapshot(&self, project_key: &ProjectKey) -> Option<SnapshotSummary> {
-        self.shared
+        if let Some(cached) = self
+            .shared
             .lock()
             .ok()
             .and_then(|s| s.last_valid_snapshots.get(project_key).cloned())
+        {
+            return Some(cached);
+        }
+        let discovered = discover_last_valid_snapshot_fast(project_key, None, None, &[])?;
+        if let Ok(mut guard) = self.shared.lock() {
+            guard
+                .snapshots_by_id
+                .insert(discovered.id, discovered.clone());
+            guard
+                .last_valid_snapshots
+                .insert(project_key.clone(), discovered.clone());
+        }
+        Some(discovered)
     }
 
-    pub fn plan_run(
+    /// Monta apenas os metadados em memória para a thread de UI decidir sobre salvamento/modal,
+    /// sem varrer o disco nem ler todos os arquivos do projeto.
+    pub fn prepare_run_preflight(
         &self,
         active_doc: &Document,
         all_docs: &[Document],
         projects: &[FileNode],
-    ) -> Result<RunTargetPlan, String> {
+    ) -> RunPreflight {
         let project_key = resolve_project_key(active_doc, projects);
         let display_name = project_key.display_name();
         let mut dirty_doc_ids = Vec::new();
@@ -128,6 +170,78 @@ impl ExecutionCoordinator {
                 dirty_doc_names.push(doc.name.clone());
             }
         }
+
+        let main_source_hint = if active_doc.language() == "java" {
+            Some(active_doc.name.clone())
+        } else {
+            None
+        };
+        let active_doc_path = if active_doc.language() == "java" {
+            active_doc.path.as_deref().map(jvm_safe_path)
+        } else {
+            None
+        };
+        let open_java_docs = collect_open_java_sources(&project_key, all_docs);
+        let last_valid_snapshot = self.last_valid_snapshot(&project_key).or_else(|| {
+            let discovered = discover_last_valid_snapshot_fast(
+                &project_key,
+                main_source_hint.as_deref(),
+                active_doc_path.as_deref(),
+                &open_java_docs,
+            )?;
+            if let Ok(mut guard) = self.shared.lock() {
+                guard
+                    .snapshots_by_id
+                    .insert(discovered.id, discovered.clone());
+                guard
+                    .last_valid_snapshots
+                    .insert(project_key.clone(), discovered.clone());
+            }
+            Some(discovered)
+        });
+
+        RunPreflight {
+            project_key,
+            display_name,
+            dirty_doc_ids,
+            dirty_doc_names,
+            last_valid_snapshot,
+            main_source_hint,
+            active_doc_path,
+            open_java_docs,
+        }
+    }
+
+    pub fn start_background_build_and_run(&self, preflight: RunPreflight) -> RunInstanceId {
+        let instance_id = next_instance_id();
+        let handle = Arc::new(RunningInstanceHandle::new_preparing());
+
+        let custom_jdk = if let Ok(mut guard) = self.shared.lock() {
+            guard.instances.insert(instance_id, handle);
+            guard.custom_jdk_home.clone()
+        } else {
+            None
+        };
+
+        if let Some(tx) = &self.worker_tx {
+            let _ = tx.send(WorkerCommand::PrepareAndRun {
+                instance_id,
+                preflight,
+                custom_jdk,
+            });
+        }
+        instance_id
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn plan_run(
+        &self,
+        active_doc: &Document,
+        all_docs: &[Document],
+        projects: &[FileNode],
+    ) -> Result<RunTargetPlan, String> {
+        let project_key = resolve_project_key(active_doc, projects);
+        let display_name = project_key.display_name();
 
         let target_source = if active_doc.language() == "java" {
             active_doc.path.as_deref().map(jvm_safe_path)
@@ -175,20 +289,16 @@ impl ExecutionCoordinator {
             None
         };
 
-        let last_valid_snapshot = self.last_valid_snapshot(&project_key);
-
         Ok(RunTargetPlan {
             project_key,
             display_name,
-            dirty_doc_ids,
-            dirty_doc_names,
-            last_valid_snapshot,
             main_source_hint,
             sources,
             build_mode,
         })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn start_build_and_run(&self, plan: RunTargetPlan) -> RunInstanceId {
         let instance_id = next_instance_id();
         let handle = Arc::new(RunningInstanceHandle::new_preparing());
@@ -317,6 +427,39 @@ impl ExecutionCoordinator {
         Some(guard.clone())
     }
 
+    pub fn instance_output_if_changed(
+        &self,
+        instance_id: RunInstanceId,
+        known_revision: Option<u64>,
+    ) -> Option<InstanceOutputBuffer> {
+        let handle = self
+            .shared
+            .lock()
+            .ok()
+            .and_then(|s| s.instances.get(&instance_id).cloned())?;
+        let guard = handle.output.lock().ok()?;
+        if known_revision == Some(guard.revision()) {
+            return None;
+        }
+        Some(guard.clone())
+    }
+
+    pub fn instance_has_stdout(&self, instance_id: RunInstanceId) -> bool {
+        let Some(handle) = self
+            .shared
+            .lock()
+            .ok()
+            .and_then(|s| s.instances.get(&instance_id).cloned())
+        else {
+            return false;
+        };
+        handle
+            .output
+            .lock()
+            .ok()
+            .is_some_and(|out| out.has_stream(StreamKind::Stdout) && !out.is_empty())
+    }
+
     pub fn clear_instance_output(&self, instance_id: RunInstanceId) {
         if let Some(handle) = self
             .shared
@@ -360,12 +503,12 @@ impl ExecutionCoordinator {
         if let Some(tx) = self.worker_tx.take() {
             let _ = tx.send(WorkerCommand::Shutdown);
         }
-        let initial_handles: Vec<Arc<RunningInstanceHandle>> =
-            if let Ok(guard) = self.shared.lock() {
-                guard.instances.values().cloned().collect()
-            } else {
-                Vec::new()
-            };
+        let initial_handles: Vec<Arc<RunningInstanceHandle>> = if let Ok(guard) = self.shared.lock()
+        {
+            guard.instances.values().cloned().collect()
+        } else {
+            Vec::new()
+        };
         for handle in initial_handles {
             handle.stop();
         }
@@ -400,7 +543,6 @@ pub(super) fn push_event(
                 |existing| matches!(existing, RuntimeEvent::OutputUpdated { instance_id: id } if id == instance_id),
             )
         {
-            waker();
             return;
         }
         guard.events.push_back(event);
@@ -422,6 +564,13 @@ fn launcher_worker_loop(
             } => {
                 handle_build_and_run(instance_id, plan, custom_jdk, &shared, &waker);
             }
+            WorkerCommand::PrepareAndRun {
+                instance_id,
+                preflight,
+                custom_jdk,
+            } => {
+                handle_prepare_and_run(instance_id, preflight, custom_jdk, &shared, &waker);
+            }
             WorkerCommand::RunSnapshot {
                 instance_id,
                 snapshot,
@@ -432,6 +581,121 @@ fn launcher_worker_loop(
             WorkerCommand::Shutdown => break,
         }
     }
+}
+
+fn probe_jdk_and_cache(
+    custom_jdk: Option<&std::path::Path>,
+    shared: &Arc<Mutex<SharedState>>,
+) -> Result<JdkInfo, String> {
+    let status = probe_jdk(custom_jdk);
+    if let Ok(mut guard) = shared.lock() {
+        guard.cached_jdk_status = Some(status.clone());
+    }
+    status
+}
+
+fn handle_prepare_and_run(
+    instance_id: RunInstanceId,
+    preflight: RunPreflight,
+    custom_jdk: Option<PathBuf>,
+    shared: &Arc<Mutex<SharedState>>,
+    waker: &WakeCallback,
+) {
+    push_event(
+        shared,
+        waker,
+        RuntimeEvent::PreparationStarted {
+            instance_id,
+            project_key: preflight.project_key.clone(),
+            display_name: preflight.display_name.clone(),
+        },
+    );
+
+    let jdk = match probe_jdk_and_cache(custom_jdk.as_deref(), shared) {
+        Ok(jdk) => jdk,
+        Err(reason) => {
+            fail_instance(instance_id, reason, shared, waker);
+            return;
+        }
+    };
+
+    let build_mode = match &preflight.project_key {
+        ProjectKey::InMemorySample => BuildMode::BaseJavac {
+            source_roots: Vec::new(),
+            target_source: None,
+        },
+        ProjectKey::Directory(root) => {
+            let active_text = preflight.active_doc_path.as_deref().and_then(|target| {
+                preflight
+                    .open_java_docs
+                    .iter()
+                    .find(|doc| {
+                        doc.path
+                            .as_deref()
+                            .is_some_and(|p| same_file_path(p, target))
+                    })
+                    .map(|doc| doc.text.as_str())
+            });
+            if let Some((workspace_root, module_dir)) =
+                detect_maven_module(root, preflight.active_doc_path.as_deref())
+            {
+                let source_roots = detect_source_roots_for_path(
+                    &module_dir,
+                    preflight.active_doc_path.as_deref(),
+                    active_text,
+                );
+                BuildMode::Maven {
+                    workspace_root,
+                    module_dir,
+                    source_roots,
+                    target_source: preflight.active_doc_path.clone(),
+                }
+            } else {
+                let source_roots = detect_source_roots_for_path(
+                    root,
+                    preflight.active_doc_path.as_deref(),
+                    active_text,
+                );
+                BuildMode::BaseJavac {
+                    source_roots,
+                    target_source: preflight.active_doc_path.clone(),
+                }
+            }
+        }
+    };
+
+    let sources = match collect_project_sources_from_inputs(
+        &preflight.project_key,
+        &build_mode,
+        &preflight.open_java_docs,
+    ) {
+        Ok(sources) if !sources.is_empty() => sources,
+        Ok(_) => {
+            fail_instance(
+                instance_id,
+                format!(
+                    "Nenhum arquivo .java encontrado no projeto {}.",
+                    preflight.display_name
+                ),
+                shared,
+                waker,
+            );
+            return;
+        }
+        Err(reason) => {
+            fail_instance(instance_id, reason, shared, waker);
+            return;
+        }
+    };
+
+    let plan = RunTargetPlan {
+        project_key: preflight.project_key,
+        display_name: preflight.display_name,
+        main_source_hint: preflight.main_source_hint,
+        sources,
+        build_mode,
+    };
+    execute_build_and_run_with_jdk(instance_id, plan, jdk, shared, waker);
 }
 
 fn push_system_line(
@@ -465,85 +729,207 @@ fn handle_build_and_run(
         },
     );
 
-    let jdk = match probe_jdk(custom_jdk.as_deref()) {
+    let jdk = match probe_jdk_and_cache(custom_jdk.as_deref(), shared) {
         Ok(jdk) => jdk,
         Err(reason) => {
             fail_instance(instance_id, reason, shared, waker);
             return;
         }
     };
+    execute_build_and_run_with_jdk(instance_id, plan, jdk, shared, waker);
+}
 
+#[allow(clippy::too_many_arguments)]
+fn register_and_launch_snapshot(
+    instance_id: RunInstanceId,
+    plan: &RunTargetPlan,
+    jdk: &JdkInfo,
+    snapshot: SnapshotSummary,
+    cache_meta: SnapshotCacheMeta,
+    message: String,
+    shared: &Arc<Mutex<SharedState>>,
+    waker: &WakeCallback,
+) {
+    if let Ok(mut guard) = shared.lock() {
+        guard
+            .last_valid_snapshots
+            .insert(plan.project_key.clone(), snapshot.clone());
+        guard.snapshots_by_id.insert(snapshot.id, snapshot.clone());
+        guard.snapshot_meta.insert(snapshot.id, cache_meta);
+        if let (BuildMode::Maven { module_dir, .. }, Some(pom_h)) =
+            (&plan.build_mode, compute_pom_hash(&plan.build_mode))
+            && !snapshot.extra_classpath.is_empty()
+        {
+            guard.maven_cp_cache.insert(
+                (module_dir.clone(), pom_h),
+                snapshot.extra_classpath.clone(),
+            );
+        }
+    }
+    push_system_line(shared, waker, instance_id, message);
+    push_event(
+        shared,
+        waker,
+        RuntimeEvent::BuildSucceeded {
+            instance_id,
+            snapshot: snapshot.clone(),
+        },
+    );
+    spawn_java_instance(instance_id, jdk, snapshot, shared, waker);
+}
+
+fn execute_build_and_run_with_jdk(
+    instance_id: RunInstanceId,
+    plan: RunTargetPlan,
+    jdk: JdkInfo,
+    shared: &Arc<Mutex<SharedState>>,
+    waker: &WakeCallback,
+) {
     let current_hashes = compute_source_hashes(&plan.sources);
     let current_pom_hash = compute_pom_hash(&plan.build_mode);
 
-    let (preserved_snapshot, preserved_meta, cached_maven_cp) = if let Ok(guard) = shared.lock() {
-        let snap = guard.last_valid_snapshots.get(&plan.project_key).cloned();
-        let meta = snap
-            .as_ref()
-            .and_then(|s| guard.snapshot_meta.get(&s.id).cloned());
-        let maven_cp = match (&plan.build_mode, current_pom_hash) {
-            (BuildMode::Maven { module_dir, .. }, Some(pom_h)) => guard
-                .maven_cp_cache
-                .get(&(module_dir.clone(), pom_h))
-                .cloned(),
-            _ => None,
+    let (mut preserved_snapshot, mut preserved_meta, cached_maven_cp) =
+        if let Ok(guard) = shared.lock() {
+            let snap = guard.last_valid_snapshots.get(&plan.project_key).cloned();
+            let meta = snap
+                .as_ref()
+                .and_then(|s| guard.snapshot_meta.get(&s.id).cloned());
+            let maven_cp = match (&plan.build_mode, current_pom_hash) {
+                (BuildMode::Maven { module_dir, .. }, Some(pom_h)) => guard
+                    .maven_cp_cache
+                    .get(&(module_dir.clone(), pom_h))
+                    .cloned(),
+                _ => None,
+            };
+            (snap, meta, maven_cp)
+        } else {
+            (None, None, None)
         };
-        (snap, meta, maven_cp)
-    } else {
-        (None, None, None)
-    };
 
-    // Caminho instantâneo (0 ms): nenhuma alteração desde o último build válido.
+    // Caminho instantâneo (0 ms): nenhuma alteração desde o último build válido em memória.
+    let max_major = jdk_max_class_major(&jdk);
     if let (Some(prev_snap), Some(prev_meta)) = (&preserved_snapshot, &preserved_meta)
         && prev_snap.classes_dir.is_dir()
-        && prev_meta.jdk_home == jdk.home
         && prev_meta.pom_hash == current_pom_hash
-        && prev_meta.file_hashes == current_hashes
+        && source_hashes_match(&prev_meta.file_hashes, &current_hashes)
+        && let Ok(resolved_main) = resolve_main_class(
+            plan.sources
+                .iter()
+                .map(|s| (s.name.as_str(), s.text.as_str())),
+            plan.main_source_hint.as_deref(),
+        )
+        && (prev_meta.jdk_home == jdk.home
+            || validate_class_file(
+                &prev_snap
+                    .classes_dir
+                    .join(main_class_to_rel_path(&resolved_main)),
+                max_major,
+            ))
+        && validate_class_file(
+            &prev_snap
+                .classes_dir
+                .join(main_class_to_rel_path(&resolved_main)),
+            max_major,
+        )
     {
-        let staged_for_main: Vec<StagedSource> = plan
-            .sources
-            .iter()
-            .map(|s| StagedSource {
-                file_path: s.path.clone().unwrap_or_default(),
-                name: s.name.clone(),
-                text: s.text.clone(),
-            })
-            .collect();
-        if let Ok(resolved_main) =
-            resolve_main_class(&staged_for_main, plan.main_source_hint.as_deref())
-        {
-            let reused = if resolved_main == prev_snap.main_class {
-                prev_snap.clone()
-            } else {
-                let mut updated = prev_snap.clone();
-                updated.id = next_sequence();
-                updated.main_class = resolved_main;
-                if let Ok(mut guard) = shared.lock() {
-                    guard.snapshots_by_id.insert(updated.id, updated.clone());
-                    guard.snapshot_meta.insert(updated.id, prev_meta.clone());
-                }
-                updated
-            };
-            push_system_line(
-                shared,
-                waker,
+        let reused = if resolved_main == prev_snap.main_class {
+            prev_snap.clone()
+        } else {
+            let mut updated = prev_snap.clone();
+            updated.id = next_sequence();
+            updated.main_class = resolved_main;
+            updated
+        };
+        let msg = format!(
+            "Cache válido (Build #{}): nenhuma alteração detectada — iniciando instantaneamente.",
+            reused.build_number
+        );
+        register_and_launch_snapshot(
+            instance_id,
+            &plan,
+            &jdk,
+            reused,
+            prev_meta.clone(),
+            msg,
+            shared,
+            waker,
+        );
+        return;
+    }
+
+    let log_line = |msg: String| {
+        push_system_line(shared, waker, instance_id, msg);
+    };
+
+    // Reaproveita snapshot da Black Hole já compilado no disco (inclusive versões antigas sem snapshot.meta).
+    if let Some(reused) = find_reusable_black_hole_snapshot(
+        &plan,
+        &jdk,
+        &current_hashes,
+        current_pom_hash,
+        cached_maven_cp.as_deref(),
+        &log_line,
+    ) {
+        register_and_launch_snapshot(
+            instance_id,
+            &plan,
+            &jdk,
+            reused.summary,
+            reused.cache_meta,
+            reused.message,
+            shared,
+            waker,
+        );
+        return;
+    }
+
+    // Reaproveita compilação prévia feita por outras IDEs/ferramentas (Maven, Gradle, IntelliJ, Eclipse/VS Code, NetBeans, javac).
+    match import_reusable_external_build(
+        &plan,
+        &jdk,
+        &current_hashes,
+        current_pom_hash,
+        cached_maven_cp.as_deref(),
+        &log_line,
+    ) {
+        Ok(Some(reused)) => {
+            register_and_launch_snapshot(
                 instance_id,
-                format!(
-                    "Cache válido (Build #{}): nenhuma alteração detectada — iniciando instantaneamente.",
-                    reused.build_number
-                ),
-            );
-            push_event(
+                &plan,
+                &jdk,
+                reused.summary,
+                reused.cache_meta,
+                reused.message,
                 shared,
                 waker,
-                RuntimeEvent::BuildSucceeded {
-                    instance_id,
-                    snapshot: reused.clone(),
-                },
             );
-            spawn_java_instance(instance_id, &jdk, reused, shared, waker);
             return;
         }
+        Ok(None) => {}
+        Err(BuildError::Infrastructure(reason)) => {
+            fail_instance(instance_id, reason, shared, waker);
+            return;
+        }
+        Err(BuildError::CompileFailed { .. }) => {}
+    }
+
+    // Caso exista snapshot anterior no disco (e ainda não estava em memória), recupera para
+    // compilação incremental e preservação em caso de erro.
+    if preserved_snapshot.is_none()
+        && let Some((disk_snap, disk_meta)) =
+            load_latest_snapshot_for_incremental(&plan.project_key, &plan.display_name, &jdk)
+    {
+        if let Ok(mut guard) = shared.lock() {
+            guard
+                .snapshots_by_id
+                .insert(disk_snap.id, disk_snap.clone());
+            guard
+                .last_valid_snapshots
+                .insert(plan.project_key.clone(), disk_snap.clone());
+            guard.snapshot_meta.insert(disk_snap.id, disk_meta.clone());
+        }
+        preserved_snapshot = Some(disk_snap);
+        preserved_meta = Some(disk_meta);
     }
 
     let start_msg = match &plan.build_mode {
@@ -563,19 +949,21 @@ fn handle_build_and_run(
     push_system_line(shared, waker, instance_id, start_msg);
 
     let prev_for_incremental = match (&preserved_snapshot, &preserved_meta) {
-        (Some(snap), Some(meta)) if snap.classes_dir.is_dir() && meta.jdk_home == jdk.home => {
+        (Some(snap), Some(meta))
+            if snap.classes_dir.is_dir()
+                && meta.jdk_home == jdk.home
+                && !meta.file_hashes.is_empty() =>
+        {
             Some((snap, meta))
         }
         _ => None,
     };
 
-    let log_line = |msg: String| {
-        push_system_line(shared, waker, instance_id, msg);
-    };
     match compile_project_snapshot(
         &jdk,
         &plan,
         &current_hashes,
+        current_pom_hash,
         prev_for_incremental,
         cached_maven_cp,
         &log_line,
@@ -597,9 +985,10 @@ fn handle_build_and_run(
                 if let (BuildMode::Maven { module_dir, .. }, Some(pom_h)) =
                     (&plan.build_mode, current_pom_hash)
                 {
-                    guard
-                        .maven_cp_cache
-                        .insert((module_dir.clone(), pom_h), snapshot.extra_classpath.clone());
+                    guard.maven_cp_cache.insert(
+                        (module_dir.clone(), pom_h),
+                        snapshot.extra_classpath.clone(),
+                    );
                 }
             }
             push_event(
@@ -660,7 +1049,7 @@ fn handle_build_and_run(
 
 fn handle_run_snapshot(
     instance_id: RunInstanceId,
-    snapshot: SnapshotSummary,
+    mut snapshot: SnapshotSummary,
     custom_jdk: Option<PathBuf>,
     shared: &Arc<Mutex<SharedState>>,
     waker: &WakeCallback,
@@ -685,7 +1074,7 @@ fn handle_run_snapshot(
             display_name: snapshot.project_name.clone(),
         },
     );
-    let jdk = match probe_jdk(custom_jdk.as_deref()) {
+    let jdk = match probe_jdk_and_cache(custom_jdk.as_deref(), shared) {
         Ok(jdk) => jdk,
         Err(reason) => {
             fail_instance(instance_id, reason, shared, waker);
@@ -704,6 +1093,14 @@ fn handle_run_snapshot(
             waker,
         );
         return;
+    }
+    if snapshot.extra_classpath.is_empty() {
+        let log_line = |msg: String| {
+            push_system_line(shared, waker, instance_id, msg);
+        };
+        if let Some(deps) = resolve_maven_cp_for_snapshot_run(&snapshot, &jdk, &log_line) {
+            snapshot.extra_classpath = deps;
+        }
     }
     spawn_java_instance(instance_id, &jdk, snapshot, shared, waker);
 }

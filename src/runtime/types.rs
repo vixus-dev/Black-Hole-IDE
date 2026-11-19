@@ -41,6 +41,7 @@ pub struct SourceInput {
     pub path: Option<PathBuf>,
     pub name: String,
     pub text: String,
+    pub from_disk: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,12 +72,21 @@ pub struct SnapshotSummary {
 }
 
 #[derive(Clone, Debug)]
-pub struct RunTargetPlan {
+pub struct RunPreflight {
     pub project_key: ProjectKey,
     pub display_name: String,
     pub dirty_doc_ids: Vec<u64>,
     pub dirty_doc_names: Vec<String>,
     pub last_valid_snapshot: Option<SnapshotSummary>,
+    pub main_source_hint: Option<String>,
+    pub active_doc_path: Option<PathBuf>,
+    pub open_java_docs: Vec<SourceInput>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RunTargetPlan {
+    pub project_key: ProjectKey,
+    pub display_name: String,
     pub main_source_hint: Option<String>,
     pub sources: Vec<SourceInput>,
     pub build_mode: BuildMode,

@@ -187,11 +187,7 @@ fn spawn_stdin_signal_listener(
                 Ok((stream, _)) => break Some(stream),
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     let done = handle.stopped_by_user.load(Ordering::SeqCst)
-                        || handle
-                            .timing
-                            .lock()
-                            .ok()
-                            .is_some_and(|t| t.is_finished())
+                        || handle.timing.lock().ok().is_some_and(|t| t.is_finished())
                         || Instant::now() >= deadline;
                     if done {
                         break None;
@@ -535,8 +531,8 @@ fn read_stream_chunks<R: Read>(
     shared: &Arc<Mutex<SharedState>>,
     waker: &WakeCallback,
 ) {
-    let mut buf = [0u8; 4096];
-    let mut pending: Vec<u8> = Vec::with_capacity(4096);
+    let mut buf = [0u8; 16 * 1024];
+    let mut pending: Vec<u8> = Vec::with_capacity(16 * 1024);
 
     loop {
         match reader.read(&mut buf) {

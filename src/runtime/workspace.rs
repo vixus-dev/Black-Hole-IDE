@@ -1,7 +1,10 @@
-use super::build::BuildError;
+use super::build::{BuildError, SnapshotCacheMeta};
 use super::jdk::jvm_safe_path;
+use super::snapshot_cache::{
+    PersistedSnapshotMeta, max_existing_snapshot_numbers, write_snapshot_meta,
+};
 use super::types::{ProjectKey, SnapshotSummary};
-use super::{next_build_number, next_sequence};
+use super::{advance_build_number_past, advance_sequence_past, next_build_number, next_sequence};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -108,6 +111,23 @@ pub(super) fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
 }
 
 pub(super) fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_compiled_dir_contents(src, dst, false)
+}
+
+pub(super) fn copy_compiled_dir_contents(
+    src: &Path,
+    dst: &Path,
+    class_files_only: bool,
+) -> Result<(), String> {
+    copy_dir_filtered(src, dst, class_files_only, 0)
+}
+
+fn copy_dir_filtered(
+    src: &Path,
+    dst: &Path,
+    class_files_only: bool,
+    depth: usize,
+) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|error| {
         format!(
             "Não foi possível criar diretório {}: {error}.",
@@ -121,23 +141,43 @@ pub(super) fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
         )
     })?;
     for entry in entries {
-        let entry = entry.map_err(|error| {
-            format!(
-                "Erro ao ler entrada em {}: {error}.",
-                src.display()
-            )
-        })?;
+        let entry =
+            entry.map_err(|error| format!("Erro ao ler entrada em {}: {error}.", src.display()))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if class_files_only {
+            let lower = name_str.to_ascii_lowercase();
+            if name_str.starts_with('.')
+                || (depth == 0
+                    && matches!(
+                        lower.as_str(),
+                        "target" | "node_modules" | "out" | "bin" | "build"
+                    ))
+            {
+                continue;
+            }
+        }
         let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|error| {
-            format!("Não foi possível consultar {}: {error}.", path.display())
-        })?;
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Não foi possível consultar {}: {error}.", path.display()))?;
         if is_symlink_or_reparse(&meta) {
             continue;
         }
-        let target = dst.join(entry.file_name());
+        let target = dst.join(&name);
         if meta.is_dir() {
-            copy_dir_contents(&path, &target)?;
+            copy_dir_filtered(&path, &target, class_files_only, depth + 1)?;
         } else if meta.is_file() {
+            let is_class = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("class"));
+            let is_java = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("java"));
+            if (class_files_only && !is_class) || is_java {
+                continue;
+            }
             fs::copy(&path, &target).map_err(|error| {
                 format!(
                     "Não foi possível copiar {} para {}: {error}.",
@@ -157,6 +197,7 @@ pub(super) fn promote_staging_snapshot(
     display_name: &str,
     main_class: String,
     extra_classpath: Vec<PathBuf>,
+    cache_meta: Option<&SnapshotCacheMeta>,
 ) -> Result<SnapshotSummary, BuildError> {
     let snapshots_dir = build_root.join("snapshots");
     fs::create_dir_all(&snapshots_dir).map_err(|error| {
@@ -167,8 +208,35 @@ pub(super) fn promote_staging_snapshot(
         ))
     })?;
 
-    let snapshot_id = next_sequence();
-    let build_number = next_build_number();
+    let (max_dir_num, max_build_num) = max_existing_snapshot_numbers(&snapshots_dir);
+    if max_dir_num > 0 {
+        advance_sequence_past(max_dir_num);
+    }
+    if max_build_num > 0 {
+        advance_build_number_past(max_build_num);
+    }
+
+    let mut snapshot_id = next_sequence();
+    while snapshots_dir.join(format!("snap-{snapshot_id}")).exists() {
+        snapshot_id = next_sequence();
+    }
+    let build_number = next_build_number().max(max_build_num.saturating_add(1));
+
+    if let Some(meta) = cache_meta {
+        let persisted = PersistedSnapshotMeta {
+            build_number,
+            main_class: main_class.clone(),
+            jdk_home: meta.jdk_home.clone(),
+            pom_hash: meta.pom_hash,
+            extra_classpath: extra_classpath.clone(),
+            file_hashes: meta.file_hashes.clone(),
+        };
+        if let Err(error) = write_snapshot_meta(staging_dir, &persisted) {
+            let _ = fs::remove_dir_all(staging_dir);
+            return Err(BuildError::Infrastructure(error));
+        }
+    }
+
     let final_snapshot_dir = snapshots_dir.join(format!("snap-{snapshot_id}"));
     fs::rename(staging_dir, &final_snapshot_dir).map_err(|error| {
         let _ = fs::remove_dir_all(staging_dir);

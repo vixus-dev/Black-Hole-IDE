@@ -31,7 +31,7 @@ pub(super) enum BuildError {
     Infrastructure(String),
 }
 
-fn fnv1a_64(bytes: &[u8]) -> u64 {
+pub(super) fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         hash ^= u64::from(b);
@@ -40,7 +40,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn source_cache_key(src: &SourceInput) -> String {
+pub(super) fn source_cache_key(src: &SourceInput) -> String {
     match &src.path {
         Some(p) => p.to_string_lossy().into_owned(),
         None => format!("mem://{}", src.name),
@@ -69,6 +69,7 @@ pub(super) fn compile_project_snapshot(
     jdk: &JdkInfo,
     plan: &RunTargetPlan,
     current_hashes: &HashMap<String, u64>,
+    current_pom_hash: Option<u64>,
     prev_snapshot: Option<(&SnapshotSummary, &SnapshotCacheMeta)>,
     cached_maven_cp: Option<Vec<PathBuf>>,
     log: &dyn Fn(String),
@@ -86,6 +87,8 @@ pub(super) fn compile_project_snapshot(
                 &mvn_bin,
                 workspace_root,
                 module_dir,
+                current_hashes,
+                current_pom_hash,
                 cached_maven_cp,
                 log,
             ),
@@ -105,6 +108,7 @@ pub(super) fn compile_project_snapshot(
                         source_roots,
                         target_source.as_deref(),
                         current_hashes,
+                        current_pom_hash,
                         prev_snapshot,
                         log,
                     )
@@ -120,18 +124,21 @@ pub(super) fn compile_project_snapshot(
             source_roots,
             target_source.as_deref(),
             current_hashes,
+            current_pom_hash,
             prev_snapshot,
             log,
         ),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_base_javac_snapshot(
     jdk: &JdkInfo,
     plan: &RunTargetPlan,
     source_roots: &[PathBuf],
     target_source: Option<&Path>,
     current_hashes: &HashMap<String, u64>,
+    current_pom_hash: Option<u64>,
     prev_snapshot: Option<(&SnapshotSummary, &SnapshotCacheMeta)>,
     log: &dyn Fn(String),
 ) -> Result<SnapshotSummary, BuildError> {
@@ -175,7 +182,7 @@ fn compile_base_javac_snapshot(
             .keys()
             .all(|k| current_hashes.contains_key(k))
     {
-        let changed_sources: Vec<StagedSource> = plan
+        let changed_sources: Vec<StagedSource<'_>> = plan
             .sources
             .iter()
             .zip(staged_sources.iter())
@@ -254,7 +261,7 @@ fn compile_base_javac_snapshot(
                 {
                     log(format!(
                         "Compilação focada em '{}' concluída via -sourcepath (outros arquivos não referenciados foram ignorados).",
-                        target_src.name
+                        target_src.source.name
                     ));
                 } else {
                     let _ = fs::remove_dir_all(&staging_dir);
@@ -267,7 +274,12 @@ fn compile_base_javac_snapshot(
         }
     }
 
-    let main_class = match resolve_main_class(&staged_sources, plan.main_source_hint.as_deref()) {
+    let main_class = match resolve_main_class(
+        staged_sources
+            .iter()
+            .map(|s| (s.source.name.as_str(), s.source.text.as_str())),
+        plan.main_source_hint.as_deref(),
+    ) {
         Ok(main_class) => main_class,
         Err(reason) => {
             let _ = fs::remove_dir_all(&staging_dir);
@@ -275,6 +287,11 @@ fn compile_base_javac_snapshot(
         }
     };
 
+    let cache_meta = SnapshotCacheMeta {
+        jdk_home: jdk.home.clone(),
+        pom_hash: current_pom_hash,
+        file_hashes: current_hashes.clone(),
+    };
     promote_staging_snapshot(
         &build_root,
         &staging_dir,
@@ -282,14 +299,15 @@ fn compile_base_javac_snapshot(
         &plan.display_name,
         main_class,
         Vec::new(),
+        Some(&cache_meta),
     )
 }
 
 fn find_target_staged_source<'a>(
-    staged_sources: &'a [StagedSource],
+    staged_sources: &'a [StagedSource<'a>],
     target_source: Option<&Path>,
     main_source_hint: Option<&str>,
-) -> Option<&'a StagedSource> {
+) -> Option<&'a StagedSource<'a>> {
     if let Some(target_path) = target_source
         && let Some(found) = staged_sources
             .iter()
@@ -300,7 +318,7 @@ fn find_target_staged_source<'a>(
     if let Some(hint) = main_source_hint
         && let Some(found) = staged_sources
             .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(hint))
+            .find(|s| s.source.name.eq_ignore_ascii_case(hint))
     {
         return Some(found);
     }
@@ -313,11 +331,17 @@ fn run_javac_compile(
     staging_classes: &Path,
     extra_cp: Option<&Path>,
     sourcepath: &[PathBuf],
-    sources: &[StagedSource],
+    sources: &[StagedSource<'_>],
 ) -> Result<(), BuildError> {
     let argfile_path = staging_dir.join("javac.args");
-    write_javac_argfile(&argfile_path, staging_classes, extra_cp, sourcepath, sources)
-        .map_err(BuildError::Infrastructure)?;
+    write_javac_argfile(
+        &argfile_path,
+        staging_classes,
+        extra_cp,
+        sourcepath,
+        sources,
+    )
+    .map_err(BuildError::Infrastructure)?;
 
     let mut cmd = Command::new(&jdk.javac_bin);
     configure_child_command(&mut cmd);
@@ -357,11 +381,11 @@ fn run_javac_compile(
     Ok(())
 }
 
-fn materialize_sources(
+fn materialize_sources<'a>(
     project_key: &ProjectKey,
     staging_dir: &Path,
-    sources: &[SourceInput],
-) -> Result<Vec<StagedSource>, String> {
+    sources: &'a [SourceInput],
+) -> Result<Vec<StagedSource<'a>>, String> {
     let mut out = Vec::with_capacity(sources.len());
     let materialized_root = staging_dir.join("src");
 
@@ -370,6 +394,9 @@ fn materialize_sources(
             continue;
         }
         let file_path = match (&src.path, project_key) {
+            (Some(disk_path), ProjectKey::Directory(_)) if src.from_disk => {
+                jvm_safe_path(disk_path)
+            }
             (Some(disk_path), ProjectKey::Directory(_)) if disk_path.is_file() => {
                 let disk_text = fs::read_to_string(disk_path).ok();
                 if disk_text.as_deref() == Some(src.text.as_str()) {
@@ -382,8 +409,7 @@ fn materialize_sources(
         };
         out.push(StagedSource {
             file_path,
-            name: src.name.clone(),
-            text: src.text.clone(),
+            source: src,
         });
     }
     if out.is_empty() {
@@ -425,7 +451,7 @@ fn write_javac_argfile(
     classes_dir: &Path,
     extra_cp: Option<&Path>,
     sourcepath: &[PathBuf],
-    sources: &[StagedSource],
+    sources: &[StagedSource<'_>],
 ) -> Result<(), String> {
     let mut content = String::new();
     content.push_str("-d ");

@@ -1,21 +1,25 @@
-use super::build::BuildError;
+use super::build::{BuildError, SnapshotCacheMeta};
 use super::diagnostics::parse_javac_diagnostics;
-use super::java_source::{StagedSource, resolve_main_class};
+use super::java_source::resolve_main_class;
 use super::jdk::{configure_child_command, jvm_safe_path};
 use super::next_sequence;
 use super::types::{JdkInfo, RunTargetPlan, SnapshotSummary};
 use super::workspace::{copy_dir_contents, prepare_build_root, promote_staging_snapshot};
 use crate::documents::same_file_path;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_maven_snapshot(
     jdk: &JdkInfo,
     plan: &RunTargetPlan,
     mvn_bin: &Path,
     workspace_root: &Path,
     module_dir: &Path,
+    current_hashes: &HashMap<String, u64>,
+    current_pom_hash: Option<u64>,
     cached_maven_cp: Option<Vec<PathBuf>>,
     log: &dyn Fn(String),
 ) -> Result<SnapshotSummary, BuildError> {
@@ -103,27 +107,19 @@ pub(super) fn compile_maven_snapshot(
     } else if pom_declares_external_dependencies(&module_dir.join("pom.xml")) {
         log("Resolvendo classpath das dependências Maven…".to_owned());
         let cp_file = staging_dir.join("maven-runtime.cp");
-        if let Some(deps) = resolve_maven_runtime_classpath(
-            mvn_bin,
-            jdk,
-            run_dir,
-            module_rel.as_deref(),
-            &cp_file,
-        ) {
+        if let Some(deps) =
+            resolve_maven_runtime_classpath(mvn_bin, jdk, run_dir, module_rel.as_deref(), &cp_file)
+        {
             extra_classpath = deps;
         }
     }
 
-    let staged_for_main: Vec<StagedSource> = plan
-        .sources
-        .iter()
-        .map(|s| StagedSource {
-            file_path: s.path.clone().unwrap_or_default(),
-            name: s.name.clone(),
-            text: s.text.clone(),
-        })
-        .collect();
-    let main_class = match resolve_main_class(&staged_for_main, plan.main_source_hint.as_deref()) {
+    let main_class = match resolve_main_class(
+        plan.sources
+            .iter()
+            .map(|s| (s.name.as_str(), s.text.as_str())),
+        plan.main_source_hint.as_deref(),
+    ) {
         Ok(main_class) => main_class,
         Err(reason) => {
             let _ = fs::remove_dir_all(&staging_dir);
@@ -135,6 +131,11 @@ pub(super) fn compile_maven_snapshot(
         "Build Maven concluído com sucesso (classe principal: {main_class})."
     ));
 
+    let cache_meta = SnapshotCacheMeta {
+        jdk_home: jdk.home.clone(),
+        pom_hash: current_pom_hash,
+        file_hashes: current_hashes.clone(),
+    };
     promote_staging_snapshot(
         &build_root,
         &staging_dir,
@@ -142,10 +143,11 @@ pub(super) fn compile_maven_snapshot(
         &plan.display_name,
         main_class,
         extra_classpath,
+        Some(&cache_meta),
     )
 }
 
-fn resolve_maven_runtime_classpath(
+pub(super) fn resolve_maven_runtime_classpath(
     mvn_bin: &Path,
     jdk: &JdkInfo,
     run_dir: &Path,

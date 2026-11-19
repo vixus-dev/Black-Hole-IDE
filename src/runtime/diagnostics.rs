@@ -49,7 +49,10 @@ fn try_parse_javac_line(line: &str) -> Option<CompileDiagnostic> {
         && let Some((coords, msg_part)) = bracket_rest.split_once(']')
     {
         let (line_num, col_num) = if let Some((l, c)) = coords.split_once(',') {
-            (l.trim().parse::<usize>().ok()?, c.trim().parse::<usize>().ok())
+            (
+                l.trim().parse::<usize>().ok()?,
+                c.trim().parse::<usize>().ok(),
+            )
         } else {
             (coords.trim().parse::<usize>().ok()?, None)
         };

@@ -8,11 +8,16 @@ pub struct InstanceOutputBuffer {
     partial_stderr: String,
     total_bytes: usize,
     truncated: bool,
+    revision: u64,
 }
 
 impl InstanceOutputBuffer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn clear(&mut self) {
@@ -21,6 +26,7 @@ impl InstanceOutputBuffer {
         self.partial_stderr.clear();
         self.total_bytes = 0;
         self.truncated = false;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn push_line(&mut self, stream: StreamKind, line: impl Into<String>) {
@@ -30,6 +36,7 @@ impl InstanceOutputBuffer {
             text,
             complete_line: true,
         });
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn push_chunk(&mut self, stream: StreamKind, chunk: &str) {
@@ -81,6 +88,40 @@ impl InstanceOutputBuffer {
                 self.push_line(stream, chunk);
             }
         }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.completed.len()
+            + usize::from(!self.partial_stdout.is_empty())
+            + usize::from(!self.partial_stderr.is_empty())
+    }
+
+    pub fn row_at(&self, index: usize) -> Option<(StreamKind, &str, bool)> {
+        if index < self.completed.len() {
+            let entry = &self.completed[index];
+            return Some((entry.stream, entry.text.as_str(), entry.complete_line));
+        }
+        let mut idx = index - self.completed.len();
+        if !self.partial_stdout.is_empty() {
+            if idx == 0 {
+                return Some((StreamKind::Stdout, self.partial_stdout.as_str(), false));
+            }
+            idx -= 1;
+        }
+        if !self.partial_stderr.is_empty() && idx == 0 {
+            return Some((StreamKind::Stderr, self.partial_stderr.as_str(), false));
+        }
+        None
+    }
+
+    pub fn has_stream(&self, stream: StreamKind) -> bool {
+        let has_partial = match stream {
+            StreamKind::Stdout => !self.partial_stdout.is_empty(),
+            StreamKind::Stderr => !self.partial_stderr.is_empty(),
+            _ => false,
+        };
+        has_partial || self.completed.iter().any(|entry| entry.stream == stream)
     }
 
     pub fn entries(&self) -> Vec<TerminalEntry> {
@@ -102,6 +143,7 @@ impl InstanceOutputBuffer {
         out
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn combined_text(&self) -> String {
         let mut out = String::new();
         for entry in &self.completed {
