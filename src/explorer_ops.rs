@@ -46,7 +46,9 @@ pub fn downloads_dir() -> Result<PathBuf, String> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
-        .ok_or_else(|| "Não foi possível localizar a pasta do usuário para salvar em Downloads.".to_owned())?;
+        .ok_or_else(|| {
+            "Não foi possível localizar a pasta do usuário para salvar em Downloads.".to_owned()
+        })?;
     let downloads = home.join("Downloads");
     if downloads.is_dir() {
         return Ok(downloads);
@@ -240,12 +242,8 @@ fn copy_dir_recursive(src: &Path, dst: &Path, count: &mut usize) -> Result<(), S
             "Limite de {MAX_COPY_ENTRIES} itens atingido durante a cópia."
         ));
     }
-    fs::create_dir(dst).map_err(|error| {
-        format!(
-            "Não foi possível criar a pasta {}: {error}.",
-            dst.display()
-        )
-    })?;
+    fs::create_dir(dst)
+        .map_err(|error| format!("Não foi possível criar a pasta {}: {error}.", dst.display()))?;
     let entries = fs::read_dir(src).map_err(|error| {
         format!(
             "Não foi possível listar a pasta {}: {error}.",
@@ -253,19 +251,11 @@ fn copy_dir_recursive(src: &Path, dst: &Path, count: &mut usize) -> Result<(), S
         )
     })?;
     for entry in entries {
-        let entry = entry.map_err(|error| {
-            format!(
-                "Erro ao ler item da pasta {}: {error}.",
-                src.display()
-            )
-        })?;
+        let entry = entry
+            .map_err(|error| format!("Erro ao ler item da pasta {}: {error}.", src.display()))?;
         let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|error| {
-            format!(
-                "Não foi possível consultar {}: {error}.",
-                path.display()
-            )
-        })?;
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Não foi possível consultar {}: {error}.", path.display()))?;
         if is_link_or_reparse(&meta) {
             continue;
         }
@@ -442,9 +432,8 @@ fn collect_dir_for_archive(
             continue;
         }
         let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|error| {
-            format!("Não foi possível consultar {}: {error}.", path.display())
-        })?;
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Não foi possível consultar {}: {error}.", path.display()))?;
         if is_link_or_reparse(&meta) {
             continue;
         }
@@ -530,17 +519,27 @@ fn write_zip_file(dest: &Path, entries: &[(String, Vec<u8>)]) -> io::Result<()> 
         let entry_total = 30u32
             .checked_add(u32::from(name_len))
             .and_then(|v| v.checked_add(size))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Arquivo ZIP excede 4 GiB."))?;
-        offset = offset
-            .checked_add(entry_total)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Arquivo ZIP excede 4 GiB."))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Arquivo ZIP excede 4 GiB.")
+            })?;
+        offset = offset.checked_add(entry_total).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Arquivo ZIP excede 4 GiB.")
+        })?;
     }
 
     let cd_offset = offset;
-    let cd_size = u32::try_from(central_dir.len())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Diretório central excede 4 GiB."))?;
-    let entry_count = u16::try_from(entries.len())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Muitas entradas para ZIP clássico."))?;
+    let cd_size = u32::try_from(central_dir.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Diretório central excede 4 GiB.",
+        )
+    })?;
+    let entry_count = u16::try_from(entries.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Muitas entradas para ZIP clássico.",
+        )
+    })?;
 
     file.write_all(&central_dir)?;
 
@@ -644,19 +643,31 @@ mod tests {
         fs::create_dir_all(project.join("src")).unwrap();
         fs::write(project.join("src/Olá.java"), "class Olá {}").unwrap();
 
-        let zip1 = export_to_archive(&ExportSource::Disk(project.clone()), ExportFormat::Zip, &out_dir)
-            .unwrap();
+        let zip1 = export_to_archive(
+            &ExportSource::Disk(project.clone()),
+            ExportFormat::Zip,
+            &out_dir,
+        )
+        .unwrap();
         assert_eq!(zip1.file_name().unwrap(), "demo-app.zip");
         let zip_bytes = fs::read(&zip1).unwrap();
         assert_eq!(&zip_bytes[0..4], &0x0403_4b50u32.to_le_bytes());
-        assert!(zip_bytes.windows(b"src/Ol\xc3\xa1.java".len()).any(|w| w == b"src/Ol\xc3\xa1.java"));
+        assert!(
+            zip_bytes
+                .windows(b"src/Ol\xc3\xa1.java".len())
+                .any(|w| w == b"src/Ol\xc3\xa1.java")
+        );
 
-        let zip2 = export_to_archive(&ExportSource::Disk(project.clone()), ExportFormat::Zip, &out_dir)
-            .unwrap();
+        let zip2 = export_to_archive(
+            &ExportSource::Disk(project.clone()),
+            ExportFormat::Zip,
+            &out_dir,
+        )
+        .unwrap();
         assert_eq!(zip2.file_name().unwrap(), "demo-app (1).zip");
 
-        let jar1 = export_to_archive(&ExportSource::Disk(project), ExportFormat::Jar, &out_dir)
-            .unwrap();
+        let jar1 =
+            export_to_archive(&ExportSource::Disk(project), ExportFormat::Jar, &out_dir).unwrap();
         assert_eq!(jar1.file_name().unwrap(), "demo-app.jar");
         let jar_bytes = fs::read(&jar1).unwrap();
         assert_eq!(&jar_bytes[0..4], &0x0403_4b50u32.to_le_bytes());
@@ -677,7 +688,11 @@ mod tests {
         let jar = export_to_archive(&source, ExportFormat::Jar, &out_dir).unwrap();
         assert_eq!(jar.file_name().unwrap(), "orbit-demo.jar");
         let bytes = fs::read(&jar).unwrap();
-        assert!(bytes.windows(b"META-INF/MANIFEST.MF".len()).any(|w| w == b"META-INF/MANIFEST.MF"));
+        assert!(
+            bytes
+                .windows(b"META-INF/MANIFEST.MF".len())
+                .any(|w| w == b"META-INF/MANIFEST.MF")
+        );
         assert!(bytes.windows(b"Main.java".len()).any(|w| w == b"Main.java"));
     }
 
