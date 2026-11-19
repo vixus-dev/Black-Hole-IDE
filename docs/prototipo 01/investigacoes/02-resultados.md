@@ -2,6 +2,8 @@
 
 **Rodada:** 2026-11-12, Windows local. **Base Git:** `5ee4621` mais alterações locais de planejamento anteriores e fixtures/documentos desta rodada. Não houve implementação da IDE, branch, staging, commit ou publicação. Testes executados nesta sessão pelo próprio agente; não houve revisão independente. O [roteiro](01-roteiro-das-investigacoes.md) continua como plano dos cenários, e cada investigação tem registro próprio.
 
+> **Revisão documental posterior, 2026-11-12:** a [baseline fixada](03-baseline-java-fixada.md) conserva o par instalado JDT LS `1.63.0.202610161533` + Java Debug `0.53.2`, com servidor Java 25 e aplicação padrão Java 21 em caminhos distintos. O [lock de referência](java-toolchain.lock.json) ainda não é aplicado pelos scripts. A revisão estática identificou que o harness JDT LS também lança a aplicação com Java 25; a atribuição anterior a JDK 21 foi qualificada em INV-02. Esta revisão não repetiu testes; saídas e medições abaixo permanecem históricas, e o usuário fará o reteste.
+
 | ID | Estado desta rodada | Resultado documentado |
 | --- | --- | --- |
 | INV-01 | Parcial | [Dois candidatos nativos comparados por documentação; LSP publicou diagnóstico UTF-16 correto de buffer não salvo. PoC Rust pendente.](INV-01-editor-e-diagnosticos.md) |

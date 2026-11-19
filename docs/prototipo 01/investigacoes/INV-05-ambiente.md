@@ -15,7 +15,9 @@
 | JDT LS / Java Debug | JDT LS `1.63.0.202610161533` na extensão Red Hat Java 1.58.0; bundle Java Debug 0.53.2 na extensão VS Code 0.60.0 |
 | Rust | `rustc` e `cargo` não encontrados em `PATH`; nenhuma PoC Rust foi executada |
 
-O [README oficial do JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) exige Java 21 ou superior para o servidor e documenta `-configuration` e `-data` separados. O servidor desta máquina foi iniciado com JDK 25; os projetos Maven foram compilados com JDK 21. A separação foi exercitada, não apenas presumida.
+O [README da tag JDT LS v1.63.0](https://github.com/eclipse-jdtls/eclipse.jdt.ls/blob/v1.63.0/README.md#requirements) informa Java 21 mínimo para essa fonte e documenta `-configuration` e `-data` separados. O servidor desta máquina foi iniciado com JDK 25; os projetos Maven foram compilados com JDK 21. A separação foi exercitada, não apenas presumida.
+
+> **Revisão de 2026-11-12, sem nova execução:** os manifests da distribuição local incluem dependências essenciais com requisito JavaSE 25; a tag e o core isolado não comprovam compatibilidade do pacote instalado com servidor Java 21. A [baseline escolhida](03-baseline-java-fixada.md) mantém servidor Java 25 e aplicação padrão Java 21 separados, com inventário de hashes e reteste pendente. Além disso, o harness JDT LS atual reutiliza Java 25 no lançamento da aplicação; isso não altera a evidência dos ensaios Maven com JDK 21.
 
 ## Testes e resultados
 
