@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title description">
+  <title id="title">Black Hole — conceito de interface do Protótipo 01</title>
+  <desc id="description">Prévia conceitual estática, não aplicação em execução. IDE nativa escura com vidro azul, relevo sutil, árvore de dois projetos de exemplo, editor Java e console sem execução. Serviço Java não conectado.</desc>
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#213544"/><stop offset=".48" stop-color="#15232e"/><stop offset="1" stop-color="#111a25"/></linearGradient>
+    <linearGradient id="toolbar" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#253844" stop-opacity=".8"/><stop offset="1" stop-color="#18222e" stop-opacity=".93"/></linearGradient>
+    <linearGradient id="button" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#324551"/><stop offset="1" stop-color="#22313d"/></linearGradient>
+    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#b6f5f7"/><stop offset=".5" stop-color="#66dde8"/><stop offset="1" stop-color="#4a6e8d"/></linearGradient>
+    <radialGradient id="ambient"><stop stop-color="#4dc4d1" stop-opacity=".14"/><stop offset="1" stop-color="#4dc4d1" stop-opacity="0"/></radialGradient>
+    <filter id="soft-shadow" x="-40%" y="-80%" width="180%" height="260%"><feDropShadow dx="3" dy="4" stdDeviation="4" flood-color="#050a10" flood-opacity=".55"/><feDropShadow dx="-1" dy="-1" stdDeviation="1" flood-color="#7092a6" flood-opacity=".16"/></filter>
+    <clipPath id="window"><rect x="18" y="18" width="1404" height="864" rx="15"/></clipPath>
+    <style>
+      text {font-family:"Segoe UI",Arial,sans-serif;fill:#e8f0f5;font-size:13px}
+      .secondary{fill:#a3b4c4}.muted{fill:#7d90a3}.accent{fill:#66dde8}.small{font-size:11px}.mono{font-family:"Cascadia Code",Consolas,monospace}.code{font-size:15px}.kw{fill:#b9adf0}.type{fill:#80d7dd}.str{fill:#e9ba7c}.comment{fill:#7d90a3}.icon{fill:none;stroke:#a3b4c4;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.rule{stroke:#90b7cc;stroke-opacity:.11}
+    </style>
+    <g id="folder"><path d="M1 4h5l2 2h10v11H1Z" fill="#b2a078" fill-opacity=".15" stroke="#b2a078" stroke-width="1.2" stroke-linejoin="round"/></g>
+    <g id="java"><rect x="1" y="1" width="15" height="18" rx="3" fill="#d8ad7d" fill-opacity=".09" stroke="#d8ad7d" stroke-opacity=".5"/><text x="5" y="14" fill="#e9ba7c" style="font-size:11px;font-weight:600">J</text></g>
+    <g id="chevron"><path d="m1 3 4 4-4 4" fill="none" stroke="#7d90a3" stroke-width="1.3" stroke-linecap="round"/></g>
+  </defs>
+  <rect width="1440" height="900" fill="#080d14"/>
+  <rect x="18" y="18" width="1404" height="864" rx="15" fill="url(#shell)" stroke="#65869c" stroke-opacity=".3"/>
+  <g clip-path="url(#window)">
+    <ellipse cx="340" cy="18" rx="580" ry="240" fill="url(#ambient)"/>
+    <rect x="18" y="18" width="1404" height="32" fill="#121c27" fill-opacity=".75"/>
+    <text x="41" y="39" class="secondary small">Black Hole</text>
+    <text x="611" y="39" class="muted small">Protótipo 01 — prévia conceitual</text>
+    <path d="M1294 33h10m40-4v9h-10v-9zm40 0 9 9m0-9-9 9" class="icon" opacity=".8"/>
+    <path d="M18 50H1422" class="rule"/>
+
+    <rect x="18" y="50" width="1404" height="64" fill="url(#toolbar)"/>
+    <g transform="translate(50 82)">
+      <ellipse rx="16" ry="7" transform="rotate(-26)" fill="none" stroke="url(#orbit)" stroke-width="1.6"/>
+      <circle r="8" fill="#101720" stroke="#b6f5f7" stroke-width="1.3"/>
+      <path d="M-14 8Q0 3 14-8" fill="none" stroke="#66dde8" stroke-width="2"/>
+    </g>
+    <text x="80" y="87" font-size="17" font-weight="600" letter-spacing="-.4">Black Hole</text>
+    <path d="M197 68V96" class="rule"/>
+    <text x="214" y="78" class="muted small">Workspace de exemplo</text>
+    <text x="214" y="96" font-weight="600">java-playground</text>
+    <path d="m353 83 4 4 4-4" class="icon"/>
+    <rect x="477" y="65" width="435" height="34" rx="7" fill="#101a24" stroke="#82a5b9" stroke-opacity=".17"/>
+    <path d="m494 79a5 5 0 1 0 10 0 5 5 0 0 0-10 0m9 4 4 4" class="icon"/>
+    <text x="520" y="87" class="secondary">Buscar arquivo ou comando</text>
+    <rect x="856" y="73" width="44" height="18" rx="4" fill="#263541"/><text x="864" y="86" class="small secondary">Ctrl P</text>
+    <circle cx="971" cy="82" r="3" fill="#e9ba7c"/><text x="982" y="86" class="secondary small">Java não conectado</text>
+    <g filter="url(#soft-shadow)"><rect x="1130" y="64" width="153" height="36" rx="7" fill="url(#button)" stroke="#b4d6e6" stroke-opacity=".15"/></g>
+    <path d="m1147 75 10 7-10 7Z" fill="#7d90a3"/>
+    <text x="1169" y="87" class="secondary" font-weight="600">Executar</text>
+    <path d="M1253 72V92m13-11 3 3 3-3" class="icon" opacity=".5"/>
+    <rect x="1299" y="64" width="36" height="36" rx="7" fill="#1d2b37" stroke="#a3c8dc" stroke-opacity=".12"/>
+    <path d="M1310 75h14m-14 7h14m-14 7h14m-10-17v6m6 1v6m-9 1v6" class="icon"/>
+    <rect x="1350" y="68" width="28" height="28" rx="7" fill="#34414d"/><text x="1356" y="87" class="secondary small" font-weight="600">BH</text>
+    <path d="M18 114H1422" class="rule"/>
+
+    <rect x="18" y="115" width="55" height="739" fill="#15202b" fill-opacity=".72"/>
+    <rect x="27" y="133" width="37" height="38" rx="8" fill="#2a414e" stroke="#9bd9e4" stroke-opacity=".16"/>
+    <rect x="18" y="140" width="2" height="24" rx="1" fill="#66dde8"/>
+    <g transform="translate(36 142)" fill="none" stroke="#a9eef0" stroke-width="1.5" stroke-linejoin="round"><path d="M0 2h8l3 3h8v15H0Z"/><path d="M0 8h19"/></g>
+    <g transform="translate(37 198)" class="icon"><circle cx="7" cy="7" r="7"/><path d="m12 12 6 6"/></g>
+    <g transform="translate(36 251)" class="icon"><circle cx="4" cy="3" r="2.5"/><circle cx="16" cy="15" r="2.5"/><circle cx="4" cy="20" r="2.5"/><path d="M4 6v11m0-9h5q7 0 7 5"/></g>
+    <g transform="translate(36 308)" class="icon"><path d="m4 1 14 9-14 9Z"/></g>
+    <g transform="translate(36 800)" class="icon"><circle cx="9" cy="9" r="5"/><path d="M9 0v3m0 12v3M0 9h3m12 0h3M3 3l2 2m8 8 2 2M3 15l2-2m8-8 2-2"/></g>
+    <path d="M73 115V854" class="rule"/>
+
+    <rect x="74" y="115" width="252" height="739" fill="#17222d" fill-opacity=".82"/>
+    <text x="95" y="144" font-weight="600">Explorador</text>
+    <path d="M279 137v10m-5-5h10m14-3h2m4 0h2m4 0h2" class="icon"/>
+    <rect x="88" y="160" width="222" height="28" rx="5" fill="#111b25" stroke="#82a5b9" stroke-opacity=".1"/>
+    <path d="M99 170h11m-8 4h5m-3 4h1" class="icon"/><text x="120" y="179" class="small muted">Filtrar arquivos</text>
+    <path d="m94 214 4 4 4-4" class="icon"/><g transform="translate(114 207)"><use href="#folder"/></g><text x="141" y="222" font-weight="600">hello-java</text>
+    <rect x="268" y="209" width="36" height="17" rx="4" fill="#27313d"/><text x="274" y="221" class="small secondary">Java</text>
+    <path d="m114 245 4 4 4-4" class="icon"/><g transform="translate(134 237)"><use href="#folder"/></g><text x="161" y="252" class="secondary">src</text>
+    <path d="m134 275 4 4 4-4" class="icon"/><g transform="translate(154 267)"><use href="#folder"/></g><text x="181" y="282" class="secondary">main</text>
+    <path d="m154 305 4 4 4-4" class="icon"/><g transform="translate(174 297)"><use href="#folder"/></g><text x="201" y="312" class="secondary">java</text>
+    <path d="m174 335 4 4 4-4" class="icon"/><text x="195" y="342" class="secondary">dev.blackhole</text>
+    <rect x="84" y="354" width="233" height="30" rx="5" fill="#294653" fill-opacity=".7"/>
+    <rect x="84" y="360" width="2" height="18" rx="1" fill="#66dde8"/>
+    <g transform="translate(194 359)"><use href="#java"/></g><text x="220" y="374" fill="#d7eef1">Main.java</text>
+    <g transform="translate(135 391)"><path d="m0 4 4-4m-4 4 4 4m11-8 4 4-4 4m-5-9-3 10" class="icon" stroke="#a3b4c4"/></g><text x="161" y="405" class="secondary">pom.xml</text>
+    <path d="m95 439 4 4-4 4" class="icon"/><g transform="translate(114 434)"><use href="#folder"/></g><text x="141" y="449" class="secondary">echo-service</text>
+    <rect x="268" y="436" width="36" height="17" rx="4" fill="#27313d"/><text x="274" y="448" class="small secondary">Java</text>
+    <path d="M92 477H307" class="rule"/>
+    <text x="96" y="503" class="small muted">2 projetos independentes</text>
+    <text x="96" y="522" class="small muted">Maven · Java 21</text>
+    <path d="M326 115V854" class="rule"/>
+
+    <rect x="327" y="115" width="1095" height="501" fill="#101720"/>
+    <rect x="327" y="115" width="1095" height="40" fill="#15202a"/>
+    <rect x="327" y="115" width="171" height="40" fill="#101720"/>
+    <path d="M327 115H498" stroke="#66dde8" stroke-width="2"/>
+    <g transform="translate(345 125)"><use href="#java"/></g><text x="371" y="140">Main.java</text>
+    <path d="m477 131 7 7m0-7-7 7" class="icon" opacity=".65"/>
+    <path d="M498 119V150" class="rule"/>
+    <path d="m519 132-4 4 4 4m9-8 4 4-4 4m-2-9-3 10" class="icon"/><text x="544" y="140" class="secondary">pom.xml</text>
+    <path d="m633 131 7 7m0-7-7 7" class="icon" opacity=".4"/>
+    <text x="1330" y="140" class="small muted">Exemplo</text>
+    <path d="M327 155H1422" class="rule"/>
+    <text x="346" y="177" class="small secondary">hello-java</text><path d="m416 169 3 3-3 3" class="icon" opacity=".55"/>
+    <text x="431" y="177" class="small muted">src</text><path d="m459 169 3 3-3 3" class="icon" opacity=".55"/>
+    <text x="474" y="177" class="small muted">main</text><path d="m514 169 3 3-3 3" class="icon" opacity=".55"/>
+    <text x="529" y="177" class="small muted">java</text><path d="m565 169 3 3-3 3" class="icon" opacity=".55"/>
+    <text x="580" y="177" class="small secondary">dev.blackhole</text><path d="m664 169 3 3-3 3" class="icon" opacity=".55"/>
+    <text x="679" y="177" class="small secondary">Main</text>
+    <path d="M327 190H1422" class="rule" opacity=".5"/>
+
+    <rect x="384" y="415" width="1038" height="22" fill="#20303d" fill-opacity=".46"/>
+    <path d="M444 300V544M480 324V522M516 349V500" stroke="#6b8da1" stroke-opacity=".13"/>
+    <g class="mono small muted" text-anchor="end">
+      <text x="366" y="222">1</text><text x="366" y="244">2</text><text x="366" y="266">3</text><text x="366" y="288">4</text><text x="366" y="310">5</text><text x="366" y="332">6</text><text x="366" y="354">7</text><text x="366" y="376">8</text><text x="366" y="398">9</text><text x="366" y="420">10</text><text x="366" y="442">11</text><text x="366" y="464">12</text><text x="366" y="486">13</text><text x="366" y="508">14</text><text x="366" y="530">15</text><text x="366" y="552">16</text><text x="366" y="574">17</text>
+    </g>
+    <g class="mono code" xml:space="preserve">
+      <text x="397" y="222"><tspan class="kw">package</tspan> dev.blackhole;</text>
+      <text x="397" y="266"><tspan class="kw">import</tspan> java.util.<tspan class="type">Scanner</tspan>;</text>
+      <text x="397" y="310"><tspan class="kw">public class</tspan> <tspan class="type">Main</tspan> {</text>
+      <text x="433" y="332"><tspan class="kw">public static void</tspan> <tspan class="type">main</tspan>(<tspan class="type">String</tspan>[] args) {</text>
+      <text x="469" y="354"><tspan class="comment">// Uma ideia começa com uma linha.</tspan></text>
+      <text x="469" y="376"><tspan class="kw">try</tspan> (<tspan class="kw">var</tspan> input = <tspan class="kw">new</tspan> <tspan class="type">Scanner</tspan>(<tspan class="type">System</tspan>.in)) {</text>
+      <text x="505" y="398"><tspan class="type">System</tspan>.out.println(<tspan class="str">"Olá, universo."</tspan>);</text>
+      <text x="505" y="420"><tspan class="type">System</tspan>.out.print(<tspan class="str">"Como você se chama? "</tspan>);</text>
+      <text x="505" y="442"><tspan class="kw">String</tspan> nome = input.nextLine();</text>
+      <text x="505" y="486"><tspan class="type">System</tspan>.out.println(<tspan class="str">"Bem-vindo, "</tspan> + nome + <tspan class="str">"!"</tspan>);</text>
+      <text x="469" y="508">}</text>
+      <text x="433" y="530">}</text>
+      <text x="397" y="552">}</text>
+    </g>
+    <rect x="505" y="423" width="1.5" height="18" fill="#9eedf1"/>
+    <rect x="1408" y="199" width="5" height="214" rx="2.5" fill="#5d7b8c" fill-opacity=".27"/>
+    <text x="1280" y="594" class="small muted">Maven · aplicação Java</text>
+
+    <rect x="327" y="616" width="1095" height="238" fill="#121c26"/>
+    <path d="M327 616H1422" stroke="#90b7cc" stroke-opacity=".17"/>
+    <rect x="813" y="613" width="80" height="3" rx="1.5" fill="#a1b8c6" fill-opacity=".22"/>
+    <text x="349" y="641" font-weight="600">Console</text><path d="M349 652H400" stroke="#66dde8" stroke-width="2"/>
+    <text x="424" y="641" class="secondary">Problemas</text><rect x="494" y="627" width="101" height="20" rx="5" fill="#27323e"/><text x="503" y="641" class="small secondary">Análise pendente</text>
+    <path d="m1348 638 5-5 5 5m24-5 7 7m0-7-7 7" class="icon" opacity=".7"/>
+    <path d="M327 654H1422" class="rule"/>
+    <rect x="350" y="679" width="34" height="30" rx="6" fill="#22313e" stroke="#87b7ce" stroke-opacity=".15"/>
+    <path d="m359 688 5 5-5 5m10 0h7" class="icon"/>
+    <text x="399" y="694" font-weight="600">Nenhuma execução iniciada</text>
+    <text x="399" y="717" class="secondary">Conecte o ambiente Java para compilar e executar este projeto.</text>
+    <text x="399" y="741" class="small muted">Cada execução terá seu próprio console e entrada por linha.</text>
+    <rect x="1193" y="680" width="199" height="34" rx="6" fill="#233c48" stroke="#66dde8" stroke-opacity=".25"/>
+    <text x="1240" y="702" class="accent" font-weight="600">Configurar Java</text>
+    <rect x="347" y="801" width="1055" height="34" rx="6" fill="#0f1822" stroke="#82a5b9" stroke-opacity=".12"/>
+    <text x="359" y="823" class="mono muted">&gt;</text><text x="382" y="823" class="muted">Uma execução ativa habilita a entrada por linha</text>
+    <path d="M18 854H1422" class="rule"/>
+    <rect x="18" y="855" width="1404" height="27" fill="#192733"/>
+    <circle cx="36" cy="868" r="3" fill="#66dde8"/><text x="46" y="872" class="small secondary">Workspace de exemplo</text>
+    <circle cx="218" cy="868" r="3" fill="#e9ba7c"/><text x="228" y="872" class="small secondary">Java não conectado</text>
+    <text x="969" y="872" class="small secondary">Projeto: Java 21</text><text x="1096" y="872" class="small secondary">UTF-8</text><text x="1166" y="872" class="small secondary">4 espaços</text><text x="1266" y="872" class="small secondary">Ln 11, Col 13</text>
+  </g>
+  <rect x="18.5" y="18.5" width="1403" height="863" rx="14.5" fill="none" stroke="#b7d9e7" stroke-opacity=".13"/>
+</svg>
