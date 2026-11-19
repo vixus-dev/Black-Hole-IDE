@@ -1,0 +1,253 @@
+mod chrome_ui;
+mod console;
+mod editor;
+mod execution;
+mod explorer;
+mod overlays_ui;
+mod samples;
+mod state;
+
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    runtime::{ExecutionCoordinator, RunState, StreamKind},
+    theme::{self, EDITOR},
+};
+use eframe::egui::{self, Color32, Key};
+use state::{CaptureState, EditorState, ExecutionState, ExplorerState, PendingClose, UiState};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub struct BlackHoleApp {
+    editor: EditorState,
+    explorer: ExplorerState,
+    exec: ExecutionState,
+    ui: UiState,
+    capture: CaptureState,
+}
+
+impl BlackHoleApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::setup(&cc.egui_ctx);
+        let repaint_ctx = cc.egui_ctx.clone();
+        let runtime = ExecutionCoordinator::new(Arc::new(move || {
+            repaint_ctx.request_repaint();
+        }));
+        let mut app = Self::new_with_runtime(runtime);
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--screenshot" => app.capture.screenshot = args.next().map(PathBuf::from),
+                "--open" => {
+                    if let Some(path) = args.next() {
+                        app.open_cli_path(path.into());
+                    }
+                }
+                "--run-on-start" => app.exec.run_on_start = true,
+                "--stdin-line" => app.exec.auto_stdin_line = args.next(),
+                _ => (),
+            }
+        }
+        app
+    }
+
+    pub(super) fn new_with_runtime(runtime: ExecutionCoordinator) -> Self {
+        Self {
+            editor: EditorState::new_with_samples(),
+            explorer: ExplorerState::default(),
+            exec: ExecutionState::new(runtime),
+            ui: UiState::default(),
+            capture: CaptureState::default(),
+        }
+    }
+
+    pub(super) fn failure(&mut self, message: String) {
+        self.ui.notification = Some(("A operação não foi concluída".into(), true));
+        self.ui.error = Some(message);
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F5)) {
+            self.trigger_run();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::O)) {
+            self.open_dialog();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::S))
+            && self.editor.active != 0
+        {
+            self.save_document(self.editor.active, true);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::S))
+            && self.editor.active != 0
+        {
+            self.save_document(self.editor.active, false);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::P)) {
+            self.ui.palette_open = true;
+            self.ui.palette_focus = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::B)) {
+            self.ui.explorer_open = !self.ui.explorer_open;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::J)) {
+            self.ui.console_open = !self.ui.console_open;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Comma)) {
+            self.ui.settings_open = !self.ui.settings_open;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::W))
+            && self.editor.active != 0
+        {
+            self.request_tab_close(self.editor.active);
+        }
+        if self.ui.explorer_open && self.explorer.focused && !ctx.egui_wants_keyboard_input() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::C)) {
+                self.copy_explorer_target(None);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::V)) {
+                self.paste_into_explorer_target(None);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Delete)) {
+                self.request_delete_from_disk(None);
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            self.ui.palette_open = false;
+            self.ui.settings_open = false;
+            self.explorer.context_menu = None;
+            self.explorer.pending_delete = None;
+        }
+    }
+
+    fn handle_screenshot_capture(&mut self, ctx: &egui::Context) {
+        self.capture.frames += 1;
+        let ready_for_screenshot = if self.exec.has_auto_run {
+            let instance_ready = self.exec.active_instance.is_some_and(|id| {
+                let has_out = self
+                    .exec
+                    .runtime
+                    .instance_output(id)
+                    .is_some_and(|o| o.entries().iter().any(|e| e.stream == StreamKind::Stdout));
+                if self.exec.auto_stdin_line.is_some() {
+                    matches!(
+                        self.exec.runtime.instance_state(id),
+                        Some(RunState::Exited { .. } | RunState::Failed { .. })
+                    )
+                } else {
+                    has_out
+                }
+            });
+            if instance_ready {
+                self.capture.ready_frames += 1;
+            }
+            self.capture.ready_frames >= 4 || self.capture.frames >= 80
+        } else {
+            self.capture.frames >= 8
+        };
+        if ready_for_screenshot {
+            if let Some(path) = self.capture.screenshot.take() {
+                let close_ctx = ctx.clone();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                    egui::ScreenshotCallback::new(move |image| {
+                        let bytes: Vec<u8> =
+                            image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                        match image::save_buffer_with_format(
+                            &path,
+                            &bytes,
+                            image.size[0] as u32,
+                            image.size[1] as u32,
+                            image::ColorType::Rgba8,
+                            image::ImageFormat::Png,
+                        ) {
+                            Ok(()) => eprintln!("Screenshot saved: {}", path.display()),
+                            Err(error) => eprintln!("Screenshot failed: {error}"),
+                        }
+                        close_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }),
+                ));
+            }
+        } else if self.capture.screenshot.is_some() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl eframe::App for BlackHoleApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.process_runtime_events();
+        if self.exec.run_on_start {
+            self.exec.run_on_start = false;
+            self.exec.has_auto_run = true;
+            self.trigger_run();
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.ui.allow_close && self.editor.documents.iter().any(|d| d.is_dirty()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.ui.pending_close = Some(PendingClose::Window);
+            } else {
+                self.exec.runtime.shutdown_all();
+            }
+        }
+        if self.ui.pending_close.is_none()
+            && self.exec.pre_run_modal.is_none()
+            && self.explorer.pending_delete.is_none()
+            && self.ui.error.is_none()
+        {
+            self.shortcuts(&ctx);
+        }
+        egui::Panel::top("toolbar")
+            .exact_size(64.)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status")
+            .exact_size(28.)
+            .frame(egui::Frame::new().fill(Color32::from_rgb(19, 29, 39)))
+            .show(ui, |ui| self.status_ui(ui));
+        egui::Panel::left("rail")
+            .exact_size(50.)
+            .frame(egui::Frame::new().fill(Color32::from_rgb(18, 27, 37)))
+            .show(ui, |ui| self.rail(ui));
+        if self.ui.explorer_open {
+            egui::Panel::left("explorer")
+                .default_size(255.)
+                .min_size(190.)
+                .max_size(400.)
+                .resizable(true)
+                .frame(theme::glass_frame())
+                .show(ui, |ui| self.explorer_ui(ui));
+        }
+        if self.ui.console_open {
+            let viewport_h = ctx.input(|i| i.content_rect().height());
+            let max_console_h = (viewport_h * 0.42).clamp(200., 390.);
+            let default_console_h = if viewport_h < 700. { 210. } else { 255. };
+            egui::Panel::bottom("console")
+                .default_size(default_console_h)
+                .min_size(165.)
+                .max_size(max_console_h)
+                .resizable(true)
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(20, 30, 41))
+                        .inner_margin(egui::Margin {
+                            left: 10,
+                            right: 10,
+                            top: 6,
+                            bottom: 8,
+                        }),
+                )
+                .show(ui, |ui| self.console_ui(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(EDITOR).inner_margin(0))
+            .show(ui, |ui| self.editor_ui(ui));
+        self.explorer_context_menu_ui(&ctx);
+        self.export_toast_ui(&ctx);
+        self.palette_ui(&ctx);
+        self.settings_ui(&ctx);
+        self.pre_run_modal_ui(&ctx);
+        self.delete_confirm_modal_ui(&ctx);
+        self.close_modal(&ctx);
+        self.error_modal_ui(&ctx);
+        self.handle_screenshot_capture(&ctx);
+    }
+}
