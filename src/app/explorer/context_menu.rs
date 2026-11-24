@@ -32,13 +32,28 @@ impl BlackHoleApp {
         let menu_pos = egui::pos2(clamped_x, clamped_y);
 
         let target = menu.target.clone();
-        let can_run_java = target.as_ref().is_some_and(is_java_explorer_selection);
-        let can_copy = target.as_ref().is_some_and(|t| t.disk_path.is_some());
-        let can_paste = self.explorer.clipboard.is_some();
-        let can_export = target.is_some();
-        let can_delete_disk = target.as_ref().is_some_and(|t| t.disk_path.is_some());
+        let is_missing_project = target
+            .as_ref()
+            .is_some_and(|t| t.kind == ExplorerNodeKind::MissingProject);
+        let is_sample_project = target.as_ref().is_some_and(|t| {
+            t.kind == ExplorerNodeKind::Project
+                && t.disk_path.is_none()
+                && t.key == "sample://orbit-demo"
+        });
+        let has_active_workspace = self.workspace.active.is_some();
+        let can_export_workspace_jar =
+            target.is_none() && has_active_workspace && !self.explorer.projects.is_empty();
+        let can_run_java =
+            !is_missing_project && target.as_ref().is_some_and(is_java_explorer_selection);
+        let can_copy =
+            !is_missing_project && target.as_ref().is_some_and(|t| t.disk_path.is_some());
+        let can_paste = !is_missing_project && self.explorer.clipboard.is_some();
+        let can_export = !is_missing_project && target.is_some();
+        let can_delete_disk =
+            !is_missing_project && target.as_ref().is_some_and(|t| t.disk_path.is_some());
         let can_remove_workspace = target.as_ref().is_some_and(|t| match t.kind {
-            ExplorerNodeKind::Project => t.disk_path.is_some(),
+            ExplorerNodeKind::Project => t.disk_path.is_some() || t.key == "sample://orbit-demo",
+            ExplorerNodeKind::MissingProject => t.disk_path.is_some(),
             ExplorerNodeKind::File => {
                 if let Some(p) = &t.disk_path {
                     self.editor
@@ -60,6 +75,9 @@ impl BlackHoleApp {
 
         enum MenuAction {
             RunJava,
+            RelocateMissing,
+            ManageWorkspaces,
+            ExportWorkspaceJar,
             NewMock(NewItemMockKind),
             ImportProject,
             Export(ExportFormat),
@@ -82,14 +100,83 @@ impl BlackHoleApp {
 
                     // Cabeçalho contextual discreto mostrando o alvo selecionado
                     let header_text = match &target {
-                        Some(sel) => sel.name.as_str(),
-                        None => "Workspace",
+                        Some(sel) if sel.kind == ExplorerNodeKind::MissingProject => {
+                            format!("{} (ausente)", sel.name)
+                        }
+                        Some(sel) => sel.name.clone(),
+                        None => self
+                            .workspace
+                            .active_name()
+                            .unwrap_or("Workspace")
+                            .to_owned(),
                     };
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
-                        ui.label(RichText::new(header_text).size(11.0).color(MUTED).strong());
+                        ui.label(
+                            RichText::new(header_text)
+                                .size(11.0)
+                                .color(if is_missing_project { WARNING } else { MUTED })
+                                .strong(),
+                        );
                     });
                     draw_context_menu_separator(ui);
+
+                    if is_missing_project {
+                        let relocate_resp = draw_context_menu_row(
+                            ui,
+                            Icon::Folder,
+                            ACCENT,
+                            "Realocar pasta…",
+                            None,
+                            false,
+                            true,
+                            false,
+                        );
+                        if relocate_resp.hovered() {
+                            menu.open_submenu = None;
+                        }
+                        if relocate_resp.clicked() {
+                            chosen_action = Some(MenuAction::RelocateMissing);
+                        }
+
+                        let remove_resp = draw_context_menu_row(
+                            ui,
+                            Icon::RemoveFromWorkspace,
+                            WARNING,
+                            "Remover projeto do workspace",
+                            None,
+                            false,
+                            can_remove_workspace,
+                            false,
+                        );
+                        if remove_resp.hovered() {
+                            menu.open_submenu = None;
+                        }
+                        if can_remove_workspace && remove_resp.clicked() {
+                            chosen_action = Some(MenuAction::RemoveWorkspace);
+                        }
+                        draw_context_menu_separator(ui);
+                    }
+
+                    if is_sample_project {
+                        let remove_demo_resp = draw_context_menu_row(
+                            ui,
+                            Icon::RemoveFromWorkspace,
+                            WARNING,
+                            "Remover exemplo do workspace",
+                            Some("Del"),
+                            false,
+                            true,
+                            false,
+                        );
+                        if remove_demo_resp.hovered() {
+                            menu.open_submenu = None;
+                        }
+                        if remove_demo_resp.clicked() {
+                            chosen_action = Some(MenuAction::RemoveWorkspace);
+                        }
+                        draw_context_menu_separator(ui);
+                    }
 
                     if can_run_java {
                         let run_resp = draw_context_menu_row(
@@ -107,6 +194,45 @@ impl BlackHoleApp {
                         }
                         if run_resp.clicked() {
                             chosen_action = Some(MenuAction::RunJava);
+                        }
+                        draw_context_menu_separator(ui);
+                    }
+
+                    if target.is_none() {
+                        let ws_resp = draw_context_menu_row(
+                            ui,
+                            Icon::Project,
+                            ACCENT,
+                            "Gerenciar workspaces…",
+                            None,
+                            false,
+                            true,
+                            false,
+                        );
+                        if ws_resp.hovered() {
+                            menu.open_submenu = None;
+                        }
+                        if ws_resp.clicked() {
+                            chosen_action = Some(MenuAction::ManageWorkspaces);
+                        }
+
+                        if has_active_workspace {
+                            let ws_jar_resp = draw_context_menu_row(
+                                ui,
+                                Icon::Archive,
+                                WARNING,
+                                "Exportar JAR do workspace",
+                                Some(".jar"),
+                                false,
+                                can_export_workspace_jar,
+                                false,
+                            );
+                            if ws_jar_resp.hovered() {
+                                menu.open_submenu = None;
+                            }
+                            if can_export_workspace_jar && ws_jar_resp.clicked() {
+                                chosen_action = Some(MenuAction::ExportWorkspaceJar);
+                            }
                         }
                         draw_context_menu_separator(ui);
                     }
@@ -395,9 +521,10 @@ impl BlackHoleApp {
                             }
                             ContextSubmenu::Delete => {
                                 let remove_label = match target.as_ref().map(|t| t.kind) {
-                                    Some(ExplorerNodeKind::Project) => {
-                                        "Remover projeto do workspace"
-                                    }
+                                    Some(
+                                        ExplorerNodeKind::Project
+                                        | ExplorerNodeKind::MissingProject,
+                                    ) => "Remover projeto do workspace",
                                     _ => "Remover do workspace",
                                 };
                                 if draw_context_menu_row(
@@ -415,7 +542,10 @@ impl BlackHoleApp {
                                     chosen_action = Some(MenuAction::RemoveWorkspace);
                                 }
                                 let erase_label = match target.as_ref().map(|t| t.kind) {
-                                    Some(ExplorerNodeKind::Project) => "Apagar projeto do disco...",
+                                    Some(
+                                        ExplorerNodeKind::Project
+                                        | ExplorerNodeKind::MissingProject,
+                                    ) => "Apagar projeto do disco...",
                                     Some(ExplorerNodeKind::Folder | ExplorerNodeKind::Package) => {
                                         "Apagar pasta do disco..."
                                     }
@@ -455,6 +585,17 @@ impl BlackHoleApp {
                 MenuAction::RunJava => {
                     if let Some(sel) = target {
                         self.run_explorer_java_target(sel);
+                    }
+                }
+                MenuAction::RelocateMissing => {
+                    if let Some(path) = target.and_then(|sel| sel.disk_path) {
+                        self.relocate_missing_project_dialog(path);
+                    }
+                }
+                MenuAction::ManageWorkspaces => self.open_workspace_manager(),
+                MenuAction::ExportWorkspaceJar => {
+                    if let Err(error) = self.export_active_workspace_jar() {
+                        self.failure(error);
                     }
                 }
                 MenuAction::NewMock(kind) => self.trigger_new_item_mock(kind, target),

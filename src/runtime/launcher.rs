@@ -10,6 +10,7 @@ use super::types::{
     WakeCallback,
 };
 use super::workspace::session_hidden_root;
+use crate::documents::same_file_path;
 use std::fs;
 use std::io::Read;
 use std::net::TcpListener;
@@ -296,16 +297,33 @@ pub(super) fn spawn_java_instance(
 
     let sep = if cfg!(windows) { ";" } else { ":" };
     let mut cp_parts = Vec::with_capacity(2 + snapshot.extra_classpath.len());
-    cp_parts.push(jvm_safe_path(&snapshot.classes_dir).display().to_string());
+    let mut seen_cp: Vec<PathBuf> = Vec::with_capacity(2 + snapshot.extra_classpath.len());
+    let classes_safe = jvm_safe_path(&snapshot.classes_dir);
+    cp_parts.push(classes_safe.display().to_string());
+    seen_cp.push(classes_safe);
     for entry in &snapshot.extra_classpath {
-        cp_parts.push(jvm_safe_path(entry).display().to_string());
+        let safe = jvm_safe_path(entry);
+        if !seen_cp
+            .iter()
+            .any(|existing| same_file_path(existing, &safe))
+        {
+            cp_parts.push(safe.display().to_string());
+            seen_cp.push(safe);
+        }
     }
 
     let use_launcher = if let (Some(launcher_classes), Some(listener)) =
         (&launcher_dir, &signal_listener)
         && let Ok(addr) = listener.local_addr()
     {
-        cp_parts.push(launcher_classes.display().to_string());
+        let launcher_safe = jvm_safe_path(launcher_classes);
+        if !seen_cp
+            .iter()
+            .any(|existing| same_file_path(existing, &launcher_safe))
+        {
+            cp_parts.push(launcher_safe.display().to_string());
+            seen_cp.push(launcher_safe);
+        }
         Some(addr.port())
     } else {
         None
@@ -314,10 +332,12 @@ pub(super) fn spawn_java_instance(
     let full_classpath = cp_parts.join(sep);
 
     // Usa @argfile quando o classpath é extenso (ex.: projetos Maven com muitos JARs),
-    // evitando o limite de comprimento de linha de comando do Windows.
+    // evitando o limite de comprimento de linha de comando do Windows e mantendo o projeto limpo.
     let cp_argfile = if full_classpath.len() > 2048 || !snapshot.extra_classpath.is_empty() {
-        snapshot.classes_dir.parent().and_then(|snap_dir| {
-            let argfile = snap_dir.join(format!("java-cp-{instance_id}.args"));
+        session_hidden_root().ok().and_then(|session_root| {
+            let argfiles_dir = session_root.join("argfiles");
+            fs::create_dir_all(&argfiles_dir).ok()?;
+            let argfile = argfiles_dir.join(format!("java-cp-{instance_id}.args"));
             let quoted = quote_argfile_path(Path::new(&full_classpath)).ok()?;
             let content = format!("-cp {quoted}\n");
             fs::write(&argfile, content.as_bytes()).ok()?;

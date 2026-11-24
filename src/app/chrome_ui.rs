@@ -2,9 +2,11 @@ use super::BlackHoleApp;
 use crate::{
     icons::{self, Icon},
     runtime::RunState,
-    theme::{self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, WARNING, label},
+    theme::{
+        self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
+    },
 };
-use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
 
 impl BlackHoleApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -15,10 +17,135 @@ impl BlackHoleApp {
         ui.horizontal_centered(|ui| {
             ui.add_space(16.);
             icons::logo(ui, 32.).on_hover_text("Black Hole");
-            let search_width = (ui.available_width() - 220.).clamp(220., 440.);
+            ui.add_space(10.);
+
+            // Pill compacta do Workspace ativo (abre o Gerenciador de Workspaces)
+            let ws_active = self.workspace.active.is_some();
+            let ws_name = self
+                .workspace
+                .active_name()
+                .unwrap_or("Sessão temporária")
+                .to_owned();
+            let missing_count = self.workspace.missing_projects.len();
+            let pill_max_w = if rect.width() < 1100. { 158. } else { 206. };
+            let text_est = ws_name.chars().count() as f32 * 7.2 + 52.
+                + if missing_count > 0 { 16. } else { 0. };
+            let pill_w = text_est.clamp(112., pill_max_w);
+            let (pill_rect, pill_resp) =
+                ui.allocate_exact_size(Vec2::new(pill_w, 30.), Sense::click());
+            let pill_tip = if ws_active {
+                let loaded = self.explorer.projects.len();
+                let libs = self.workspace.libs.len();
+                if missing_count > 0 {
+                    format!(
+                        "Workspace: {ws_name}\n{loaded} carregado(s), {missing_count} ausente(s) · {libs} lib(s)\nClique para gerenciar workspaces"
+                    )
+                } else {
+                    format!(
+                        "Workspace: {ws_name}\n{loaded} projeto(s) · {libs} lib(s)\nClique para gerenciar workspaces"
+                    )
+                }
+            } else {
+                "Sessão temporária (sem workspace ativo)\nClique para criar ou abrir um workspace"
+                    .to_owned()
+            };
+            let pill_resp = pill_resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(pill_tip);
+            let pill_fill = if self.workspace.manager_open {
+                Color32::from_rgb(31, 61, 76)
+            } else if pill_resp.hovered() {
+                Color32::from_rgb(38, 55, 69)
+            } else {
+                Color32::from_rgb(21, 34, 46)
+            };
+            let pill_stroke = if self.workspace.manager_open {
+                Stroke::new(1., ACCENT)
+            } else if pill_resp.hovered() {
+                Stroke::new(1., ACCENT.gamma_multiply(0.55))
+            } else {
+                Stroke::new(1., Color32::from_rgb(53, 73, 88))
+            };
+            ui.painter().rect(
+                pill_rect,
+                7.0,
+                pill_fill,
+                pill_stroke,
+                egui::StrokeKind::Inside,
+            );
+            let pill_icon_rect = egui::Rect::from_center_size(
+                egui::pos2(pill_rect.left() + 14., pill_rect.center().y),
+                Vec2::splat(14.),
+            );
+            icons::draw(
+                ui.painter(),
+                pill_icon_rect,
+                Icon::Project,
+                if ws_active { ACCENT } else { SECONDARY },
+            );
+            let right_pad = if missing_count > 0 { 36. } else { 20. };
+            let pill_text_x = pill_icon_rect.right() + 7.;
+            let pill_text_w = (pill_rect.right() - pill_text_x - right_pad).max(36.);
+            let mut pill_job = egui::text::LayoutJob::single_section(
+                ws_name,
+                egui::TextFormat {
+                    font_id: FontId::proportional(12.0),
+                    color: if ws_active { TEXT } else { SECONDARY },
+                    ..Default::default()
+                },
+            );
+            pill_job.wrap = egui::text::TextWrapping {
+                max_width: pill_text_w,
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('…'),
+            };
+            let pill_galley = ui.fonts_mut(|f| f.layout_job(pill_job));
+            ui.painter().galley(
+                egui::pos2(
+                    pill_text_x,
+                    pill_rect.center().y - pill_galley.size().y * 0.5,
+                ),
+                pill_galley,
+                TEXT,
+            );
+            if missing_count > 0 {
+                let warn_rect = egui::Rect::from_center_size(
+                    egui::pos2(pill_rect.right() - 25., pill_rect.center().y),
+                    Vec2::splat(12.),
+                );
+                icons::draw(ui.painter(), warn_rect, Icon::StatusError, WARNING);
+            }
+            let pill_chev_rect = egui::Rect::from_center_size(
+                egui::pos2(pill_rect.right() - 11., pill_rect.center().y),
+                Vec2::splat(10.),
+            );
+            icons::draw(
+                ui.painter(),
+                pill_chev_rect,
+                Icon::ChevronRight,
+                if pill_resp.hovered() || self.workspace.manager_open {
+                    ACCENT
+                } else {
+                    MUTED
+                },
+            );
+            if pill_resp.clicked() {
+                if self.workspace.manager_open {
+                    self.close_workspace_manager();
+                } else {
+                    self.open_workspace_manager();
+                }
+            }
+
+            let right_controls_reserve = 186.;
+            let max_search_for_space = (ui.available_width() - right_controls_reserve - 24.).max(180.);
+            let search_width = (rect.width() * 0.34)
+                .clamp(210., 420.)
+                .min(max_search_for_space);
             let desired_left = rect.center().x - search_width * 0.5;
-            let max_lead = (ui.available_width() - search_width - 185.).max(16.);
-            let lead_space = (desired_left - ui.cursor().left()).clamp(16., max_lead);
+            let max_lead = (ui.available_width() - search_width - right_controls_reserve).max(12.);
+            let lead_space = (desired_left - ui.cursor().left()).clamp(12., max_lead);
             ui.add_space(lead_space);
             let search_shadow = ui.painter().add(egui::Shape::Noop);
             let response = ui.add_sized(
@@ -137,6 +264,7 @@ impl BlackHoleApp {
             .clicked()
             {
                 self.ui.explorer_open = !self.ui.explorer_open;
+                self.persist_active_workspace();
             }
             ui.add_space(10.);
             if icons::button(
@@ -153,6 +281,7 @@ impl BlackHoleApp {
             if icons::button(ui, Icon::Console, "Console · Ctrl+J", self.ui.console_open).clicked()
             {
                 self.ui.console_open = !self.ui.console_open;
+                self.persist_active_workspace();
             }
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                 ui.add_space(12.);

@@ -7,6 +7,7 @@ mod overlays_ui;
 mod palette;
 mod samples;
 mod state;
+mod workspace_ui;
 
 #[cfg(test)]
 mod tests;
@@ -14,9 +15,12 @@ mod tests;
 use crate::{
     runtime::{ExecutionCoordinator, RunState, StreamKind},
     theme::{self, EDITOR},
+    workspace::WorkspaceStore,
 };
 use eframe::egui::{self, Color32, Key};
-use state::{CaptureState, EditorState, ExecutionState, ExplorerState, PendingClose, UiState};
+use state::{
+    CaptureState, EditorState, ExecutionState, ExplorerState, PendingClose, UiState, WorkspaceState,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,6 +29,7 @@ pub struct BlackHoleApp {
     explorer: ExplorerState,
     exec: ExecutionState,
     ui: UiState,
+    workspace: WorkspaceState,
     capture: CaptureState,
 }
 
@@ -35,7 +40,7 @@ impl BlackHoleApp {
         let runtime = ExecutionCoordinator::new(Arc::new(move || {
             repaint_ctx.request_repaint();
         }));
-        let mut app = Self::new_with_runtime(runtime);
+        let mut app = Self::new_with_runtime_and_store(runtime, WorkspaceStore::default_local());
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -53,14 +58,32 @@ impl BlackHoleApp {
         app
     }
 
-    pub(super) fn new_with_runtime(runtime: ExecutionCoordinator) -> Self {
-        Self {
+    pub(super) fn new_with_runtime_and_store(
+        runtime: ExecutionCoordinator,
+        store: WorkspaceStore,
+    ) -> Self {
+        let mut app = Self {
             editor: EditorState::new_with_samples(),
             explorer: ExplorerState::default(),
             exec: ExecutionState::new(runtime),
             ui: UiState::default(),
+            workspace: WorkspaceState::new(store),
             capture: CaptureState::default(),
-        }
+        };
+        app.restore_last_workspace_on_startup();
+        app
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_with_runtime(runtime: ExecutionCoordinator) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ISOLATED_STORE: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_ISOLATED_STORE.fetch_add(1, Ordering::Relaxed);
+        let store_dir = std::env::current_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join("target/app-tests/isolated-stores")
+            .join(format!("store-{}-{id}", std::process::id()));
+        Self::new_with_runtime_and_store(runtime, WorkspaceStore::new(store_dir))
     }
 
     pub(super) fn failure(&mut self, message: String) {
@@ -89,9 +112,11 @@ impl BlackHoleApp {
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::B)) {
             self.ui.explorer_open = !self.ui.explorer_open;
+            self.persist_active_workspace();
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::J)) {
             self.ui.console_open = !self.ui.console_open;
+            self.persist_active_workspace();
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Comma)) {
             self.ui.settings_open = !self.ui.settings_open;
@@ -113,6 +138,7 @@ impl BlackHoleApp {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.ui.palette_open = false;
             self.ui.settings_open = false;
+            self.close_workspace_manager();
             self.explorer.context_menu = None;
             self.explorer.pending_delete = None;
         }
@@ -184,6 +210,7 @@ impl eframe::App for BlackHoleApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.ui.pending_close = Some(PendingClose::Window);
             } else {
+                self.persist_active_workspace();
                 self.exec.runtime.shutdown_all();
             }
         }
@@ -192,7 +219,13 @@ impl eframe::App for BlackHoleApp {
             && self.explorer.pending_delete.is_none()
             && self.ui.error.is_none()
         {
-            self.shortcuts(&ctx);
+            if self.workspace.manager_open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.close_workspace_manager();
+                }
+            } else {
+                self.shortcuts(&ctx);
+            }
         }
         egui::Panel::top("toolbar")
             .exact_size(64.)
@@ -243,6 +276,7 @@ impl eframe::App for BlackHoleApp {
         self.export_toast_ui(&ctx);
         self.palette_ui(&ctx);
         self.settings_ui(&ctx);
+        self.workspace_manager_ui(&ctx);
         self.pre_run_modal_ui(&ctx);
         self.delete_confirm_modal_ui(&ctx);
         self.close_modal(&ctx);

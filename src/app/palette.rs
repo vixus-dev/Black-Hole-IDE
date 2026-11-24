@@ -1020,13 +1020,21 @@ impl BlackHoleApp {
                 root: jvm_safe_path(&first.path),
             };
         }
-        SearchScope::Sample
+        if self.workspace.should_show_sample_demo() {
+            SearchScope::Sample
+        } else {
+            SearchScope::Global
+        }
     }
 
     fn start_palette_index(&mut self, ctx: &egui::Context) {
         let scope = self.resolve_search_scope();
-        let (index, mut disk_jobs) =
-            build_palette_index_for_scope(&scope, &self.editor.documents, &self.explorer.projects);
+        let (index, mut disk_jobs) = build_palette_index_for_scope(
+            &scope,
+            &self.editor.documents,
+            &self.explorer.projects,
+            self.workspace.should_show_sample_demo(),
+        );
         self.ui.palette.index = Some(index);
         self.ui.palette.index_rev = self.ui.palette.index_rev.wrapping_add(1);
         self.ui.palette.symbol_rx = None;
@@ -1347,6 +1355,7 @@ fn build_palette_index_for_scope(
     scope: &SearchScope,
     open_docs: &[Document],
     projects: &[FileNode],
+    include_sample_demo: bool,
 ) -> (PaletteIndex, Vec<DiskSymbolJob>) {
     let mut files: Vec<PaletteFileEntry> = Vec::new();
     let mut symbols: Vec<PaletteSymbolEntry> = Vec::new();
@@ -1428,9 +1437,10 @@ fn build_palette_index_for_scope(
         push_in_memory_file_and_symbols(entry, Some(&doc.text));
     }
 
-    // 2. Exemplos padrão somente quando no escopo Sample ou quando não há projetos em disco no workspace
-    if matches!(scope, SearchScope::Sample)
-        || (matches!(scope, SearchScope::Global) && projects.is_empty())
+    // 2. Exemplos padrão somente quando o demo está ativo no workspace e no escopo Sample ou sem projetos em disco
+    if include_sample_demo
+        && (matches!(scope, SearchScope::Sample)
+            || (matches!(scope, SearchScope::Global) && projects.is_empty()))
     {
         for sample_name in ["Main.java", "Greeter.java", "pom.xml"] {
             let already_open = open_docs
@@ -2878,6 +2888,7 @@ public class Player {
             },
             &[doc_a.clone()],
             &[proj_a.clone(), proj_b.clone()],
+            true,
         );
         assert!(
             local_index
@@ -2907,7 +2918,7 @@ public class Player {
 
         // Em modo Global, projetos distintos incluem nome do projeto como prefixo relativo
         let (global_index, disk_jobs) =
-            build_palette_index_for_scope(&SearchScope::Global, &[doc_a], &[proj_a, proj_b]);
+            build_palette_index_for_scope(&SearchScope::Global, &[doc_a], &[proj_a, proj_b], true);
         assert_eq!(disk_jobs.len(), 1);
         assert!(
             global_index.files.iter().all(|f| !f.is_sample || f.is_open),

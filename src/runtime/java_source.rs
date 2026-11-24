@@ -1,5 +1,6 @@
+use super::build::fnv1a_64;
 use super::jdk::jvm_safe_path;
-use super::types::{BuildMode, ProjectKey, SourceInput};
+use super::types::{BuildMode, FileStamp, ProjectKey, SourceInput};
 use super::workspace::is_symlink_or_reparse;
 use crate::documents::{
     Document, FileNode, MAX_FILE_BYTES, MAX_TREE_DEPTH, MAX_TREE_NODES, same_file_path,
@@ -8,10 +9,28 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DiskSourceCacheEntry {
+    pub(super) stamp: FileStamp,
+    pub(super) content_hash: u64,
+    pub(super) package_name: Option<String>,
+    pub(super) has_main: bool,
+}
+
 #[derive(Clone)]
 pub(super) struct StagedSource<'a> {
     pub(super) file_path: PathBuf,
     pub(super) source: &'a SourceInput,
+}
+
+pub(super) fn file_stamp_from_metadata(meta: &fs::Metadata) -> Option<FileStamp> {
+    let modified = meta.modified().ok()?;
+    let dur = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(FileStamp {
+        len: meta.len(),
+        modified_secs: dur.as_secs(),
+        modified_nanos: dur.subsec_nanos(),
+    })
 }
 
 pub(super) fn resolve_project_key(active_doc: &Document, projects: &[FileNode]) -> ProjectKey {
@@ -181,7 +200,7 @@ pub(super) fn detect_source_roots_for_path(
     roots
 }
 
-fn normalized_path_key(path: &Path) -> String {
+pub(super) fn normalized_path_key(path: &Path) -> String {
     let safe = jvm_safe_path(path);
     #[cfg(windows)]
     {
@@ -210,6 +229,10 @@ pub(super) fn collect_open_java_sources(
             name: doc.name.clone(),
             text: doc.text.clone(),
             from_disk: false,
+            disk_stamp: None,
+            content_hash: None,
+            package_name: None,
+            has_main: None,
         })
         .collect()
 }
@@ -221,13 +244,15 @@ pub(super) fn collect_project_sources(
     all_docs: &[Document],
 ) -> Result<Vec<SourceInput>, String> {
     let open_java_docs = collect_open_java_sources(project_key, all_docs);
-    collect_project_sources_from_inputs(project_key, build_mode, &open_java_docs)
+    let mut cache = HashMap::new();
+    collect_project_sources_from_inputs_cached(project_key, build_mode, &open_java_docs, &mut cache)
 }
 
-pub(super) fn collect_project_sources_from_inputs(
+pub(super) fn collect_project_sources_from_inputs_cached(
     project_key: &ProjectKey,
     build_mode: &BuildMode,
     open_java_docs: &[SourceInput],
+    disk_cache: &mut HashMap<String, DiskSourceCacheEntry>,
 ) -> Result<Vec<SourceInput>, String> {
     match project_key {
         ProjectKey::InMemorySample => Ok(open_java_docs
@@ -254,7 +279,7 @@ pub(super) fn collect_project_sources_from_inputs(
                 }
             }
 
-            let mut disk_java_files = Vec::new();
+            let mut disk_java_files: Vec<(PathBuf, u64, Option<FileStamp>)> = Vec::new();
             for scan_root in &scan_roots {
                 let is_project_root = same_file_path(scan_root, root);
                 let canonical_root = fs::canonicalize(scan_root)
@@ -270,7 +295,7 @@ pub(super) fn collect_project_sources_from_inputs(
 
             let mut seen_keys: HashSet<String> = HashSet::with_capacity(disk_java_files.len());
             let mut out = Vec::with_capacity(disk_java_files.len());
-            for path in disk_java_files {
+            for (path, file_len, stamp) in disk_java_files {
                 let key = normalized_path_key(&path);
                 if !seen_keys.insert(key.clone()) {
                     continue;
@@ -281,37 +306,70 @@ pub(super) fn collect_project_sources_from_inputs(
                         name: open_doc.name.clone(),
                         text: open_doc.text.clone(),
                         from_disk: false,
+                        disk_stamp: None,
+                        content_hash: None,
+                        package_name: None,
+                        has_main: None,
                     });
                     continue;
                 }
-                let metadata = fs::metadata(&path).map_err(|error| {
-                    format!(
-                        "Não foi possível consultar o código-fonte {}: {error}.",
-                        path.display()
-                    )
-                })?;
-                if metadata.len() > MAX_FILE_BYTES {
+                if file_len > MAX_FILE_BYTES {
                     return Err(format!(
                         "O arquivo {} excede o limite de 2 MiB permitido para compilação.",
                         path.display()
                     ));
                 }
+                let name = path
+                    .file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
+                if let Some(st) = stamp
+                    && let Some(cached) = disk_cache.get(&key)
+                    && cached.stamp == st
+                {
+                    out.push(SourceInput {
+                        path: Some(jvm_safe_path(&path)),
+                        name,
+                        text: String::new(),
+                        from_disk: true,
+                        disk_stamp: Some(st),
+                        content_hash: Some(cached.content_hash),
+                        package_name: cached.package_name.clone(),
+                        has_main: Some(cached.has_main),
+                    });
+                    continue;
+                }
+
                 let text = fs::read_to_string(&path).map_err(|error| {
                     format!(
                         "Não foi possível ler o código-fonte {}: {error}.",
                         path.display()
                     )
                 })?;
-                let name = path
-                    .file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
-                    .into_owned();
+                let content_hash = fnv1a_64(text.as_bytes());
+                let package_name = parse_package_name(&text);
+                let has_main = has_main_method(&text);
+                if let Some(st) = stamp {
+                    disk_cache.insert(
+                        key,
+                        DiskSourceCacheEntry {
+                            stamp: st,
+                            content_hash,
+                            package_name: package_name.clone(),
+                            has_main,
+                        },
+                    );
+                }
                 out.push(SourceInput {
                     path: Some(jvm_safe_path(&path)),
                     name,
-                    text,
+                    text: String::new(),
                     from_disk: true,
+                    disk_stamp: stamp,
+                    content_hash: Some(content_hash),
+                    package_name,
+                    has_main: Some(has_main),
                 });
             }
 
@@ -339,6 +397,10 @@ pub(super) fn collect_project_sources_from_inputs(
                             name: doc.name.clone(),
                             text: doc.text.clone(),
                             from_disk: false,
+                            disk_stamp: None,
+                            content_hash: None,
+                            package_name: None,
+                            has_main: None,
                         });
                     }
                 }
@@ -354,14 +416,17 @@ pub(super) fn collect_java_files_recursive(
     depth: usize,
     out: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
-    collect_java_files_recursive_scoped(dir, depth, true, out)
+    let mut stamped = Vec::new();
+    collect_java_files_recursive_scoped(dir, depth, true, &mut stamped)?;
+    out.extend(stamped.into_iter().map(|(p, _, _)| p));
+    Ok(())
 }
 
 fn collect_java_files_recursive_scoped(
     dir: &Path,
     depth: usize,
     skip_non_source_top_dirs: bool,
-    out: &mut Vec<PathBuf>,
+    out: &mut Vec<(PathBuf, u64, Option<FileStamp>)>,
 ) -> Result<(), String> {
     if depth > MAX_TREE_DEPTH || out.len() >= MAX_TREE_NODES {
         return Ok(());
@@ -420,10 +485,60 @@ fn collect_java_files_recursive_scoped(
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("java"))
         {
-            out.push(jvm_safe_path(&path));
+            let file_len = metadata.len();
+            let stamp = file_stamp_from_metadata(&metadata);
+            out.push((jvm_safe_path(&path), file_len, stamp));
         }
     }
     Ok(())
+}
+
+pub(super) fn source_package_name(src: &SourceInput) -> Option<String> {
+    if src.from_disk && src.text.is_empty() {
+        return src.package_name.clone();
+    }
+    src.package_name
+        .clone()
+        .or_else(|| parse_package_name(&src.text))
+}
+
+fn source_has_main(src: &SourceInput) -> bool {
+    if let Some(has) = src.has_main {
+        return has;
+    }
+    has_main_method(&src.text)
+}
+
+fn source_qualified_class_name(src: &SourceInput) -> String {
+    let simple = Path::new(&src.name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Main");
+    if let Some(pkg) = source_package_name(src) {
+        format!("{pkg}.{simple}")
+    } else {
+        simple.to_owned()
+    }
+}
+
+pub(super) fn resolve_main_class_from_inputs(
+    sources: &[SourceInput],
+    main_source_hint: Option<&str>,
+) -> Result<String, String> {
+    if let Some(hint) = main_source_hint
+        && let Some(src) = sources
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(hint))
+        && source_has_main(src)
+    {
+        return Ok(source_qualified_class_name(src));
+    }
+    for src in sources {
+        if source_has_main(src) {
+            return Ok(source_qualified_class_name(src));
+        }
+    }
+    Err("Nenhum método 'public static void main(String[] args)' foi encontrado nos arquivos Java do projeto.".to_owned())
 }
 
 pub(super) fn resolve_main_class<'a, I>(

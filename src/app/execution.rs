@@ -326,6 +326,7 @@ impl BlackHoleApp {
     pub(super) fn apply_jdk_path(&mut self, custom: Option<PathBuf>) {
         match self.exec.runtime.set_custom_jdk_home(custom) {
             Ok(info) => {
+                self.persist_active_workspace();
                 self.ui.notification = Some((
                     format!("JDK {} ativo em {}", info.version, info.home.display()),
                     false,

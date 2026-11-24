@@ -15,6 +15,7 @@ impl BlackHoleApp {
             return;
         }
         let mut open = self.ui.settings_open;
+        let mut settings_dirty = false;
         egui::Window::new("Seu espaço, seu ritmo")
             .open(&mut open)
             .collapsible(false)
@@ -33,13 +34,26 @@ impl BlackHoleApp {
                 ui.add_space(14.);
                 ui.horizontal(|ui| {
                     ui.label("Tamanho do código");
-                    ui.add(
+                    let slider_resp = ui.add(
                         egui::Slider::new(&mut self.ui.font_size, 12.0..=22.0).suffix(" px"),
                     );
+                    if slider_resp.drag_stopped() || slider_resp.lost_focus() {
+                        settings_dirty = true;
+                    }
                 });
                 ui.add_space(8.);
-                ui.checkbox(&mut self.ui.explorer_open, "Mostrar explorador");
-                ui.checkbox(&mut self.ui.console_open, "Mostrar painel de console");
+                if ui
+                    .checkbox(&mut self.ui.explorer_open, "Mostrar explorador")
+                    .changed()
+                {
+                    settings_dirty = true;
+                }
+                if ui
+                    .checkbox(&mut self.ui.console_open, "Mostrar painel de console")
+                    .changed()
+                {
+                    settings_dirty = true;
+                }
                 ui.add_space(12.);
                 ui.separator();
                 ui.add_space(10.);
@@ -61,10 +75,15 @@ impl BlackHoleApp {
                 ui.add_space(12.);
                 label(ui, "EXECUÇÃO JAVA (JDK 21)", MUTED, 11.);
                 ui.add_space(6.);
-                ui.checkbox(
-                    &mut self.ui.auto_save_run,
-                    "Salvar arquivos do projeto antes de executar",
-                );
+                if ui
+                    .checkbox(
+                        &mut self.ui.auto_save_run,
+                        "Salvar arquivos do projeto antes de executar",
+                    )
+                    .changed()
+                {
+                    settings_dirty = true;
+                }
                 ui.label(
                     RichText::new(
                         "Quando desligado (padrão), a IDE pergunta se você deseja salvar ou executar a última compilação válida.",
@@ -149,6 +168,9 @@ impl BlackHoleApp {
                     12.,
                 );
             });
+        if settings_dirty || !open {
+            self.persist_active_workspace();
+        }
         self.ui.settings_open = open;
     }
 
@@ -301,6 +323,7 @@ impl BlackHoleApp {
                     PendingClose::Tab(id) => self.discard_tab(id),
                     PendingClose::Window => {
                         self.ui.allow_close = true;
+                        self.persist_active_workspace();
                         self.exec.runtime.shutdown_all();
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
@@ -317,9 +340,13 @@ impl BlackHoleApp {
                 if saved {
                     self.ui.pending_close = None;
                     match pending {
-                        PendingClose::Tab(id) => self.editor.close_tab(id),
+                        PendingClose::Tab(id) => {
+                            self.editor.close_tab(id);
+                            self.persist_active_workspace();
+                        }
                         PendingClose::Window => {
                             self.ui.allow_close = true;
+                            self.persist_active_workspace();
                             self.exec.runtime.shutdown_all();
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }

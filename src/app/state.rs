@@ -7,6 +7,7 @@ use crate::{
         CompileDiagnostic, ExecutionCoordinator, InstanceOutputBuffer, InstanceTimingSnapshot,
         RunInstanceId, RunPreflight, RunState,
     },
+    workspace::{WorkspaceManifest, WorkspaceProjectRef, WorkspaceStore, WorkspaceSummary},
 };
 use eframe::egui;
 use std::collections::HashSet;
@@ -289,4 +290,63 @@ pub(super) struct CaptureState {
     pub(super) screenshot: Option<PathBuf>,
     pub(super) frames: usize,
     pub(super) ready_frames: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MissingProjectEntry {
+    pub(super) reference: WorkspaceProjectRef,
+    pub(super) reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingWorkspaceSwitch {
+    pub(super) target_id: String,
+    pub(super) target_name: String,
+}
+
+/// Estado de workspaces persistentes, bibliotecas `libs/*.jar` e modal gerenciador.
+pub(super) struct WorkspaceState {
+    pub(super) store: WorkspaceStore,
+    pub(super) active: Option<WorkspaceManifest>,
+    pub(super) show_sample_demo: bool,
+    pub(super) missing_projects: Vec<MissingProjectEntry>,
+    pub(super) libs: Vec<PathBuf>,
+    pub(super) summaries: Vec<WorkspaceSummary>,
+    pub(super) manager_open: bool,
+    pub(super) create_name: String,
+    pub(super) create_adopt_current: bool,
+    pub(super) rename_target_id: Option<String>,
+    pub(super) rename_input: String,
+    pub(super) confirm_delete_id: Option<String>,
+    pub(super) pending_switch: Option<PendingWorkspaceSwitch>,
+}
+
+impl WorkspaceState {
+    pub(super) fn new(store: WorkspaceStore) -> Self {
+        Self {
+            store,
+            active: None,
+            show_sample_demo: true,
+            missing_projects: Vec::new(),
+            libs: Vec::new(),
+            summaries: Vec::new(),
+            manager_open: false,
+            create_name: String::new(),
+            create_adopt_current: true,
+            rename_target_id: None,
+            rename_input: String::new(),
+            confirm_delete_id: None,
+            pending_switch: None,
+        }
+    }
+
+    pub(super) fn active_name(&self) -> Option<&str> {
+        self.active.as_ref().map(|m| m.name.as_str())
+    }
+
+    pub(super) fn should_show_sample_demo(&self) -> bool {
+        self.active
+            .as_ref()
+            .map_or(self.show_sample_demo, |m| m.settings.show_sample_demo)
+    }
 }

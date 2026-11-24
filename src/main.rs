@@ -6,6 +6,7 @@ mod explorer_ops;
 mod icons;
 mod runtime;
 mod theme;
+mod workspace;
 
 fn main() -> eframe::Result {
     let mut window_size = [1440.0, 900.0];

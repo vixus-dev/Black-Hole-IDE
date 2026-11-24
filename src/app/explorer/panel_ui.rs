@@ -30,12 +30,107 @@ impl BlackHoleApp {
             }
         }
 
-        let can_copy = self
-            .explorer
-            .selected
-            .as_ref()
-            .is_some_and(|sel| sel.disk_path.is_some());
+        let can_copy = self.explorer.selected.as_ref().is_some_and(|sel| {
+            sel.disk_path.is_some() && sel.kind != ExplorerNodeKind::MissingProject
+        });
         let can_paste = self.explorer.clipboard.is_some();
+
+        // Faixa compacta do workspace ativo no topo do Explorador
+        let ws_label = self
+            .workspace
+            .active_name()
+            .unwrap_or("Sessão temporária")
+            .to_owned();
+        let ws_active = self.workspace.active.is_some();
+        let missing_count = self.workspace.missing_projects.len();
+        let strip_w = ui.available_width().max(120.);
+        let (strip_rect, strip_resp) =
+            ui.allocate_exact_size(Vec2::new(strip_w, 28.0), Sense::click());
+        let strip_resp = strip_resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if ws_active {
+                format!(
+                    "Workspace ativo: {ws_label}\nClique para trocar, criar, gerenciar bibliotecas libs/ ou exportar JAR"
+                )
+            } else {
+                "Sessão temporária (sem workspace salvo)\nClique para criar ou abrir um workspace"
+                    .to_owned()
+            });
+        let strip_fill = if strip_resp.hovered() || self.workspace.manager_open {
+            Color32::from_rgb(35, 51, 66)
+        } else {
+            Color32::from_rgb(20, 31, 42)
+        };
+        let strip_stroke = if self.workspace.manager_open {
+            Stroke::new(1.0, ACCENT.gamma_multiply(0.75))
+        } else {
+            Stroke::new(1.0, Color32::from_rgb(47, 65, 80))
+        };
+        ui.painter().rect(
+            strip_rect,
+            6.0,
+            strip_fill,
+            strip_stroke,
+            egui::StrokeKind::Inside,
+        );
+        let ws_icon_rect = egui::Rect::from_center_size(
+            egui::pos2(strip_rect.left() + 14.0, strip_rect.center().y),
+            Vec2::splat(14.0),
+        );
+        icons::draw(
+            ui.painter(),
+            ws_icon_rect,
+            Icon::Project,
+            if ws_active { ACCENT } else { SECONDARY },
+        );
+        let right_reserve = if missing_count > 0 { 44.0 } else { 22.0 };
+        let ws_text_x = ws_icon_rect.right() + 7.0;
+        let ws_text_max_w = (strip_rect.right() - ws_text_x - right_reserve).max(40.0);
+        let mut ws_job = egui::text::LayoutJob::single_section(
+            ws_label,
+            egui::TextFormat {
+                font_id: FontId::proportional(12.5),
+                color: if ws_active { TEXT } else { SECONDARY },
+                ..Default::default()
+            },
+        );
+        ws_job.wrap = egui::text::TextWrapping {
+            max_width: ws_text_max_w,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        let ws_galley = ui.fonts_mut(|f| f.layout_job(ws_job));
+        ui.painter().galley(
+            egui::pos2(ws_text_x, strip_rect.center().y - ws_galley.size().y * 0.5),
+            ws_galley,
+            TEXT,
+        );
+        if missing_count > 0 {
+            let warn_rect = egui::Rect::from_center_size(
+                egui::pos2(strip_rect.right() - 28.0, strip_rect.center().y),
+                Vec2::splat(13.0),
+            );
+            icons::draw(ui.painter(), warn_rect, Icon::StatusError, WARNING);
+        }
+        let chev_rect = egui::Rect::from_center_size(
+            egui::pos2(strip_rect.right() - 12.0, strip_rect.center().y),
+            Vec2::splat(11.0),
+        );
+        icons::draw(
+            ui.painter(),
+            chev_rect,
+            Icon::ChevronRight,
+            if strip_resp.hovered() { ACCENT } else { MUTED },
+        );
+        if strip_resp.clicked() {
+            if self.workspace.manager_open {
+                self.close_workspace_manager();
+            } else {
+                self.open_workspace_manager();
+            }
+        }
+        ui.add_space(8.);
 
         ui.horizontal(|ui| {
             label(ui, "EXPLORADOR", SECONDARY, 11.);
@@ -71,7 +166,9 @@ impl BlackHoleApp {
                 }
                 let copy_resp = ui.add_enabled_ui(can_copy, |ui| {
                     let tip = if let Some(sel) = &self.explorer.selected {
-                        if sel.disk_path.is_some() {
+                        if sel.kind == ExplorerNodeKind::MissingProject {
+                            "Copiar indisponível para projeto ausente".to_owned()
+                        } else if sel.disk_path.is_some() {
                             format!("Copiar '{}' · Ctrl+C", sel.name)
                         } else {
                             "Copiar · Ctrl+C (disponível para projetos em disco)".to_owned()
@@ -95,14 +192,41 @@ impl BlackHoleApp {
         ui.add_space(8.);
         let mut sample_open = None;
         let mut path_open = None;
+        let mut relocate_missing: Option<PathBuf> = None;
         let mut clicked_selection: Option<ExplorerSelection> = None;
         let mut right_clicked: Option<(egui::Pos2, ExplorerSelection)> = None;
-        let trees = build_explorer_trees(&self.explorer.projects);
+        let manifest_order = self
+            .workspace
+            .active
+            .as_ref()
+            .map(|m| m.projects.as_slice());
+        let trees = build_explorer_trees(
+            &self.explorer.projects,
+            &self.workspace.missing_projects,
+            manifest_order,
+            self.workspace.should_show_sample_demo(),
+        );
         let scroll_out = egui::ScrollArea::vertical()
             .id_salt("explorer-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
+                if trees.is_empty() {
+                    ui.add_space(10.);
+                    ui.label(
+                        RichText::new("Nenhum projeto neste workspace.")
+                            .size(12.5)
+                            .color(SECONDARY),
+                    );
+                    ui.add_space(4.);
+                    ui.label(
+                        RichText::new(
+                            "Use o botão de importar acima ou clique com o botão direito para adicionar pastas.",
+                        )
+                        .size(11.5)
+                        .color(MUTED),
+                    );
+                }
                 for (index, root) in trees.iter().enumerate() {
                     if index > 0 {
                         ui.add_space(8.);
@@ -119,6 +243,7 @@ impl BlackHoleApp {
                         &mut self.explorer.expanded_nodes,
                         &mut sample_open,
                         &mut path_open,
+                        &mut relocate_missing,
                         &mut clicked_selection,
                         &mut right_clicked,
                     );
@@ -167,6 +292,9 @@ impl BlackHoleApp {
         if let Some(path) = path_open {
             self.open_path(path);
         }
+        if let Some(old_path) = relocate_missing {
+            self.relocate_missing_project_dialog(old_path);
+        }
     }
 
     pub(in crate::app) fn delete_confirm_modal_ui(&mut self, ctx: &egui::Context) {
@@ -177,6 +305,7 @@ impl BlackHoleApp {
         let mut confirm = false;
         let kind_label = match pending.kind {
             ExplorerNodeKind::Project => "projeto",
+            ExplorerNodeKind::MissingProject => "projeto ausente",
             ExplorerNodeKind::Folder => "pasta",
             ExplorerNodeKind::Package => "pacote",
             ExplorerNodeKind::File => "arquivo",
@@ -321,11 +450,16 @@ fn render_explorer_node(
     expanded_nodes: &mut HashSet<String>,
     sample_open: &mut Option<&'static str>,
     path_open: &mut Option<PathBuf>,
+    relocate_missing: &mut Option<PathBuf>,
     clicked_selection: &mut Option<ExplorerSelection>,
     right_clicked: &mut Option<(egui::Pos2, ExplorerSelection)>,
 ) {
-    let is_dir = node.kind != ExplorerNodeKind::File;
-    let is_expanded = is_dir && expanded_nodes.contains(&node.key);
+    let is_expandable = matches!(
+        node.kind,
+        ExplorerNodeKind::Project | ExplorerNodeKind::Folder | ExplorerNodeKind::Package
+    );
+    let is_missing = node.kind == ExplorerNodeKind::MissingProject;
+    let is_expanded = is_expandable && expanded_nodes.contains(&node.key);
     let selected = selected_key.is_some_and(|k| k == node.key)
         || is_explorer_node_selected(node.action.as_ref(), documents, active);
 
@@ -337,13 +471,21 @@ fn render_explorer_node(
         ui.painter().rect_filled(
             row_rect.shrink2(Vec2::new(2., 1.)),
             4.0,
-            Color32::from_rgb(33, 73, 87),
+            if is_missing {
+                Color32::from_rgb(76, 54, 34)
+            } else {
+                Color32::from_rgb(33, 73, 87)
+            },
         );
     } else if response.hovered() {
         ui.painter().rect_filled(
             row_rect.shrink2(Vec2::new(2., 1.)),
             4.0,
-            RAISED.gamma_multiply(0.75),
+            if is_missing {
+                Color32::from_rgb(56, 44, 30)
+            } else {
+                RAISED.gamma_multiply(0.75)
+            },
         );
     }
 
@@ -376,7 +518,7 @@ fn render_explorer_node(
             guide_stroke,
         );
         let content_x = row_rect.left() + left_pad + depth as f32 * indent_w;
-        let branch_end_x = if is_dir {
+        let branch_end_x = if is_expandable {
             content_x + 1.0
         } else {
             content_x + 3.0
@@ -389,7 +531,7 @@ fn render_explorer_node(
 
     let content_x = row_rect.left() + left_pad + depth as f32 * indent_w;
     let (icon, icon_color, text_color) = explorer_node_icon_and_color(node, selected);
-    let text_x = if is_dir {
+    let text_x = if is_expandable {
         let chev_cx = content_x + 6.0;
         let chev_cy = row_rect.center().y;
         let chev_pts = if is_expanded {
@@ -413,6 +555,13 @@ fn render_explorer_node(
         );
         icons::draw(ui.painter(), icon_rect, icon, icon_color);
         content_x + 33.0
+    } else if is_missing {
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(content_x + 21.0, row_rect.center().y),
+            Vec2::splat(15.0),
+        );
+        icons::draw(ui.painter(), icon_rect, icon, icon_color);
+        content_x + 33.0
     } else {
         let icon_rect = egui::Rect::from_center_size(
             egui::pos2(content_x + 12.0, row_rect.center().y),
@@ -422,9 +571,14 @@ fn render_explorer_node(
         content_x + 24.0
     };
 
+    let display_name = if is_missing {
+        format!("{} (ausente)", node.name)
+    } else {
+        node.name.clone()
+    };
     let max_text_w = (row_rect.right() - text_x - 6.0).max(20.0);
     let mut job = egui::text::LayoutJob::single_section(
-        node.name.clone(),
+        display_name,
         egui::TextFormat {
             font_id: FontId::proportional(13.0),
             color: text_color,
@@ -460,9 +614,14 @@ fn render_explorer_node(
             .interact_pointer_pos()
             .unwrap_or(response.rect.left_bottom());
         *right_clicked = Some((pos, make_selection()));
+    } else if is_missing && response.double_clicked() {
+        *clicked_selection = Some(make_selection());
+        if let Some(path) = &node.disk_path {
+            *relocate_missing = Some(path.clone());
+        }
     } else if response.clicked() {
         *clicked_selection = Some(make_selection());
-        if is_dir {
+        if is_expandable {
             if !expanded_nodes.remove(&node.key) {
                 expanded_nodes.insert(node.key.clone());
             }
@@ -494,6 +653,7 @@ fn render_explorer_node(
                 expanded_nodes,
                 sample_open,
                 path_open,
+                relocate_missing,
                 clicked_selection,
                 right_clicked,
             );

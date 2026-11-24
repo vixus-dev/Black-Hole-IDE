@@ -228,8 +228,11 @@ pub(super) fn promote_staging_snapshot(
             main_class: main_class.clone(),
             jdk_home: meta.jdk_home.clone(),
             pom_hash: meta.pom_hash,
+            resources_hash: meta.resources_hash,
+            workspace_libs_hash: meta.workspace_libs_hash,
             extra_classpath: extra_classpath.clone(),
             file_hashes: meta.file_hashes.clone(),
+            file_meta: meta.file_meta.clone(),
         };
         if let Err(error) = write_snapshot_meta(staging_dir, &persisted) {
             let _ = fs::remove_dir_all(staging_dir);

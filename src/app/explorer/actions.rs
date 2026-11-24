@@ -8,6 +8,7 @@ use super::tree::{
 use crate::{
     documents::{read_project_tree, same_file_path},
     explorer_ops::{self, ExportFormat, ExportSource},
+    workspace,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -25,6 +26,27 @@ impl BlackHoleApp {
     }
 
     pub(in crate::app) fn add_project_path(&mut self, path: &Path) {
+        self.ensure_active_workspace_for_persistence();
+        if self.workspace.active.is_some() {
+            let add_result = {
+                let manifest = self.workspace.active.as_mut().unwrap();
+                workspace::add_project(manifest, path)
+            };
+            match add_result {
+                Ok(true) => {
+                    self.ui.explorer_open = true;
+                    self.persist_active_workspace();
+                    self.remount_active_workspace();
+                    self.ui.notification = Some(("Projeto adicionado ao workspace".into(), false));
+                }
+                Ok(false) => {
+                    self.ui.notification =
+                        Some(("Este projeto já está no workspace".into(), false));
+                }
+                Err(error) => self.failure(error),
+            }
+            return;
+        }
         if self
             .explorer
             .projects
@@ -49,6 +71,10 @@ impl BlackHoleApp {
     }
 
     pub(in crate::app) fn refresh_projects(&mut self) {
+        if self.workspace.active.is_some() {
+            self.remount_active_workspace();
+            return;
+        }
         for project in &mut self.explorer.projects {
             if let Ok(fresh) = read_project_tree(&project.path) {
                 *project = fresh;
@@ -64,6 +90,14 @@ impl BlackHoleApp {
             ));
             return;
         };
+        if item.kind == ExplorerNodeKind::MissingProject {
+            self.ui.notification = Some((
+                "Projeto ausente não pode ser copiado; realoque a pasta ou remova do workspace"
+                    .into(),
+                false,
+            ));
+            return;
+        }
         let Some(path) = item.disk_path else {
             self.ui.notification = Some((
                 "Exemplo em memória: importe um projeto em disco para copiar e colar".into(),
@@ -87,6 +121,9 @@ impl BlackHoleApp {
     ) -> Result<(PathBuf, bool), String> {
         let effective = target.or(self.explorer.selected.as_ref());
         match effective.and_then(|sel| sel.disk_path.as_ref().map(|p| (sel.kind, p))) {
+            Some((ExplorerNodeKind::MissingProject, _)) => Err(
+                "Não é possível colar em um projeto ausente; realoque a pasta primeiro.".to_owned(),
+            ),
             Some((ExplorerNodeKind::File, file_path)) => {
                 let parent = file_path.parent().ok_or_else(|| {
                     "Não foi possível localizar a pasta pai do arquivo selecionado.".to_owned()
@@ -193,6 +230,13 @@ impl BlackHoleApp {
             ));
             return;
         };
+        if item.kind == ExplorerNodeKind::MissingProject {
+            self.ui.notification = Some((
+                "Projeto ausente não pode ser exportado; realoque a pasta primeiro".into(),
+                true,
+            ));
+            return;
+        }
         let source = if let Some(path) = item.disk_path {
             ExportSource::Disk(path)
         } else if let Some(sample_name) = item.sample_file {
@@ -261,12 +305,25 @@ impl BlackHoleApp {
             return;
         };
         if let Some(path) = &item.disk_path {
-            if item.kind == ExplorerNodeKind::Project {
-                let before = self.explorer.projects.len();
-                self.explorer
-                    .projects
-                    .retain(|p| !same_file_path(&p.path, path));
-                if self.explorer.projects.len() < before {
+            if matches!(
+                item.kind,
+                ExplorerNodeKind::Project | ExplorerNodeKind::MissingProject
+            ) {
+                let removed = if let Some(manifest) = self.workspace.active.as_mut() {
+                    let removed = workspace::remove_project(manifest, path);
+                    if removed {
+                        self.persist_active_workspace();
+                        self.remount_active_workspace();
+                    }
+                    removed
+                } else {
+                    let before = self.explorer.projects.len();
+                    self.explorer
+                        .projects
+                        .retain(|p| !same_file_path(&p.path, path));
+                    self.explorer.projects.len() < before
+                };
+                if removed {
                     if self
                         .explorer
                         .selected
@@ -314,6 +371,8 @@ impl BlackHoleApp {
                 "Para remover do workspace sem apagar do disco, selecione o projeto raiz".into(),
                 false,
             ));
+        } else if item.kind == ExplorerNodeKind::Project || item.key == "sample://orbit-demo" {
+            self.remove_sample_demo_from_workspace();
         } else if let Some(sample_name) = item.sample_file {
             if let Some(doc_id) = self
                 .editor
@@ -326,7 +385,8 @@ impl BlackHoleApp {
             }
         } else {
             self.ui.notification = Some((
-                "O projeto de exemplo em memória não pode ser removido do workspace".into(),
+                "Para remover o exemplo 'orbit-demo', selecione o projeto raiz no explorador"
+                    .into(),
                 false,
             ));
         }
@@ -336,11 +396,23 @@ impl BlackHoleApp {
         let Some(item) = target.or_else(|| self.explorer.selected.clone()) else {
             return;
         };
-        let Some(path) = item.disk_path else {
+        if item.kind == ExplorerNodeKind::MissingProject {
             self.ui.notification = Some((
-                "Exemplo em memória: não existe arquivo em disco para apagar".into(),
+                "Projeto ausente não pode ser apagado do disco; use 'Remover projeto do workspace'"
+                    .into(),
                 false,
             ));
+            return;
+        }
+        let Some(path) = item.disk_path else {
+            if item.kind == ExplorerNodeKind::Project || item.key == "sample://orbit-demo" {
+                self.remove_sample_demo_from_workspace();
+            } else {
+                self.ui.notification = Some((
+                    "Exemplo em memória: não existe arquivo em disco para apagar".into(),
+                    false,
+                ));
+            }
             return;
         };
         self.explorer.pending_delete = Some(PendingDelete {
@@ -373,12 +445,26 @@ impl BlackHoleApp {
                 }
 
                 // Remove do workspace se era projeto raiz; senão recarrega árvores
-                let before = self.explorer.projects.len();
-                self.explorer
-                    .projects
-                    .retain(|p| !explorer_ops::is_same_or_descendant(&pending.path, &p.path));
-                if self.explorer.projects.len() == before {
-                    self.refresh_projects();
+                if let Some(manifest) = self.workspace.active.as_mut() {
+                    let affected_paths: Vec<PathBuf> = manifest
+                        .projects
+                        .iter()
+                        .filter(|p| explorer_ops::is_same_or_descendant(&pending.path, &p.path))
+                        .map(|p| p.path.clone())
+                        .collect();
+                    for affected in affected_paths {
+                        workspace::remove_project(manifest, &affected);
+                    }
+                    self.persist_active_workspace();
+                    self.remount_active_workspace();
+                } else {
+                    let before = self.explorer.projects.len();
+                    self.explorer
+                        .projects
+                        .retain(|p| !explorer_ops::is_same_or_descendant(&pending.path, &p.path));
+                    if self.explorer.projects.len() == before {
+                        self.refresh_projects();
+                    }
                 }
 
                 // Limpa clipboard/seleção se apontavam para o caminho apagado

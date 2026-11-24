@@ -1,9 +1,9 @@
-use super::build::{BuildError, SnapshotCacheMeta};
+use super::build::{BuildError, CompiledSnapshot, SnapshotCacheMeta, merge_classpath_entries};
 use super::diagnostics::parse_javac_diagnostics;
-use super::java_source::resolve_main_class;
+use super::java_source::{DiskSourceCacheEntry, resolve_main_class_from_inputs};
 use super::jdk::{configure_child_command, jvm_safe_path};
 use super::next_sequence;
-use super::types::{JdkInfo, RunTargetPlan, SnapshotSummary};
+use super::types::{JdkInfo, RunTargetPlan};
 use super::workspace::{copy_dir_contents, prepare_build_root, promote_staging_snapshot};
 use crate::documents::same_file_path;
 use std::collections::HashMap;
@@ -19,10 +19,14 @@ pub(super) fn compile_maven_snapshot(
     workspace_root: &Path,
     module_dir: &Path,
     current_hashes: &HashMap<String, u64>,
+    current_file_meta: &HashMap<String, DiskSourceCacheEntry>,
     current_pom_hash: Option<u64>,
+    current_resources_hash: Option<u64>,
+    workspace_libs: &[PathBuf],
+    current_workspace_libs_hash: Option<u64>,
     cached_maven_cp: Option<Vec<PathBuf>>,
     log: &dyn Fn(String),
-) -> Result<SnapshotSummary, BuildError> {
+) -> Result<CompiledSnapshot, BuildError> {
     let build_root = prepare_build_root(&plan.project_key).map_err(BuildError::Infrastructure)?;
     let seq = next_sequence();
     let staging_dir = build_root.join(format!("staging-{seq}"));
@@ -101,23 +105,22 @@ pub(super) fn compile_maven_snapshot(
     })?;
 
     // Resolve o classpath das dependências do pom.xml (reaproveita cache se pom.xml não mudou)
-    let mut extra_classpath = Vec::new();
+    let mut maven_cp = Vec::new();
     if let Some(cached) = cached_maven_cp {
-        extra_classpath = cached;
+        maven_cp = cached;
     } else if pom_declares_external_dependencies(&module_dir.join("pom.xml")) {
         log("Resolvendo classpath das dependências Maven…".to_owned());
         let cp_file = staging_dir.join("maven-runtime.cp");
         if let Some(deps) =
             resolve_maven_runtime_classpath(mvn_bin, jdk, run_dir, module_rel.as_deref(), &cp_file)
         {
-            extra_classpath = deps;
+            maven_cp = deps;
         }
     }
+    let extra_classpath = merge_classpath_entries(&maven_cp, workspace_libs);
 
-    let main_class = match resolve_main_class(
-        plan.sources
-            .iter()
-            .map(|s| (s.name.as_str(), s.text.as_str())),
+    let main_class = match resolve_main_class_from_inputs(
+        &plan.sources,
         plan.main_source_hint.as_deref(),
     ) {
         Ok(main_class) => main_class,
@@ -134,9 +137,12 @@ pub(super) fn compile_maven_snapshot(
     let cache_meta = SnapshotCacheMeta {
         jdk_home: jdk.home.clone(),
         pom_hash: current_pom_hash,
+        resources_hash: current_resources_hash,
+        workspace_libs_hash: current_workspace_libs_hash,
         file_hashes: current_hashes.clone(),
+        file_meta: current_file_meta.clone(),
     };
-    promote_staging_snapshot(
+    let summary = promote_staging_snapshot(
         &build_root,
         &staging_dir,
         &plan.project_key,
@@ -144,7 +150,11 @@ pub(super) fn compile_maven_snapshot(
         main_class,
         extra_classpath,
         Some(&cache_meta),
-    )
+    )?;
+    Ok(CompiledSnapshot {
+        summary,
+        maven_cp: Some(maven_cp),
+    })
 }
 
 pub(super) fn resolve_maven_runtime_classpath(

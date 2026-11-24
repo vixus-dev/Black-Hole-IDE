@@ -1,18 +1,23 @@
-use super::build::{BuildError, SnapshotCacheMeta, fnv1a_64};
-use super::java_source::{parse_package_name, resolve_main_class};
+use super::build::{BuildError, SnapshotCacheMeta, detect_resource_dirs, fnv1a_64};
+use super::java_source::{
+    DiskSourceCacheEntry, normalized_path_key, resolve_main_class, resolve_main_class_from_inputs,
+    source_package_name,
+};
 use super::jdk::jvm_safe_path;
 use super::maven::{
     pom_declares_external_dependencies, probe_maven, resolve_maven_runtime_classpath,
 };
-use super::next_sequence;
-use super::types::{BuildMode, JdkInfo, ProjectKey, RunTargetPlan, SnapshotSummary, SourceInput};
-use super::workspace::{
-    copy_compiled_dir_contents, copy_dir_contents, is_symlink_or_reparse, prepare_build_root,
-    promote_staging_snapshot,
+use super::types::{
+    BuildMode, FileStamp, JdkInfo, ProjectKey, RunTargetPlan, SnapshotSummary, SourceInput,
 };
+use super::workspace::{
+    copy_compiled_dir_contents, is_symlink_or_reparse, prepare_build_root, promote_staging_snapshot,
+};
+use super::{next_build_number, next_sequence};
 use crate::documents::same_file_path;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -24,13 +29,17 @@ pub(super) struct PersistedSnapshotMeta {
     pub(super) main_class: String,
     pub(super) jdk_home: PathBuf,
     pub(super) pom_hash: Option<u64>,
+    pub(super) resources_hash: Option<u64>,
+    pub(super) workspace_libs_hash: Option<u64>,
     pub(super) extra_classpath: Vec<PathBuf>,
     pub(super) file_hashes: HashMap<String, u64>,
+    pub(super) file_meta: HashMap<String, DiskSourceCacheEntry>,
 }
 
 pub(super) struct ReusedSnapshot {
     pub(super) summary: SnapshotSummary,
     pub(super) cache_meta: SnapshotCacheMeta,
+    pub(super) maven_cp: Option<Vec<PathBuf>>,
     pub(super) message: String,
 }
 
@@ -120,6 +129,12 @@ pub(super) fn write_snapshot_meta(
     if let Some(pom_h) = meta.pom_hash {
         content.push_str(&format!("pom_hash={pom_h:016x}\n"));
     }
+    if let Some(res_h) = meta.resources_hash {
+        content.push_str(&format!("resources_hash={res_h:016x}\n"));
+    }
+    if let Some(libs_h) = meta.workspace_libs_hash {
+        content.push_str(&format!("workspace_libs_hash={libs_h:016x}\n"));
+    }
     for cp in &meta.extra_classpath {
         content.push_str(&format!(
             "extra_cp_hex={}\n",
@@ -131,6 +146,26 @@ pub(super) fn write_snapshot_meta(
     for (key, hash) in entries {
         content.push_str(&format!(
             "file={hash:016x}:{}\n",
+            encode_hex(key.as_bytes())
+        ));
+    }
+    let mut meta_entries: Vec<(&String, &DiskSourceCacheEntry)> = meta.file_meta.iter().collect();
+    meta_entries.sort_by(|a, b| a.0.cmp(b.0));
+    for (key, info) in meta_entries {
+        let pkg_hex = info
+            .package_name
+            .as_deref()
+            .map(|p| encode_hex(p.as_bytes()))
+            .unwrap_or_default();
+        let has_main_flag = if info.has_main { 1 } else { 0 };
+        content.push_str(&format!(
+            "fmeta={:016x}:{}:{}:{}:{}:{}:{}\n",
+            info.content_hash,
+            info.stamp.len,
+            info.stamp.modified_secs,
+            info.stamp.modified_nanos,
+            has_main_flag,
+            pkg_hex,
             encode_hex(key.as_bytes())
         ));
     }
@@ -151,8 +186,11 @@ pub(super) fn read_snapshot_meta(snap_dir: &Path) -> Option<PersistedSnapshotMet
     let mut main_class: Option<String> = None;
     let mut jdk_home: Option<PathBuf> = None;
     let mut pom_hash: Option<u64> = None;
+    let mut resources_hash: Option<u64> = None;
+    let mut workspace_libs_hash: Option<u64> = None;
     let mut extra_classpath = Vec::new();
     let mut file_hashes = HashMap::new();
+    let mut file_meta = HashMap::new();
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -169,6 +207,8 @@ pub(super) fn read_snapshot_meta(snap_dir: &Path) -> Option<PersistedSnapshotMet
             "main_class" => main_class = Some(val.to_owned()),
             "jdk_home_hex" => jdk_home = decode_hex_string(val).map(PathBuf::from),
             "pom_hash" => pom_hash = u64::from_str_radix(val, 16).ok(),
+            "resources_hash" => resources_hash = u64::from_str_radix(val, 16).ok(),
+            "workspace_libs_hash" => workspace_libs_hash = u64::from_str_radix(val, 16).ok(),
             "extra_cp_hex" => {
                 if let Some(cp) = decode_hex_string(val) {
                     extra_classpath.push(PathBuf::from(cp));
@@ -180,6 +220,52 @@ pub(super) fn read_snapshot_meta(snap_dir: &Path) -> Option<PersistedSnapshotMet
                     && let Some(path_key) = decode_hex_string(path_hex)
                 {
                     file_hashes.insert(path_key, hash);
+                }
+            }
+            "fmeta" => {
+                let mut parts = val.splitn(7, ':');
+                if let (
+                    Some(hash_hex),
+                    Some(len_s),
+                    Some(secs_s),
+                    Some(nanos_s),
+                    Some(main_s),
+                    Some(pkg_hex),
+                    Some(path_hex),
+                ) = (
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                ) && let (Ok(content_hash), Ok(len), Ok(modified_secs), Ok(modified_nanos)) = (
+                    u64::from_str_radix(hash_hex, 16),
+                    len_s.parse::<u64>(),
+                    secs_s.parse::<u64>(),
+                    nanos_s.parse::<u32>(),
+                ) && let Some(path_key) = decode_hex_string(path_hex)
+                {
+                    let package_name = if pkg_hex.is_empty() {
+                        None
+                    } else {
+                        decode_hex_string(pkg_hex)
+                    };
+                    let has_main = main_s == "1";
+                    file_meta.insert(
+                        normalized_path_key(Path::new(&path_key)),
+                        DiskSourceCacheEntry {
+                            stamp: FileStamp {
+                                len,
+                                modified_secs,
+                                modified_nanos,
+                            },
+                            content_hash,
+                            package_name,
+                            has_main,
+                        },
+                    );
                 }
             }
             _ => {}
@@ -194,9 +280,31 @@ pub(super) fn read_snapshot_meta(snap_dir: &Path) -> Option<PersistedSnapshotMet
         main_class: main_class?,
         jdk_home: jdk_home?,
         pom_hash,
+        resources_hash,
+        workspace_libs_hash,
         extra_classpath,
         file_hashes,
+        file_meta,
     })
+}
+
+pub(super) fn preload_disk_source_cache_from_latest_snapshot(
+    project_key: &ProjectKey,
+    disk_cache: &mut HashMap<String, DiskSourceCacheEntry>,
+) {
+    let ProjectKey::Directory(project_root) = project_key else {
+        return;
+    };
+    for (_, snap_dir) in list_disk_snapshot_dirs(project_root) {
+        if let Some(meta) = read_snapshot_meta(&snap_dir)
+            && !meta.file_meta.is_empty()
+        {
+            for (k, v) in meta.file_meta {
+                disk_cache.entry(k).or_insert(v);
+            }
+            break;
+        }
+    }
 }
 
 pub(super) fn parse_snapshot_dir_number(name: &str) -> Option<u64> {
@@ -265,17 +373,18 @@ pub(super) fn jdk_max_class_major(jdk: &JdkInfo) -> Option<u16> {
     Some(44u16.saturating_add(feature))
 }
 
-pub(super) fn validate_class_file(path: &Path, max_major_version: Option<u16>) -> bool {
-    let Ok(bytes) = fs::read(path) else {
+pub(super) fn validate_class_header(path: &Path, max_major_version: Option<u16>) -> bool {
+    let Ok(mut file) = File::open(path) else {
         return false;
     };
-    if bytes.len() < 10 {
+    let mut header = [0u8; 10];
+    if file.read_exact(&mut header).is_err() {
         return false;
     }
-    if bytes[0..4] != [0xCA, 0xFE, 0xBA, 0xBE] {
+    if header[0..4] != [0xCA, 0xFE, 0xBA, 0xBE] {
         return false;
     }
-    let major = u16::from_be_bytes([bytes[6], bytes[7]]);
+    let major = u16::from_be_bytes([header[6], header[7]]);
     if major < 45 {
         return false;
     }
@@ -284,6 +393,23 @@ pub(super) fn validate_class_file(path: &Path, max_major_version: Option<u16>) -
     {
         return false;
     }
+    true
+}
+
+fn validate_class_file_with_eclipse_check(
+    path: &Path,
+    max_major_version: Option<u16>,
+    check_eclipse_stub: bool,
+) -> bool {
+    if !validate_class_header(path, max_major_version) {
+        return false;
+    }
+    if !check_eclipse_stub {
+        return true;
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
     !bytes
         .windows(ECLIPSE_ERROR_MARKER.len())
         .any(|w| w == ECLIPSE_ERROR_MARKER)
@@ -306,7 +432,7 @@ fn expected_class_rel_path(src: &SourceInput) -> Option<PathBuf> {
     }
     let stem = Path::new(&src.name).file_stem()?.to_str()?;
     let mut rel = PathBuf::new();
-    if let Some(pkg) = parse_package_name(&src.text) {
+    if let Some(pkg) = source_package_name(src) {
         for seg in pkg.split('.') {
             rel.push(seg);
         }
@@ -367,18 +493,114 @@ fn all_sources_match_disk(sources: &[SourceInput]) -> bool {
     true
 }
 
+fn are_resources_fresh_for_output(
+    resource_dirs: &[PathBuf],
+    classes_dir: &Path,
+    extra_classpath: &[PathBuf],
+    main_class_mtime: SystemTime,
+) -> bool {
+    let extra_dirs: Vec<&Path> = extra_classpath
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|p| p.is_dir())
+        .collect();
+
+    fn check_dir(
+        base: &Path,
+        dir: &Path,
+        classes_dir: &Path,
+        extra_dirs: &[&Path],
+        main_class_mtime: SystemTime,
+        depth: usize,
+    ) -> bool {
+        if depth > 12 {
+            return true;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return true;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if is_symlink_or_reparse(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
+                if !check_dir(
+                    base,
+                    &path,
+                    classes_dir,
+                    extra_dirs,
+                    main_class_mtime,
+                    depth + 1,
+                ) {
+                    return false;
+                }
+            } else if meta.is_file()
+                && let Ok(res_mtime) = meta.modified()
+                && let Ok(rel) = path.strip_prefix(base)
+            {
+                let mut matched_target = false;
+                for out_dir in std::iter::once(classes_dir).chain(extra_dirs.iter().copied()) {
+                    let target = out_dir.join(rel);
+                    if target.is_file()
+                        && let Ok(target_meta) = fs::metadata(&target)
+                        && let Ok(target_mtime) = target_meta.modified()
+                    {
+                        if res_mtime > target_mtime {
+                            return false;
+                        }
+                        matched_target = true;
+                        break;
+                    }
+                }
+                if !matched_target && res_mtime > main_class_mtime {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    for res_dir in resource_dirs {
+        if res_dir.is_dir()
+            && !check_dir(
+                res_dir,
+                res_dir,
+                classes_dir,
+                &extra_dirs,
+                main_class_mtime,
+                0,
+            )
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
 fn is_classes_dir_fresh_for_sources(
     classes_dir: &Path,
+    extra_classpath: &[PathBuf],
+    project_key: &ProjectKey,
     build_mode: &BuildMode,
     sources: &[SourceInput],
     main_class: &str,
     max_major: Option<u16>,
+    check_eclipse_stub: bool,
 ) -> Option<SystemTime> {
     if !classes_dir.is_dir() || !all_sources_match_disk(sources) {
         return None;
     }
     let main_class_file = classes_dir.join(main_class_to_rel_path(main_class));
-    if !validate_class_file(&main_class_file, max_major) {
+    if !validate_class_file_with_eclipse_check(&main_class_file, max_major, check_eclipse_stub) {
         return None;
     }
     let main_class_mtime = fs::metadata(&main_class_file).ok()?.modified().ok()?;
@@ -403,7 +625,11 @@ fn is_classes_dir_fresh_for_sources(
         if let Some(rel_class) = expected_class_rel_path(src) {
             let class_path = classes_dir.join(rel_class);
             if class_path.is_file() {
-                if !validate_class_file(&class_path, max_major) {
+                if !validate_class_file_with_eclipse_check(
+                    &class_path,
+                    max_major,
+                    check_eclipse_stub,
+                ) {
                     return None;
                 }
                 let class_mtime = fs::metadata(&class_path).ok()?.modified().ok()?;
@@ -416,6 +642,18 @@ fn is_classes_dir_fresh_for_sources(
         if src_mtime > main_class_mtime {
             return None;
         }
+    }
+
+    let resource_dirs = detect_resource_dirs(project_key, build_mode);
+    if !resource_dirs.is_empty()
+        && !are_resources_fresh_for_output(
+            &resource_dirs,
+            classes_dir,
+            extra_classpath,
+            main_class_mtime,
+        )
+    {
+        return None;
     }
 
     Some(main_class_mtime)
@@ -640,37 +878,55 @@ pub(super) fn resolve_maven_cp_for_snapshot_run(
     .ok()
 }
 
+pub(super) fn has_valid_main_class_in_classpath(
+    classes_dir: &Path,
+    extra_classpath: &[PathBuf],
+    main_class: &str,
+    max_major: Option<u16>,
+) -> bool {
+    let rel = main_class_to_rel_path(main_class);
+    if validate_class_header(&classes_dir.join(&rel), max_major) {
+        return true;
+    }
+    extra_classpath
+        .iter()
+        .filter(|p| p.is_dir())
+        .any(|dir| validate_class_header(&dir.join(&rel), max_major))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn find_reusable_black_hole_snapshot(
     plan: &RunTargetPlan,
     jdk: &JdkInfo,
     current_hashes: &HashMap<String, u64>,
+    current_file_meta: &HashMap<String, DiskSourceCacheEntry>,
     current_pom_hash: Option<u64>,
+    current_resources_hash: Option<u64>,
+    workspace_libs: &[PathBuf],
+    current_workspace_libs_hash: Option<u64>,
     cached_maven_cp: Option<&[PathBuf]>,
     log: &dyn Fn(String),
 ) -> Option<ReusedSnapshot> {
     let ProjectKey::Directory(project_root) = &plan.project_key else {
         return None;
     };
-    let resolved_main = resolve_main_class(
-        plan.sources
-            .iter()
-            .map(|s| (s.name.as_str(), s.text.as_str())),
-        plan.main_source_hint.as_deref(),
-    )
-    .ok()?;
+    let resolved_main =
+        resolve_main_class_from_inputs(&plan.sources, plan.main_source_hint.as_deref()).ok()?;
     let max_major = jdk_max_class_major(jdk);
 
     for (dir_num, snap_dir) in list_disk_snapshot_dirs(project_root) {
         let Some(classes_dir) = snapshot_classes_dir(&snap_dir) else {
             continue;
         };
-        let main_class_file = classes_dir.join(main_class_to_rel_path(&resolved_main));
-        if !validate_class_file(&main_class_file, max_major) {
-            continue;
-        }
 
         if let Some(meta) = read_snapshot_meta(&snap_dir) {
             if meta.pom_hash != current_pom_hash {
+                continue;
+            }
+            if meta.resources_hash != current_resources_hash {
+                continue;
+            }
+            if meta.workspace_libs_hash != current_workspace_libs_hash {
                 continue;
             }
             if !source_hashes_match(&meta.file_hashes, current_hashes) {
@@ -679,6 +935,29 @@ pub(super) fn find_reusable_black_hole_snapshot(
             if !meta.extra_classpath.iter().all(|p| p.exists()) {
                 continue;
             }
+            if !workspace_libs.iter().all(|lib| {
+                meta.extra_classpath
+                    .iter()
+                    .any(|cp| same_file_path(cp, lib))
+            }) {
+                continue;
+            }
+            if !has_valid_main_class_in_classpath(
+                &classes_dir,
+                &meta.extra_classpath,
+                &resolved_main,
+                max_major,
+            ) {
+                continue;
+            }
+            let maven_cp = if workspace_libs.is_empty()
+                && matches!(plan.build_mode, BuildMode::Maven { .. })
+                && !meta.extra_classpath.is_empty()
+            {
+                Some(meta.extra_classpath.clone())
+            } else {
+                None
+            };
             let summary = SnapshotSummary {
                 id: next_sequence(),
                 build_number: meta.build_number,
@@ -691,7 +970,10 @@ pub(super) fn find_reusable_black_hole_snapshot(
             let cache_meta = SnapshotCacheMeta {
                 jdk_home: meta.jdk_home,
                 pom_hash: current_pom_hash,
+                resources_hash: current_resources_hash,
+                workspace_libs_hash: current_workspace_libs_hash,
                 file_hashes: current_hashes.clone(),
+                file_meta: current_file_meta.clone(),
             };
             return Some(ReusedSnapshot {
                 message: format!(
@@ -700,26 +982,38 @@ pub(super) fn find_reusable_black_hole_snapshot(
                 ),
                 summary,
                 cache_meta,
+                maven_cp,
             });
         }
 
-        // Snapshot legado (versão mais antiga da Black Hole sem snapshot.meta)
+        // Snapshot legado (versão mais antiga da Black Hole sem snapshot.meta):
+        // não reaproveita se workspace_libs estiver ativo, pois não há metadados de classpath.
+        if current_workspace_libs_hash.is_some() {
+            continue;
+        }
+        let main_class_file = classes_dir.join(main_class_to_rel_path(&resolved_main));
+        if !validate_class_header(&main_class_file, max_major) {
+            continue;
+        }
         if !legacy_javac_args_sources_still_exist(&snap_dir) {
             continue;
         }
         if is_classes_dir_fresh_for_sources(
             &classes_dir,
+            &[],
+            &plan.project_key,
             &plan.build_mode,
             &plan.sources,
             &resolved_main,
             max_major,
+            false,
         )
         .is_none()
         {
             continue;
         }
 
-        let extra_classpath = match &plan.build_mode {
+        let (extra_classpath, maven_cp) = match &plan.build_mode {
             BuildMode::Maven {
                 workspace_root,
                 module_dir,
@@ -736,12 +1030,25 @@ pub(super) fn find_reusable_black_hole_snapshot(
                 ) else {
                     continue;
                 };
-                deps
+                (deps.clone(), Some(deps))
             }
-            BuildMode::BaseJavac { .. } => collect_project_local_jars(project_root, None),
+            BuildMode::BaseJavac { .. } => (collect_project_local_jars(project_root, None), None),
         };
 
         let build_number = if dir_num > 0 { dir_num } else { 1 };
+        let persisted = PersistedSnapshotMeta {
+            build_number,
+            main_class: resolved_main.clone(),
+            jdk_home: jdk.home.clone(),
+            pom_hash: current_pom_hash,
+            resources_hash: current_resources_hash,
+            workspace_libs_hash: None,
+            extra_classpath: extra_classpath.clone(),
+            file_hashes: current_hashes.clone(),
+            file_meta: current_file_meta.clone(),
+        };
+        let _ = write_snapshot_meta(&snap_dir, &persisted);
+
         let summary = SnapshotSummary {
             id: next_sequence(),
             build_number,
@@ -754,7 +1061,10 @@ pub(super) fn find_reusable_black_hole_snapshot(
         let cache_meta = SnapshotCacheMeta {
             jdk_home: jdk.home.clone(),
             pom_hash: current_pom_hash,
+            resources_hash: current_resources_hash,
+            workspace_libs_hash: None,
             file_hashes: current_hashes.clone(),
+            file_meta: current_file_meta.clone(),
         };
         return Some(ReusedSnapshot {
             message: format!(
@@ -763,6 +1073,7 @@ pub(super) fn find_reusable_black_hole_snapshot(
             ),
             summary,
             cache_meta,
+            maven_cp,
         });
     }
 
@@ -798,7 +1109,10 @@ pub(super) fn load_latest_snapshot_for_incremental(
             let cache_meta = SnapshotCacheMeta {
                 jdk_home: meta.jdk_home,
                 pom_hash: meta.pom_hash,
+                resources_hash: meta.resources_hash,
+                workspace_libs_hash: meta.workspace_libs_hash,
                 file_hashes: meta.file_hashes,
+                file_meta: meta.file_meta,
             };
             return Some((summary, cache_meta));
         }
@@ -816,7 +1130,10 @@ pub(super) fn load_latest_snapshot_for_incremental(
             let cache_meta = SnapshotCacheMeta {
                 jdk_home: jdk.home.clone(),
                 pom_hash: None,
+                resources_hash: None,
+                workspace_libs_hash: None,
                 file_hashes: HashMap::new(),
+                file_meta: HashMap::new(),
             };
             return Some((summary, cache_meta));
         }
@@ -849,7 +1166,7 @@ fn find_any_valid_main_class(classes_dir: &Path, max_major: Option<u16>) -> Opti
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.contains('$'))
-                && validate_class_file(&path, max_major)
+                && validate_class_header(&path, max_major)
                 && class_file_declares_main(&path)
                 && let Ok(rel) = path.strip_prefix(classes_dir)
             {
@@ -1015,6 +1332,7 @@ fn is_test_source(path: Option<&Path>) -> bool {
 }
 
 fn collect_external_build_candidates(
+    project_key: &ProjectKey,
     project_root: &Path,
     build_mode: &BuildMode,
     sources: &[SourceInput],
@@ -1200,9 +1518,17 @@ fn collect_external_build_candidates(
             continue;
         }
         seen_dirs.push(safe_dir.clone());
-        if let Some(main_class_mtime) =
-            is_classes_dir_fresh_for_sources(&safe_dir, build_mode, sources, main_class, max_major)
-        {
+        let check_eclipse_stub = matches!(origin, IdeBuildOrigin::EclipseVsCode);
+        if let Some(main_class_mtime) = is_classes_dir_fresh_for_sources(
+            &safe_dir,
+            &extra_classpath,
+            project_key,
+            build_mode,
+            sources,
+            main_class,
+            max_major,
+            check_eclipse_stub,
+        ) {
             valid_candidates.push(ExternalBuildCandidate {
                 origin,
                 classes_dir: safe_dir,
@@ -1217,27 +1543,34 @@ fn collect_external_build_candidates(
     valid_candidates
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn import_reusable_external_build(
     plan: &RunTargetPlan,
     jdk: &JdkInfo,
     current_hashes: &HashMap<String, u64>,
+    current_file_meta: &HashMap<String, DiskSourceCacheEntry>,
     current_pom_hash: Option<u64>,
+    current_resources_hash: Option<u64>,
+    current_workspace_libs_hash: Option<u64>,
     cached_maven_cp: Option<&[PathBuf]>,
     log: &dyn Fn(String),
 ) -> Result<Option<ReusedSnapshot>, BuildError> {
+    // Quando bibliotecas externas de workspace estão ativas, compila diretamente com
+    // o classpath completo do workspace em vez de importar builds feitos fora da IDE.
+    if current_workspace_libs_hash.is_some() {
+        return Ok(None);
+    }
     let ProjectKey::Directory(project_root) = &plan.project_key else {
         return Ok(None);
     };
-    let Ok(resolved_main) = resolve_main_class(
-        plan.sources
-            .iter()
-            .map(|s| (s.name.as_str(), s.text.as_str())),
-        plan.main_source_hint.as_deref(),
-    ) else {
+    let Ok(resolved_main) =
+        resolve_main_class_from_inputs(&plan.sources, plan.main_source_hint.as_deref())
+    else {
         return Ok(None);
     };
     let max_major = jdk_max_class_major(jdk);
     let candidates = collect_external_build_candidates(
+        &plan.project_key,
         project_root,
         &plan.build_mode,
         &plan.sources,
@@ -1247,6 +1580,7 @@ pub(super) fn import_reusable_external_build(
 
     for candidate in candidates {
         let mut extra_classpath = candidate.extra_classpath;
+        let mut maven_cp = None;
         if let BuildMode::Maven {
             workspace_root,
             module_dir,
@@ -1264,9 +1598,46 @@ pub(super) fn import_reusable_external_build(
             ) else {
                 continue;
             };
-            for dep in maven_deps {
-                push_unique_path(&mut extra_classpath, dep);
+            for dep in &maven_deps {
+                push_unique_path(&mut extra_classpath, dep.clone());
             }
+            maven_cp = Some(maven_deps);
+        }
+
+        let cache_meta = SnapshotCacheMeta {
+            jdk_home: jdk.home.clone(),
+            pom_hash: current_pom_hash,
+            resources_hash: current_resources_hash,
+            workspace_libs_hash: None,
+            file_hashes: current_hashes.clone(),
+            file_meta: current_file_meta.clone(),
+        };
+
+        if !candidate.class_files_only {
+            // Reutiliza o diretório de saída externo diretamente (ex.: target/classes,
+            // out/production, build/classes, bin) sem copiar milhares de arquivos.
+            let build_number = next_build_number();
+            let summary = SnapshotSummary {
+                id: next_sequence(),
+                build_number,
+                project_key: plan.project_key.clone(),
+                project_name: plan.display_name.clone(),
+                main_class: resolved_main,
+                classes_dir: candidate.classes_dir.clone(),
+                extra_classpath,
+            };
+            let message = format!(
+                "Compilação anterior ({}) detectada em {} — executando diretamente (Build #{}) sem copiar nem recompilar.",
+                candidate.origin.label(),
+                candidate.classes_dir.display(),
+                summary.build_number
+            );
+            return Ok(Some(ReusedSnapshot {
+                summary,
+                cache_meta,
+                maven_cp,
+                message,
+            }));
         }
 
         let build_root =
@@ -1275,21 +1646,12 @@ pub(super) fn import_reusable_external_build(
         let staging_dir = build_root.join(format!("staging-{seq}"));
         let staging_classes = staging_dir.join("classes");
 
-        let copy_res = if candidate.class_files_only {
-            copy_compiled_dir_contents(&candidate.classes_dir, &staging_classes, true)
-        } else {
-            copy_dir_contents(&candidate.classes_dir, &staging_classes)
-        };
-        if let Err(err) = copy_res {
+        if let Err(err) = copy_compiled_dir_contents(&candidate.classes_dir, &staging_classes, true)
+        {
             let _ = fs::remove_dir_all(&staging_dir);
             return Err(BuildError::Infrastructure(err));
         }
 
-        let cache_meta = SnapshotCacheMeta {
-            jdk_home: jdk.home.clone(),
-            pom_hash: current_pom_hash,
-            file_hashes: current_hashes.clone(),
-        };
         let summary = promote_staging_snapshot(
             &build_root,
             &staging_dir,
@@ -1308,6 +1670,7 @@ pub(super) fn import_reusable_external_build(
         return Ok(Some(ReusedSnapshot {
             summary,
             cache_meta,
+            maven_cp,
             message,
         }));
     }
@@ -1341,13 +1704,20 @@ pub(super) fn discover_last_valid_snapshot_fast(
             continue;
         };
         if let Some(meta) = read_snapshot_meta(&snap_dir) {
+            if !meta.extra_classpath.iter().all(|p| p.exists()) {
+                continue;
+            }
             let chosen_main = hint_main
                 .as_deref()
-                .filter(|m| validate_class_file(&classes_dir.join(main_class_to_rel_path(m)), None))
+                .filter(|m| {
+                    has_valid_main_class_in_classpath(&classes_dir, &meta.extra_classpath, m, None)
+                })
                 .map(str::to_owned)
                 .unwrap_or(meta.main_class);
-            if validate_class_file(
-                &classes_dir.join(main_class_to_rel_path(&chosen_main)),
+            if has_valid_main_class_in_classpath(
+                &classes_dir,
+                &meta.extra_classpath,
+                &chosen_main,
                 None,
             ) {
                 return Some(SnapshotSummary {
@@ -1363,7 +1733,7 @@ pub(super) fn discover_last_valid_snapshot_fast(
         }
         let chosen_main = hint_main
             .as_deref()
-            .filter(|m| validate_class_file(&classes_dir.join(main_class_to_rel_path(m)), None))
+            .filter(|m| validate_class_header(&classes_dir.join(main_class_to_rel_path(m)), None))
             .map(str::to_owned)
             .or_else(|| find_any_valid_main_class(&classes_dir, None));
         if let Some(main_class) = chosen_main {
@@ -1416,7 +1786,7 @@ pub(super) fn discover_last_valid_snapshot_fast(
     if let Some(target_main) = hint_main {
         let rel_main = main_class_to_rel_path(&target_main);
         for (classes_dir, extra_classpath) in &candidate_dirs {
-            if validate_class_file(&classes_dir.join(&rel_main), None) {
+            if validate_class_header(&classes_dir.join(&rel_main), None) {
                 return Some(SnapshotSummary {
                     id: next_sequence(),
                     build_number: 1,

@@ -36,12 +36,23 @@ impl ProjectKey {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub len: u64,
+    pub modified_secs: u64,
+    pub modified_nanos: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceInput {
     pub path: Option<PathBuf>,
     pub name: String,
     pub text: String,
     pub from_disk: bool,
+    pub disk_stamp: Option<FileStamp>,
+    pub content_hash: Option<u64>,
+    pub package_name: Option<String>,
+    pub has_main: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

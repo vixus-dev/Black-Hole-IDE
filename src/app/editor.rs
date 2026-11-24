@@ -25,6 +25,7 @@ impl BlackHoleApp {
                 &path,
                 &mut self.explorer.expanded_nodes,
             );
+            self.persist_active_workspace();
             return true;
         }
         match Document::open(self.editor.next_id, &path) {
@@ -41,6 +42,7 @@ impl BlackHoleApp {
                         &mut self.explorer.expanded_nodes,
                     );
                 }
+                self.persist_active_workspace();
                 self.ui.notification = Some(("Arquivo aberto".into(), false));
                 true
             }
@@ -110,6 +112,7 @@ impl BlackHoleApp {
         };
         match result {
             Ok(()) => {
+                self.persist_active_workspace();
                 self.ui.notification = Some((
                     format!("{} salvo", self.editor.documents[index].name),
                     false,
@@ -133,12 +136,14 @@ impl BlackHoleApp {
             self.ui.pending_close = Some(PendingClose::Tab(id));
         } else {
             self.editor.close_tab(id);
+            self.persist_active_workspace();
         }
     }
 
     pub(super) fn discard_tab(&mut self, id: u64) {
         // A sample is recreated from its source when explicitly reopened.
         self.editor.close_tab(id);
+        self.persist_active_workspace();
     }
 
     pub(super) fn sample(&mut self, name: &str) {
@@ -312,6 +317,7 @@ impl BlackHoleApp {
             });
         if let Some(id) = choose {
             self.editor.activate(id);
+            self.persist_active_workspace();
         }
         if let Some(id) = close {
             self.request_tab_close(id);

@@ -1,8 +1,9 @@
-use super::super::state::ExplorerSelection;
+use super::super::state::{ExplorerSelection, MissingProjectEntry};
 use crate::{
     documents::{Document, FileNode, same_file_path},
     icons::Icon,
     theme::{ACCENT, SECONDARY, TEXT, WARNING},
+    workspace::WorkspaceProjectRef,
 };
 use eframe::egui::Color32;
 use std::collections::HashSet;
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ExplorerNodeKind {
     Project,
+    MissingProject,
     Folder,
     Package,
     File,
@@ -271,12 +273,73 @@ pub(in crate::app) fn build_disk_tree(
     }
 }
 
-pub(super) fn build_explorer_trees(projects: &[FileNode]) -> Vec<ExplorerNode> {
-    let mut trees = Vec::with_capacity(1 + projects.len());
-    trees.push(build_sample_tree());
-    for root in projects {
-        trees.push(build_disk_tree(root, 0, false));
+pub(in crate::app) fn build_missing_project_node(entry: &MissingProjectEntry) -> ExplorerNode {
+    let display_name = entry.reference.display_name();
+    ExplorerNode {
+        key: format!("missing://{}", entry.reference.path.to_string_lossy()),
+        name: display_name,
+        kind: ExplorerNodeKind::MissingProject,
+        is_java_file: false,
+        disk_path: Some(entry.reference.path.clone()),
+        hover: Some(format!(
+            "Pasta ausente ou inacessível\nCaminho salvo: {}\nMotivo: {}\nClique com o botão direito para realocar a pasta ou remover do workspace.",
+            entry.reference.path.display(),
+            entry.reason
+        )),
+        action: None,
+        children: Vec::new(),
+        truncated: false,
     }
+}
+
+pub(in crate::app) fn build_explorer_trees(
+    projects: &[FileNode],
+    missing_projects: &[MissingProjectEntry],
+    manifest_order: Option<&[WorkspaceProjectRef]>,
+    show_sample_fallback: bool,
+) -> Vec<ExplorerNode> {
+    let mut trees = Vec::with_capacity(1 + projects.len() + missing_projects.len());
+    if show_sample_fallback {
+        trees.push(build_sample_tree());
+    }
+
+    if let Some(order) = manifest_order {
+        let mut used_loaded = vec![false; projects.len()];
+        let mut used_missing = vec![false; missing_projects.len()];
+        for reference in order {
+            if let Some((idx, root)) = projects.iter().enumerate().find(|(idx, root)| {
+                !used_loaded[*idx] && same_file_path(&root.path, &reference.path)
+            }) {
+                used_loaded[idx] = true;
+                trees.push(build_disk_tree(root, 0, false));
+            } else if let Some((idx, entry)) =
+                missing_projects.iter().enumerate().find(|(idx, m)| {
+                    !used_missing[*idx] && same_file_path(&m.reference.path, &reference.path)
+                })
+            {
+                used_missing[idx] = true;
+                trees.push(build_missing_project_node(entry));
+            }
+        }
+        for (idx, root) in projects.iter().enumerate() {
+            if !used_loaded[idx] {
+                trees.push(build_disk_tree(root, 0, false));
+            }
+        }
+        for (idx, entry) in missing_projects.iter().enumerate() {
+            if !used_missing[idx] {
+                trees.push(build_missing_project_node(entry));
+            }
+        }
+    } else {
+        for root in projects {
+            trees.push(build_disk_tree(root, 0, false));
+        }
+        for entry in missing_projects {
+            trees.push(build_missing_project_node(entry));
+        }
+    }
+
     trees
 }
 
@@ -336,6 +399,7 @@ pub(super) fn explorer_node_icon_and_color(
 ) -> (Icon, Color32, Color32) {
     match node.kind {
         ExplorerNodeKind::Project => (Icon::Project, ACCENT, TEXT),
+        ExplorerNodeKind::MissingProject => (Icon::StatusError, WARNING, WARNING),
         ExplorerNodeKind::Folder => (Icon::Folder, SECONDARY, TEXT),
         ExplorerNodeKind::Package => (Icon::Package, WARNING, TEXT),
         ExplorerNodeKind::File => {
