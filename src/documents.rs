@@ -332,7 +332,87 @@ fn absolute_path(path: &Path) -> Result<PathBuf, String> {
     Ok(normalized)
 }
 
+/// Pure in-memory normalized path key with zero filesystem syscalls.
+/// Strips Windows verbatim prefixes (`\\?\`, `\\?\UNC\`), normalizes separators and trailing
+/// slashes, collapses `.`/`..`, and lowercases on Windows.
+pub fn normalized_path_key(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        let mut s = raw.replace('/', "\\");
+        if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+            s = format!(r"\\{stripped}");
+        } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            s = stripped.to_owned();
+        }
+        let mut normalized = PathBuf::new();
+        for component in Path::new(&s).components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    normalized.pop();
+                }
+                _ => normalized.push(component.as_os_str()),
+            }
+        }
+        let mut out = normalized.to_string_lossy().into_owned();
+        while out.len() > 3 && out.ends_with('\\') {
+            out.pop();
+        }
+        out.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        let mut normalized = PathBuf::new();
+        for component in Path::new(raw.as_ref()).components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    normalized.pop();
+                }
+                _ => normalized.push(component.as_os_str()),
+            }
+        }
+        let mut out = normalized.to_string_lossy().into_owned();
+        while out.len() > 1 && out.ends_with('/') {
+            out.pop();
+        }
+        out
+    }
+}
+
+/// Fast zero-syscall comparison for paths that are already absolute/canonicalized in memory.
+pub fn same_normalized_path(first: &Path, second: &Path) -> bool {
+    if first == second {
+        return true;
+    }
+    normalized_path_key(first) == normalized_path_key(second)
+}
+
+/// Fast zero-syscall descendant check operating on pre-normalized path keys.
+pub fn normalized_key_is_same_or_descendant(ancestor_key: &str, candidate_key: &str) -> bool {
+    if ancestor_key == candidate_key {
+        return true;
+    }
+    #[cfg(windows)]
+    const SEP: char = '\\';
+    #[cfg(not(windows))]
+    const SEP: char = '/';
+
+    if ancestor_key.ends_with(SEP) {
+        candidate_key.starts_with(ancestor_key)
+    } else {
+        candidate_key
+            .strip_prefix(ancestor_key)
+            .is_some_and(|rest| rest.starts_with(SEP))
+    }
+}
+
 pub fn same_file_path(first: &Path, second: &Path) -> bool {
+    // Fast path: identical syntactic absolute paths never need NTFS/OS syscalls.
+    if first.is_absolute() && second.is_absolute() && same_normalized_path(first, second) {
+        return true;
+    }
     let first =
         fs::canonicalize(first).or_else(|_| absolute_path(first).map_err(std::io::Error::other));
     let second =

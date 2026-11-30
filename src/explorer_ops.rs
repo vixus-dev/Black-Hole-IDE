@@ -64,16 +64,35 @@ pub fn downloads_dir() -> Result<PathBuf, String> {
 
 /// Retorna `true` se `candidate` for igual a `ancestor` ou estiver dentro de `ancestor`.
 pub fn is_same_or_descendant(ancestor: &Path, candidate: &Path) -> bool {
+    if ancestor.is_absolute() && candidate.is_absolute() {
+        let a_key = crate::documents::normalized_path_key(ancestor);
+        let c_key = crate::documents::normalized_path_key(candidate);
+        if crate::documents::normalized_key_is_same_or_descendant(&a_key, &c_key) {
+            return true;
+        }
+    }
     let a = fs::canonicalize(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
     let c = fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
     #[cfg(windows)]
     {
-        let a_str = a.to_string_lossy().to_ascii_lowercase();
-        let c_str = c.to_string_lossy().to_ascii_lowercase();
+        let normalize = |p: &Path| -> String {
+            let mut s = p.to_string_lossy().replace('/', "\\");
+            if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+                s = format!(r"\\{stripped}");
+            } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                s = stripped.to_owned();
+            }
+            while s.len() > 3 && s.ends_with('\\') {
+                s.pop();
+            }
+            s.to_ascii_lowercase()
+        };
+        let a_str = normalize(&a);
+        let c_str = normalize(&c);
         if a_str == c_str {
             return true;
         }
-        let prefix = if a_str.ends_with('\\') || a_str.ends_with('/') {
+        let prefix = if a_str.ends_with('\\') {
             a_str
         } else {
             format!("{a_str}\\")
@@ -711,5 +730,23 @@ mod tests {
         assert!(!folder.exists());
 
         assert!(delete_path_permanently(&folder).is_err());
+    }
+
+    #[test]
+    fn is_same_or_descendant_handles_deleted_and_verbatim_paths() {
+        let root = temp_dir("descendant-check");
+        let proj = root.join("meu-proj");
+        let file = proj.join("src/Main.java");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "class Main {}").unwrap();
+
+        let file_canon = fs::canonicalize(&file).unwrap();
+        fs::remove_dir_all(&proj).unwrap();
+
+        assert!(is_same_or_descendant(&proj, &file_canon));
+        assert!(!is_same_or_descendant(
+            &proj,
+            &root.join("meu-proj-2/Main.java")
+        ));
     }
 }
