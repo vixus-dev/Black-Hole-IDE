@@ -119,16 +119,14 @@ pub(super) fn compile_maven_snapshot(
     }
     let extra_classpath = merge_classpath_entries(&maven_cp, workspace_libs);
 
-    let main_class = match resolve_main_class_from_inputs(
-        &plan.sources,
-        plan.main_source_hint.as_deref(),
-    ) {
-        Ok(main_class) => main_class,
-        Err(reason) => {
-            let _ = fs::remove_dir_all(&staging_dir);
-            return Err(BuildError::Infrastructure(reason));
-        }
-    };
+    let main_class =
+        match resolve_main_class_from_inputs(&plan.sources, plan.main_source_hint.as_deref()) {
+            Ok(main_class) => main_class,
+            Err(reason) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(BuildError::Infrastructure(reason));
+            }
+        };
 
     log(format!(
         "Build Maven concluído com sucesso (classe principal: {main_class})."

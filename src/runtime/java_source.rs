@@ -526,9 +526,7 @@ pub(super) fn resolve_main_class_from_inputs(
     main_source_hint: Option<&str>,
 ) -> Result<String, String> {
     if let Some(hint) = main_source_hint
-        && let Some(src) = sources
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(hint))
+        && let Some(src) = sources.iter().find(|s| s.name.eq_ignore_ascii_case(hint))
         && source_has_main(src)
     {
         return Ok(source_qualified_class_name(src));

@@ -9,9 +9,7 @@ use super::next_sequence;
 use super::types::{
     BuildMode, CompileDiagnostic, JdkInfo, ProjectKey, RunTargetPlan, SnapshotSummary, SourceInput,
 };
-use super::workspace::{
-    is_symlink_or_reparse, prepare_build_root, promote_staging_snapshot,
-};
+use super::workspace::{is_symlink_or_reparse, prepare_build_root, promote_staging_snapshot};
 use crate::documents::same_file_path;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -225,7 +223,10 @@ pub(super) fn collect_source_disk_meta(
     map
 }
 
-pub(super) fn detect_resource_dirs(project_key: &ProjectKey, build_mode: &BuildMode) -> Vec<PathBuf> {
+pub(super) fn detect_resource_dirs(
+    project_key: &ProjectKey,
+    build_mode: &BuildMode,
+) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push_if_dir = |candidate: PathBuf| {
         if candidate.is_dir() {
@@ -307,7 +308,12 @@ pub(super) fn compute_resources_hash(
                 && let Some(stamp) = file_stamp_from_metadata(&meta)
             {
                 let rel_key = rel.to_string_lossy().replace('\\', "/");
-                out.push((rel_key, stamp.len, stamp.modified_secs, stamp.modified_nanos));
+                out.push((
+                    rel_key,
+                    stamp.len,
+                    stamp.modified_secs,
+                    stamp.modified_nanos,
+                ));
             }
         }
     }
@@ -760,16 +766,14 @@ fn compile_base_javac_snapshot(
         }
     }
 
-    let main_class = match resolve_main_class_from_inputs(
-        &plan.sources,
-        plan.main_source_hint.as_deref(),
-    ) {
-        Ok(main_class) => main_class,
-        Err(reason) => {
-            let _ = fs::remove_dir_all(&staging_dir);
-            return Err(BuildError::Infrastructure(reason));
-        }
-    };
+    let main_class =
+        match resolve_main_class_from_inputs(&plan.sources, plan.main_source_hint.as_deref()) {
+            Ok(main_class) => main_class,
+            Err(reason) => {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(BuildError::Infrastructure(reason));
+            }
+        };
 
     let cache_meta = SnapshotCacheMeta {
         jdk_home: jdk.home.clone(),

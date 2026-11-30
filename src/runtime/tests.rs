@@ -1723,7 +1723,11 @@ public class DirectApp {
     let ext_text = coord2.instance_output(ext_inst).unwrap().combined_text();
     assert!(ext_text.contains("DIRECT_NO_COPY_OK"), "Out: {ext_text}");
     assert!(
-        !ext_root.join(".black-hole").join("build").join("snapshots").exists(),
+        !ext_root
+            .join(".black-hole")
+            .join("build")
+            .join("snapshots")
+            .exists(),
         "external build reuse must not duplicate classes into .black-hole/build/snapshots"
     );
     let direct_snap = coord2
