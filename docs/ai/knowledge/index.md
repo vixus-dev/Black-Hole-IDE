@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Menu Novo do Explorador — 2026-11-25
+
+O menu mantém as opções Java e remove as demais linguagens de exemplo. “Nova pasta” aciona a simulação diretamente. “Novo arquivo” oferece Dockerfile, .dockerignore, .sql, .txt, .md e “Outra extensão...”. Nexus conferiu o diff e executou `./scripts/cargo-local.ps1 test --locked explorer`: os 13 testes selecionados passaram. [Menu do Explorador](../../../src/app/explorer/context_menu.rs)
+
+## Largura do Explorador após redimensionar um cluster — 2026-11-25
+
+Com a borda aplicada apenas depois do cálculo do layout, o Explorador cresceu de 213,5 para 246,5 pontos em 12 quadros após soltar a divisória. A tentativa anterior já reservava a borda de 1,25 ponto no início do quadro. Solaris manteve essa medida em um único lugar e passou a atualizar somente a cor conforme o estado do cluster. [Renderização do cluster](../../../src/app/explorer/panel_ui.rs)
+
+Solaris verificou com eventos de ponteiro que a largura escolhida no arraste permaneceu estável nos 12 quadros após a soltura, tanto com o cluster aberto quanto fechado. Nexus confirmou que o executável aberto precedia a correção e recompilou a IDE. Registro de Paulo sobre `c8328df` com as alterações locais. [Teste de regressão do Explorador](../../../src/app/tests.rs)
+
 ## Segunda fatia: compilação/execução Java (.class ocultos), Terminal Nativo e Roadmap PowerShell — entrega de 2026-11-18
 
 - [Especificação de UX do Terminal Nativo e modal pré-Run](../../prototipo%2001/implementacao/06-terminal-nativo-ux.md), [matriz e validação funcional de QA](../../prototipo%2001/implementacao/07-validacao-execucao-java.md), [revisão visual das capturas reais](../../prototipo%2001/implementacao/08-revisao-visual-terminal.md), [registro incremental da 2ª fatia](../../prototipo%2001/implementacao/09-entrega-execucao-java.md) e [roadmap com Terminal Integrado e PowerShell](../../ideias%20IDE/06-modulos-futuros.md). Fonte: decisões explícitas do usuário (`D1`, `D2`, `D3`, `INV-04` e evolução futura para PowerShell) e consolidação de Nexus nesta sessão.
