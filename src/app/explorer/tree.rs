@@ -1,16 +1,20 @@
 use super::super::state::{ExplorerSelection, MissingProjectEntry};
 use crate::{
-    documents::{Document, FileNode, same_file_path},
+    documents::{
+        Document, FileNode, normalized_key_is_same_or_descendant, normalized_path_key,
+        same_file_path,
+    },
     icons::Icon,
     theme::{ACCENT, SECONDARY, TEXT, WARNING},
-    workspace::WorkspaceProjectRef,
+    workspace::{Cluster, WorkspaceProjectRef},
 };
 use eframe::egui::Color32;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ExplorerNodeKind {
+    Cluster,
     Project,
     MissingProject,
     Folder,
@@ -30,19 +34,69 @@ pub(in crate::app) struct ExplorerNode {
     pub(in crate::app) kind: ExplorerNodeKind,
     #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::app) is_java_file: bool,
-    pub(super) disk_path: Option<PathBuf>,
+    pub(in crate::app) disk_path: Option<PathBuf>,
+    pub(super) normalized_path_key: Option<String>,
     pub(super) hover: Option<String>,
     pub(super) action: Option<ExplorerAction>,
     pub(in crate::app) children: Vec<ExplorerNode>,
     pub(super) truncated: bool,
 }
 
+pub(in crate::app) struct ExplorerClusterNode {
+    pub(in crate::app) id: String,
+    pub(in crate::app) key: String,
+    pub(in crate::app) name: String,
+    pub(in crate::app) is_local: bool,
+    pub(in crate::app) bg_color: Color32,
+    pub(in crate::app) accent_color: Color32,
+    pub(in crate::app) projects: Vec<ExplorerNode>,
+}
+
+/// Seções do Explorador em ordem estrita:
+/// 1. Clusters (contendo seus projetos, recolhíveis/expansíveis)
+/// 2. Projetos independentes (fora de clusters)
+/// 3. Arquivos isolados (fora de projetos)
+pub(in crate::app) struct ExplorerSections {
+    pub(in crate::app) clusters: Vec<ExplorerClusterNode>,
+    pub(in crate::app) standalone_projects: Vec<ExplorerNode>,
+    pub(in crate::app) isolated_files: Vec<ExplorerNode>,
+}
+
+impl ExplorerSections {
+    pub(in crate::app) fn is_empty(&self) -> bool {
+        self.clusters.is_empty()
+            && self.standalone_projects.is_empty()
+            && self.isolated_files.is_empty()
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::app) fn ordered_root_kinds(&self) -> Vec<ExplorerNodeKind> {
+        let mut kinds = Vec::with_capacity(
+            self.clusters.len() + self.standalone_projects.len() + self.isolated_files.len(),
+        );
+        for _ in &self.clusters {
+            kinds.push(ExplorerNodeKind::Cluster);
+        }
+        for project in &self.standalone_projects {
+            kinds.push(project.kind);
+        }
+        for file in &self.isolated_files {
+            kinds.push(file.kind);
+        }
+        kinds
+    }
+}
+
+pub(in crate::app) fn rgba_to_color32(rgba: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+}
+
+pub(in crate::app) fn cluster_node_key(cluster_id: &str) -> String {
+    format!("cluster://{cluster_id}")
+}
+
 pub(in crate::app) fn default_expanded_nodes() -> HashSet<String> {
-    HashSet::from([
-        "sample://orbit-demo".to_owned(),
-        "sample://orbit-demo/src/main/java".to_owned(),
-        "sample://orbit-demo/src/main/java/dev.blackhole.orbit".to_owned(),
-    ])
+    HashSet::new()
 }
 
 pub(in crate::app) fn disk_node_key(path: &Path) -> String {
@@ -50,18 +104,22 @@ pub(in crate::app) fn disk_node_key(path: &Path) -> String {
 }
 
 fn is_java_source_root_path(path: &Path) -> bool {
-    let parts: Vec<String> = path
-        .components()
-        .filter_map(|c| match c {
-            std::path::Component::Normal(s) => Some(s.to_string_lossy().to_ascii_lowercase()),
-            _ => None,
-        })
-        .collect();
-    let len = parts.len();
-    len >= 3
-        && parts[len - 3] == "src"
-        && matches!(parts[len - 2].as_str(), "main" | "test")
-        && parts[len - 1] == "java"
+    let mut rev = path.components().rev().filter_map(|c| match c {
+        std::path::Component::Normal(s) => s.to_str(),
+        _ => None,
+    });
+    let Some(last) = rev.next() else {
+        return false;
+    };
+    let Some(mid) = rev.next() else {
+        return false;
+    };
+    let Some(first) = rev.next() else {
+        return false;
+    };
+    last.eq_ignore_ascii_case("java")
+        && (mid.eq_ignore_ascii_case("main") || mid.eq_ignore_ascii_case("test"))
+        && first.eq_ignore_ascii_case("src")
 }
 
 fn has_direct_java_file(node: &FileNode) -> bool {
@@ -74,10 +132,19 @@ fn has_direct_java_file(node: &FileNode) -> bool {
     })
 }
 
+fn is_structural_dir_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "src" | "main" | "test" | "java" | "resources"
+    ) || name.starts_with('.')
+}
+
 fn classify_disk_dir(
     node: &FileNode,
     depth: usize,
     under_java_source_root: bool,
+    children: &[ExplorerNode],
 ) -> ExplorerNodeKind {
     if depth == 0 {
         return ExplorerNodeKind::Project;
@@ -85,46 +152,22 @@ fn classify_disk_dir(
     if under_java_source_root {
         return ExplorerNodeKind::Package;
     }
-    let lower = node.name.to_ascii_lowercase();
-    let structural = matches!(
-        lower.as_str(),
-        "src" | "main" | "test" | "java" | "resources"
-    ) || node.name.starts_with('.');
-    if !structural && has_direct_java_file(node) {
+    if !is_structural_dir_name(&node.name)
+        && (has_direct_java_file(node)
+            || (!children.is_empty()
+                && children.iter().all(|c| c.kind == ExplorerNodeKind::Package)))
+    {
         ExplorerNodeKind::Package
     } else {
         ExplorerNodeKind::Folder
     }
 }
 
-pub(in crate::app) fn expand_project_defaults(root: &FileNode, expanded: &mut HashSet<String>) {
-    expanded.insert(disk_node_key(&root.path));
-    if root.children.iter().any(|c| c.name == "pom.xml") {
-        expand_java_source_chain(root, is_java_source_root_path(&root.path), expanded);
-    }
-}
-
-fn expand_java_source_chain(
-    node: &FileNode,
-    under_java_source_root: bool,
-    expanded: &mut HashSet<String>,
-) {
-    for child in &node.children {
-        if !child.is_dir {
-            continue;
-        }
-        let lower = child.name.to_ascii_lowercase();
-        let next_under_root = under_java_source_root || is_java_source_root_path(&child.path);
-        if !under_java_source_root && matches!(lower.as_str(), "src" | "main" | "java") {
-            expanded.insert(disk_node_key(&child.path));
-            expand_java_source_chain(child, next_under_root, expanded);
-        } else if under_java_source_root
-            && (has_direct_java_file(child)
-                || child.children.iter().filter(|c| c.is_dir).count() == 1)
-        {
-            expanded.insert(disk_node_key(&child.path));
-            expand_java_source_chain(child, true, expanded);
-        }
+fn join_package_names(parent: &str, child: &str) -> String {
+    if child.starts_with('.') {
+        format!("{parent}{child}")
+    } else {
+        format!("{parent}.{child}")
     }
 }
 
@@ -166,6 +209,7 @@ pub(in crate::app) fn build_sample_tree() -> ExplorerNode {
         kind: ExplorerNodeKind::Project,
         is_java_file: false,
         disk_path: None,
+        normalized_path_key: None,
         hover: None,
         action: None,
         truncated: false,
@@ -176,6 +220,7 @@ pub(in crate::app) fn build_sample_tree() -> ExplorerNode {
                 kind: ExplorerNodeKind::Folder,
                 is_java_file: false,
                 disk_path: None,
+                normalized_path_key: None,
                 hover: None,
                 action: None,
                 truncated: false,
@@ -185,6 +230,7 @@ pub(in crate::app) fn build_sample_tree() -> ExplorerNode {
                     kind: ExplorerNodeKind::Package,
                     is_java_file: false,
                     disk_path: None,
+                    normalized_path_key: None,
                     hover: None,
                     action: None,
                     truncated: false,
@@ -195,6 +241,7 @@ pub(in crate::app) fn build_sample_tree() -> ExplorerNode {
                             kind: ExplorerNodeKind::File,
                             is_java_file: true,
                             disk_path: None,
+                            normalized_path_key: None,
                             hover: None,
                             action: Some(ExplorerAction::Sample("Main.java")),
                             children: Vec::new(),
@@ -206,6 +253,7 @@ pub(in crate::app) fn build_sample_tree() -> ExplorerNode {
                             kind: ExplorerNodeKind::File,
                             is_java_file: true,
                             disk_path: None,
+                            normalized_path_key: None,
                             hover: None,
                             action: Some(ExplorerAction::Sample("Greeter.java")),
                             children: Vec::new(),
@@ -220,6 +268,7 @@ pub(in crate::app) fn build_sample_tree() -> ExplorerNode {
                 kind: ExplorerNodeKind::File,
                 is_java_file: false,
                 disk_path: None,
+                normalized_path_key: None,
                 hover: None,
                 action: Some(ExplorerAction::Sample("pom.xml")),
                 children: Vec::new(),
@@ -235,19 +284,29 @@ pub(in crate::app) fn build_disk_tree(
     under_java_source_root: bool,
 ) -> ExplorerNode {
     if node.is_dir {
-        let kind = classify_disk_dir(node, depth, under_java_source_root);
         let child_under_java_root = under_java_source_root || is_java_source_root_path(&node.path);
-        let children = node
+        let mut children: Vec<ExplorerNode> = node
             .children
             .iter()
             .map(|child| build_disk_tree(child, depth + 1, child_under_java_root))
             .collect();
+        let kind = classify_disk_dir(node, depth, under_java_source_root, &children);
+        if kind == ExplorerNodeKind::Package
+            && !node.truncated
+            && children.len() == 1
+            && children[0].kind == ExplorerNodeKind::Package
+        {
+            let mut compacted = children.remove(0);
+            compacted.name = join_package_names(&node.name, &compacted.name);
+            return compacted;
+        }
         ExplorerNode {
             key: disk_node_key(&node.path),
             name: node.name.clone(),
             kind,
             is_java_file: false,
             disk_path: Some(node.path.clone()),
+            normalized_path_key: Some(normalized_path_key(&node.path)),
             hover: Some(node.path.display().to_string()),
             action: None,
             children,
@@ -265,6 +324,7 @@ pub(in crate::app) fn build_disk_tree(
             kind: ExplorerNodeKind::File,
             is_java_file,
             disk_path: Some(node.path.clone()),
+            normalized_path_key: Some(normalized_path_key(&node.path)),
             hover: Some(node.path.display().to_string()),
             action: Some(ExplorerAction::Path(node.path.clone())),
             children: Vec::new(),
@@ -281,6 +341,7 @@ pub(in crate::app) fn build_missing_project_node(entry: &MissingProjectEntry) ->
         kind: ExplorerNodeKind::MissingProject,
         is_java_file: false,
         disk_path: Some(entry.reference.path.clone()),
+        normalized_path_key: Some(normalized_path_key(&entry.reference.path)),
         hover: Some(format!(
             "Pasta ausente ou inacessível\nCaminho salvo: {}\nMotivo: {}\nClique com o botão direito para realocar a pasta ou remover do workspace.",
             entry.reference.path.display(),
@@ -292,6 +353,39 @@ pub(in crate::app) fn build_missing_project_node(entry: &MissingProjectEntry) ->
     }
 }
 
+fn build_isolated_file_node(path: &Path, name: &str) -> ExplorerNode {
+    let is_java_file = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("java"));
+    ExplorerNode {
+        key: disk_node_key(path),
+        name: name.to_owned(),
+        kind: ExplorerNodeKind::File,
+        is_java_file,
+        disk_path: Some(path.to_path_buf()),
+        normalized_path_key: Some(normalized_path_key(path)),
+        hover: Some(path.display().to_string()),
+        action: Some(ExplorerAction::Path(path.to_path_buf())),
+        children: Vec::new(),
+        truncated: false,
+    }
+}
+
+fn build_disk_project_node(
+    root: &FileNode,
+    reference: Option<&WorkspaceProjectRef>,
+) -> ExplorerNode {
+    let mut tree = build_disk_tree(root, 0, false);
+    if let Some(ref_entry) = reference
+        && root.is_dir
+    {
+        tree.name = ref_entry.display_name();
+    }
+    tree
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::app) fn build_explorer_trees(
     projects: &[FileNode],
     missing_projects: &[MissingProjectEntry],
@@ -311,7 +405,7 @@ pub(in crate::app) fn build_explorer_trees(
                 !used_loaded[*idx] && same_file_path(&root.path, &reference.path)
             }) {
                 used_loaded[idx] = true;
-                trees.push(build_disk_tree(root, 0, false));
+                trees.push(build_disk_project_node(root, Some(reference)));
             } else if let Some((idx, entry)) =
                 missing_projects.iter().enumerate().find(|(idx, m)| {
                     !used_missing[*idx] && same_file_path(&m.reference.path, &reference.path)
@@ -343,20 +437,218 @@ pub(in crate::app) fn build_explorer_trees(
     trees
 }
 
-pub(super) fn is_explorer_node_selected(
-    action: Option<&ExplorerAction>,
-    documents: &[Document],
-    active: u64,
-) -> bool {
-    let Some(doc) = documents.iter().find(|d| d.id == active) else {
-        return false;
-    };
-    match action {
-        Some(ExplorerAction::Sample(name)) => doc.path.is_none() && doc.name == *name,
-        Some(ExplorerAction::Path(path)) => {
-            doc.path.as_ref().is_some_and(|p| same_file_path(p, path))
+/// Constrói as seções do Explorador garantindo a ordenação estrita:
+/// 1. Clusters (recolhíveis/expansíveis, contendo seus projetos)
+/// 2. Projetos independentes (não pertencentes a nenhum cluster ativo)
+/// 3. Arquivos isolados (arquivos abertos ou soltos fora de projetos)
+///
+/// Usa chaves de caminho normalizadas em memória (zero chamadas `fs::canonicalize`).
+pub(in crate::app) fn build_explorer_sections(
+    projects: &[FileNode],
+    missing_projects: &[MissingProjectEntry],
+    manifest_order: Option<&[WorkspaceProjectRef]>,
+    active_clusters: &[&Cluster],
+    open_documents: &[Document],
+    show_sample_fallback: bool,
+) -> ExplorerSections {
+    let mut raw_projects = Vec::with_capacity(1 + projects.len() + missing_projects.len());
+    let mut isolated_files = Vec::new();
+    let mut seen_isolated_keys: HashSet<String> = HashSet::new();
+
+    if show_sample_fallback {
+        raw_projects.push(build_sample_tree());
+    }
+
+    let push_loaded = |root: &FileNode,
+                       reference: Option<&WorkspaceProjectRef>,
+                       raw_projects: &mut Vec<ExplorerNode>,
+                       isolated_files: &mut Vec<ExplorerNode>,
+                       seen_isolated: &mut HashSet<String>| {
+        let node = build_disk_project_node(root, reference);
+        if node.kind == ExplorerNodeKind::File {
+            let key = node
+                .normalized_path_key
+                .clone()
+                .unwrap_or_else(|| normalized_path_key(&root.path));
+            if seen_isolated.insert(key) {
+                isolated_files.push(node);
+            }
+        } else {
+            raw_projects.push(node);
         }
-        None => false,
+    };
+
+    if let Some(order) = manifest_order {
+        let mut loaded_by_key: HashMap<String, Vec<usize>> = HashMap::with_capacity(projects.len());
+        for (idx, root) in projects.iter().enumerate() {
+            loaded_by_key
+                .entry(normalized_path_key(&root.path))
+                .or_default()
+                .push(idx);
+        }
+        let mut missing_by_key: HashMap<String, Vec<usize>> =
+            HashMap::with_capacity(missing_projects.len());
+        for (idx, entry) in missing_projects.iter().enumerate() {
+            missing_by_key
+                .entry(normalized_path_key(&entry.reference.path))
+                .or_default()
+                .push(idx);
+        }
+
+        let mut used_loaded = vec![false; projects.len()];
+        let mut used_missing = vec![false; missing_projects.len()];
+        for reference in order {
+            let ref_key = normalized_path_key(&reference.path);
+            if let Some(idx) = loaded_by_key
+                .get(&ref_key)
+                .and_then(|indices| indices.iter().copied().find(|&i| !used_loaded[i]))
+            {
+                used_loaded[idx] = true;
+                push_loaded(
+                    &projects[idx],
+                    Some(reference),
+                    &mut raw_projects,
+                    &mut isolated_files,
+                    &mut seen_isolated_keys,
+                );
+            } else if let Some(idx) = missing_by_key
+                .get(&ref_key)
+                .and_then(|indices| indices.iter().copied().find(|&i| !used_missing[i]))
+            {
+                used_missing[idx] = true;
+                raw_projects.push(build_missing_project_node(&missing_projects[idx]));
+            }
+        }
+        for (idx, root) in projects.iter().enumerate() {
+            if !used_loaded[idx] {
+                push_loaded(
+                    root,
+                    None,
+                    &mut raw_projects,
+                    &mut isolated_files,
+                    &mut seen_isolated_keys,
+                );
+            }
+        }
+        for (idx, entry) in missing_projects.iter().enumerate() {
+            if !used_missing[idx] {
+                raw_projects.push(build_missing_project_node(entry));
+            }
+        }
+    } else {
+        for root in projects {
+            push_loaded(
+                root,
+                None,
+                &mut raw_projects,
+                &mut isolated_files,
+                &mut seen_isolated_keys,
+            );
+        }
+        for entry in missing_projects {
+            raw_projects.push(build_missing_project_node(entry));
+        }
+    }
+
+    // 1. Clusters primeiro — índice O(1) de projeto -> cluster ativo
+    let mut project_key_to_cluster: HashMap<String, usize> = HashMap::new();
+    for (cluster_idx, cluster) in active_clusters.iter().enumerate() {
+        for proj_path in &cluster.project_paths {
+            project_key_to_cluster
+                .entry(normalized_path_key(proj_path))
+                .or_insert(cluster_idx);
+        }
+    }
+
+    let mut cluster_buckets: Vec<Vec<ExplorerNode>> =
+        (0..active_clusters.len()).map(|_| Vec::new()).collect();
+    let mut standalone_projects = Vec::new();
+
+    for project_node in raw_projects {
+        let matched_cluster_idx = project_node
+            .normalized_path_key
+            .as_deref()
+            .and_then(|key| project_key_to_cluster.get(key).copied());
+        if let Some(cluster_idx) = matched_cluster_idx {
+            cluster_buckets[cluster_idx].push(project_node);
+        } else {
+            standalone_projects.push(project_node);
+        }
+    }
+
+    let clusters: Vec<ExplorerClusterNode> = active_clusters
+        .iter()
+        .zip(cluster_buckets)
+        .map(|(cluster, cluster_projects)| ExplorerClusterNode {
+            id: cluster.id.clone(),
+            key: cluster_node_key(&cluster.id),
+            name: cluster.name.clone(),
+            is_local: cluster.is_local(),
+            bg_color: rgba_to_color32(cluster.bg_color),
+            accent_color: rgba_to_color32(cluster.accent_color),
+            projects: cluster_projects,
+        })
+        .collect();
+
+    // 3. Arquivos isolados por último — documentos em disco abertos fora de qualquer projeto
+    if !open_documents.is_empty() {
+        let project_root_keys: Vec<String> = projects
+            .iter()
+            .filter(|p| p.is_dir)
+            .map(|p| normalized_path_key(&p.path))
+            .chain(
+                missing_projects
+                    .iter()
+                    .map(|m| normalized_path_key(&m.reference.path)),
+            )
+            .collect();
+        for doc in open_documents {
+            let Some(doc_path) = doc.path.as_deref() else {
+                continue;
+            };
+            let doc_key = normalized_path_key(doc_path);
+            let inside_any = project_root_keys
+                .iter()
+                .any(|root_key| normalized_key_is_same_or_descendant(root_key, &doc_key));
+            if inside_any {
+                continue;
+            }
+            if !seen_isolated_keys.insert(doc_key) {
+                continue;
+            }
+            isolated_files.push(build_isolated_file_node(doc_path, &doc.name));
+        }
+    }
+
+    ExplorerSections {
+        clusters,
+        standalone_projects,
+        isolated_files,
+    }
+}
+
+pub(in crate::app) enum ActiveDocumentKey {
+    Sample(String),
+    Disk(String),
+}
+
+impl ActiveDocumentKey {
+    pub(in crate::app) fn from_documents(documents: &[Document], active: u64) -> Option<Self> {
+        let doc = documents.iter().find(|d| d.id == active)?;
+        match &doc.path {
+            Some(path) => Some(Self::Disk(normalized_path_key(path))),
+            None => Some(Self::Sample(doc.name.clone())),
+        }
+    }
+
+    pub(in crate::app) fn matches_node(&self, node: &ExplorerNode) -> bool {
+        match (self, &node.action) {
+            (Self::Sample(active_name), Some(ExplorerAction::Sample(name))) => active_name == name,
+            (Self::Disk(active_key), Some(ExplorerAction::Path(_))) => {
+                node.normalized_path_key.as_deref() == Some(active_key.as_str())
+            }
+            _ => false,
+        }
     }
 }
 
@@ -396,9 +688,19 @@ pub(in crate::app) fn file_icon_for_name(name: &str) -> (Icon, Color32) {
 pub(super) fn explorer_node_icon_and_color(
     node: &ExplorerNode,
     selected: bool,
+    project_accent_override: Option<Color32>,
 ) -> (Icon, Color32, Color32) {
     match node.kind {
-        ExplorerNodeKind::Project => (Icon::Project, ACCENT, TEXT),
+        ExplorerNodeKind::Cluster => (
+            Icon::Cluster,
+            project_accent_override.unwrap_or(ACCENT),
+            TEXT,
+        ),
+        ExplorerNodeKind::Project => (
+            Icon::Project,
+            project_accent_override.unwrap_or(ACCENT),
+            TEXT,
+        ),
         ExplorerNodeKind::MissingProject => (Icon::StatusError, WARNING, WARNING),
         ExplorerNodeKind::Folder => (Icon::Folder, SECONDARY, TEXT),
         ExplorerNodeKind::Package => (Icon::Package, WARNING, TEXT),

@@ -1,19 +1,297 @@
 use super::super::BlackHoleApp;
 use super::super::state::{
-    ExplorerClipboard, ExplorerSelection, ExportToast, NewItemMockKind, PendingDelete,
+    ExplorerClipboard, ExplorerSelection, ExportToast, NewItemMockKind, PendingClose, PendingDelete,
 };
-use super::tree::{
-    ExplorerNodeKind, disk_node_key, expand_ancestors_for_file, expand_project_defaults,
-};
+use super::tree::{ExplorerNodeKind, disk_node_key, expand_ancestors_for_file};
 use crate::{
     documents::{read_project_tree, same_file_path},
     explorer_ops::{self, ExportFormat, ExportSource},
-    workspace,
+    workspace::{self, Cluster},
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 impl BlackHoleApp {
+    pub(in crate::app) fn open_new_cluster_dialog(&mut self, initial_project: Option<PathBuf>) {
+        self.ensure_active_workspace_for_persistence();
+        self.workspace.refresh_clusters();
+        let active_cluster_ids = self
+            .workspace
+            .active
+            .as_ref()
+            .map(|m| m.cluster_ids.as_slice())
+            .unwrap_or(&[]);
+        let initial: Vec<PathBuf> = initial_project
+            .into_iter()
+            .filter(|path| {
+                !workspace::is_project_in_other_cluster(
+                    &self.workspace.clusters,
+                    active_cluster_ids,
+                    None,
+                    path,
+                )
+            })
+            .collect();
+        self.workspace.cluster_dialog.open_for_create(initial);
+    }
+
+    pub(in crate::app) fn open_edit_cluster_dialog(&mut self, cluster_id: &str) {
+        self.workspace.refresh_clusters();
+        if let Some(cluster) = self.workspace.find_cluster(cluster_id).cloned() {
+            self.workspace.cluster_dialog.open_for_edit(&cluster);
+        } else {
+            self.ui.notification = Some(("Cluster não encontrado".into(), true));
+        }
+    }
+
+    pub(in crate::app) fn save_cluster_dialog(&mut self) {
+        let name = self.workspace.cluster_dialog.name_input.trim().to_owned();
+        if let Err(error) = workspace::validate_cluster_name(&name) {
+            self.workspace.cluster_dialog.error = Some(error);
+            return;
+        }
+        self.ensure_active_workspace_for_persistence();
+        let bg_color = self.workspace.cluster_dialog.bg_color;
+        let accent_color = self.workspace.cluster_dialog.accent_color;
+        let preset_id = self.workspace.cluster_dialog.preset_id.clone();
+        let selected_paths = self.workspace.cluster_dialog.selected_project_paths.clone();
+        let editing_id = self.workspace.cluster_dialog.editing_cluster_id.clone();
+        let is_local = self.workspace.cluster_dialog.is_local;
+
+        let active_ws_id = self.workspace.active.as_ref().map(|m| m.id.clone());
+        let local_workspace_id = if is_local { active_ws_id.clone() } else { None };
+        let mut scope_ids = self
+            .workspace
+            .active
+            .as_ref()
+            .map(|m| m.cluster_ids.clone())
+            .unwrap_or_default();
+
+        let saved_cluster = if let Some(id) = editing_id {
+            if !scope_ids.iter().any(|existing| existing == &id) {
+                scope_ids.push(id.clone());
+            }
+            let updated = Cluster {
+                id,
+                name: name.clone(),
+                project_paths: selected_paths.clone(),
+                bg_color,
+                accent_color,
+                preset_id,
+                local_workspace_id,
+            };
+            let save_result = if let Some(ws_id) = active_ws_id.as_deref() {
+                self.workspace
+                    .store
+                    .save_cluster_for_workspace(&updated, ws_id, &scope_ids)
+            } else {
+                self.workspace.store.save_cluster(&updated)
+            };
+            match save_result {
+                Ok(cluster) => cluster,
+                Err(error) => {
+                    self.workspace.cluster_dialog.error = Some(error);
+                    return;
+                }
+            }
+        } else {
+            match self.workspace.store.create_cluster_with_scope(
+                &name,
+                bg_color,
+                accent_color,
+                preset_id,
+                selected_paths.clone(),
+                local_workspace_id,
+                &scope_ids,
+            ) {
+                Ok(cluster) => cluster,
+                Err(error) => {
+                    self.workspace.cluster_dialog.error = Some(error);
+                    return;
+                }
+            }
+        };
+
+        let mut added_projects = false;
+        if let Some(manifest) = self.workspace.active.as_mut() {
+            let _ = workspace::attach_cluster(manifest, &saved_cluster.id);
+            for path in &saved_cluster.project_paths {
+                if let Ok(true) = workspace::add_project(manifest, path) {
+                    added_projects = true;
+                }
+            }
+        }
+        self.persist_active_workspace();
+        if added_projects {
+            self.sync_active_workspace_projects();
+        }
+        self.workspace.refresh_clusters();
+        self.explorer
+            .expanded_clusters
+            .insert(saved_cluster.id.clone());
+        let was_editing = self.workspace.cluster_dialog.editing_cluster_id.is_some();
+        self.workspace.cluster_dialog.open = false;
+        self.workspace.cluster_dialog.error = None;
+        self.ui.notification = Some((
+            if was_editing {
+                format!("Cluster '{}' atualizado", saved_cluster.name)
+            } else {
+                format!("Cluster '{}' criado", saved_cluster.name)
+            },
+            false,
+        ));
+    }
+
+    pub(in crate::app) fn move_project_to_cluster(
+        &mut self,
+        project_path: PathBuf,
+        target_cluster_id: Option<String>,
+    ) {
+        self.ensure_active_workspace_for_persistence();
+        let scope_ids = self
+            .workspace
+            .active
+            .as_ref()
+            .map(|m| m.cluster_ids.clone())
+            .unwrap_or_default();
+        match self.workspace.store.move_project_to_cluster(
+            &project_path,
+            target_cluster_id.as_deref(),
+            &scope_ids,
+        ) {
+            Ok(_) => {
+                self.workspace.refresh_clusters();
+                if let Some(target_id) = target_cluster_id {
+                    self.explorer.expanded_clusters.insert(target_id.clone());
+                    let cluster_name = self
+                        .workspace
+                        .find_cluster(&target_id)
+                        .map(|c| c.name.clone())
+                        .unwrap_or(target_id);
+                    self.ui.notification = Some((
+                        format!("Projeto movido para o cluster '{cluster_name}'"),
+                        false,
+                    ));
+                } else {
+                    self.ui.notification = Some(("Projeto removido do cluster".into(), false));
+                }
+            }
+            Err(error) => self.failure(error),
+        }
+    }
+
+    pub(in crate::app) fn import_global_cluster_into_active_workspace(&mut self, cluster_id: &str) {
+        self.ensure_active_workspace_for_persistence();
+        self.workspace.refresh_clusters();
+        let Some(cluster) = self.workspace.find_cluster(cluster_id).cloned() else {
+            self.ui.notification = Some(("Cluster global não encontrado".into(), true));
+            return;
+        };
+        let import_result = if let Some(manifest) = self.workspace.active.as_mut() {
+            workspace::import_cluster_into_workspace(manifest, &cluster)
+        } else {
+            Err("Nenhum workspace ativo para importar o cluster.".to_owned())
+        };
+        match import_result {
+            Ok(added_projects) => {
+                self.persist_active_workspace();
+                self.sync_active_workspace_projects();
+                self.workspace.refresh_clusters();
+                self.explorer.expanded_clusters.insert(cluster.id.clone());
+                self.ui.explorer_open = true;
+                self.ui.notification = Some((
+                    if added_projects > 0 {
+                        format!(
+                            "Cluster '{}' importado ({added_projects} projeto(s) adicionado(s))",
+                            cluster.name
+                        )
+                    } else {
+                        format!("Cluster '{}' importado ao workspace", cluster.name)
+                    },
+                    false,
+                ));
+            }
+            Err(error) => self.failure(error),
+        }
+    }
+
+    pub(in crate::app) fn detach_cluster_from_active_workspace(&mut self, cluster_id: &str) {
+        if self
+            .workspace
+            .find_cluster(cluster_id)
+            .is_some_and(Cluster::is_local)
+        {
+            self.delete_global_cluster(cluster_id);
+            return;
+        }
+        let cluster_name = self
+            .workspace
+            .find_cluster(cluster_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| cluster_id.to_owned());
+        let detached = self
+            .workspace
+            .active
+            .as_mut()
+            .is_some_and(|manifest| workspace::detach_cluster(manifest, cluster_id));
+        if detached {
+            self.persist_active_workspace();
+            if self
+                .explorer
+                .selected
+                .as_ref()
+                .and_then(ExplorerSelection::cluster_id)
+                == Some(cluster_id)
+            {
+                self.explorer.selected = None;
+            }
+            self.ui.notification = Some((
+                format!("Cluster '{cluster_name}' removido do workspace (preservado globalmente)"),
+                false,
+            ));
+        }
+    }
+
+    pub(in crate::app) fn delete_global_cluster(&mut self, cluster_id: &str) {
+        let is_local = self
+            .workspace
+            .find_cluster(cluster_id)
+            .is_some_and(Cluster::is_local);
+        let cluster_name = self
+            .workspace
+            .find_cluster(cluster_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| cluster_id.to_owned());
+        match self.workspace.store.delete_cluster(cluster_id) {
+            Ok(_) => {
+                if let Some(manifest) = self.workspace.active.as_mut() {
+                    workspace::detach_cluster(manifest, cluster_id);
+                }
+                self.persist_active_workspace();
+                self.workspace.refresh_clusters();
+                self.explorer.expanded_clusters.remove(cluster_id);
+                if self
+                    .explorer
+                    .selected
+                    .as_ref()
+                    .and_then(ExplorerSelection::cluster_id)
+                    == Some(cluster_id)
+                {
+                    self.explorer.selected = None;
+                }
+                self.ui.notification = Some((
+                    if is_local {
+                        format!("Cluster local '{cluster_name}' excluído")
+                    } else {
+                        format!("Cluster global '{cluster_name}' excluído")
+                    },
+                    false,
+                ));
+            }
+            Err(error) => self.failure(error),
+        }
+    }
+
     pub(in crate::app) fn run_explorer_java_target(&mut self, target: ExplorerSelection) {
         if let Some(path) = target.disk_path {
             if self.open_path(path) {
@@ -36,7 +314,7 @@ impl BlackHoleApp {
                 Ok(true) => {
                     self.ui.explorer_open = true;
                     self.persist_active_workspace();
-                    self.remount_active_workspace();
+                    self.sync_active_workspace_projects();
                     self.ui.notification = Some(("Projeto adicionado ao workspace".into(), false));
                 }
                 Ok(false) => {
@@ -58,8 +336,8 @@ impl BlackHoleApp {
         }
         match read_project_tree(path) {
             Ok(root) => {
-                expand_project_defaults(&root, &mut self.explorer.expanded_nodes);
                 self.explorer.projects.push(root);
+                self.explorer.invalidate_tree_cache();
                 self.ui.explorer_open = true;
                 self.ui.notification = Some((
                     "Projeto importado para o explorador desta sessão".into(),
@@ -80,6 +358,7 @@ impl BlackHoleApp {
                 *project = fresh;
             }
         }
+        self.explorer.invalidate_tree_cache();
     }
 
     pub(in crate::app) fn copy_explorer_target(&mut self, target: Option<ExplorerSelection>) {
@@ -90,6 +369,13 @@ impl BlackHoleApp {
             ));
             return;
         };
+        if item.kind == ExplorerNodeKind::Cluster {
+            self.ui.notification = Some((
+                "Clusters são grupos visuais e não podem ser copiados como arquivos".into(),
+                false,
+            ));
+            return;
+        }
         if item.kind == ExplorerNodeKind::MissingProject {
             self.ui.notification = Some((
                 "Projeto ausente não pode ser copiado; realoque a pasta ou remova do workspace"
@@ -120,9 +406,19 @@ impl BlackHoleApp {
         target: Option<&ExplorerSelection>,
     ) -> Result<(PathBuf, bool), String> {
         let effective = target.or(self.explorer.selected.as_ref());
+        if effective.is_some_and(|sel| sel.kind == ExplorerNodeKind::Cluster) {
+            return Err(
+                "Não é possível colar diretamente em um cluster; selecione uma pasta ou projeto."
+                    .to_owned(),
+            );
+        }
         match effective.and_then(|sel| sel.disk_path.as_ref().map(|p| (sel.kind, p))) {
             Some((ExplorerNodeKind::MissingProject, _)) => Err(
                 "Não é possível colar em um projeto ausente; realoque a pasta primeiro.".to_owned(),
+            ),
+            Some((ExplorerNodeKind::Cluster, _)) => Err(
+                "Não é possível colar diretamente em um cluster; selecione uma pasta ou projeto."
+                    .to_owned(),
             ),
             Some((ExplorerNodeKind::File, file_path)) => {
                 let parent = file_path.parent().ok_or_else(|| {
@@ -230,6 +526,21 @@ impl BlackHoleApp {
             ));
             return;
         };
+        if item.kind == ExplorerNodeKind::Cluster {
+            let can_export = item
+                .cluster_id()
+                .and_then(|id| self.workspace.find_cluster(id))
+                .is_some_and(Cluster::can_export);
+            self.ui.notification = Some((
+                if !can_export {
+                    "Clusters locais não podem ser exportados".into()
+                } else {
+                    "Selecione um projeto específico dentro do cluster para exportar".into()
+                },
+                !can_export,
+            ));
+            return;
+        }
         if item.kind == ExplorerNodeKind::MissingProject {
             self.ui.notification = Some((
                 "Projeto ausente não pode ser exportado; realoque a pasta primeiro".into(),
@@ -300,22 +611,46 @@ impl BlackHoleApp {
         }
     }
 
+    pub(in crate::app) fn close_tabs_under_path(&mut self, root_path: &Path) -> usize {
+        let to_close: Vec<u64> = self
+            .editor
+            .documents
+            .iter()
+            .filter(|d| {
+                d.path
+                    .as_ref()
+                    .is_some_and(|p| explorer_ops::is_same_or_descendant(root_path, p))
+            })
+            .map(|d| d.id)
+            .collect();
+        let closed = to_close.len();
+        for id in to_close {
+            if matches!(self.ui.pending_close, Some(PendingClose::Tab(pending_id)) if pending_id == id)
+            {
+                self.ui.pending_close = None;
+            }
+            self.editor.close_tab(id);
+        }
+        closed
+    }
+
     pub(in crate::app) fn remove_from_workspace(&mut self, target: Option<ExplorerSelection>) {
         let Some(item) = target.or_else(|| self.explorer.selected.clone()) else {
             return;
         };
+        if item.kind == ExplorerNodeKind::Cluster {
+            if let Some(cluster_id) = item.cluster_id().map(str::to_owned) {
+                self.detach_cluster_from_active_workspace(&cluster_id);
+            }
+            return;
+        }
         if let Some(path) = &item.disk_path {
             if matches!(
                 item.kind,
                 ExplorerNodeKind::Project | ExplorerNodeKind::MissingProject
             ) {
                 let removed = if let Some(manifest) = self.workspace.active.as_mut() {
-                    let removed = workspace::remove_project(manifest, path);
-                    if removed {
-                        self.persist_active_workspace();
-                        self.remount_active_workspace();
-                    }
-                    removed
+                    workspace::remove_project(manifest, path)
                 } else {
                     let before = self.explorer.projects.len();
                     self.explorer
@@ -324,6 +659,13 @@ impl BlackHoleApp {
                     self.explorer.projects.len() < before
                 };
                 if removed {
+                    self.close_tabs_under_path(path);
+                    if self.workspace.active.is_some() {
+                        self.persist_active_workspace();
+                        self.sync_active_workspace_projects();
+                    } else {
+                        self.explorer.invalidate_tree_cache();
+                    }
                     if self
                         .explorer
                         .selected
@@ -396,6 +738,12 @@ impl BlackHoleApp {
         let Some(item) = target.or_else(|| self.explorer.selected.clone()) else {
             return;
         };
+        if item.kind == ExplorerNodeKind::Cluster {
+            if let Some(cluster_id) = item.cluster_id().map(str::to_owned) {
+                self.detach_cluster_from_active_workspace(&cluster_id);
+            }
+            return;
+        }
         if item.kind == ExplorerNodeKind::MissingProject {
             self.ui.notification = Some((
                 "Projeto ausente não pode ser apagado do disco; use 'Remover projeto do workspace'"
@@ -426,22 +774,13 @@ impl BlackHoleApp {
         let Some(pending) = self.explorer.pending_delete.take() else {
             return;
         };
+        let canonical_target = std::fs::canonicalize(&pending.path).ok();
         match explorer_ops::delete_path_permanently(&pending.path) {
             Ok(()) => {
                 // Fecha abas cujos arquivos estavam no caminho apagado
-                let to_close: Vec<u64> = self
-                    .editor
-                    .documents
-                    .iter()
-                    .filter(|d| {
-                        d.path
-                            .as_ref()
-                            .is_some_and(|p| explorer_ops::is_same_or_descendant(&pending.path, p))
-                    })
-                    .map(|d| d.id)
-                    .collect();
-                for id in to_close {
-                    self.editor.close_tab(id);
+                self.close_tabs_under_path(&pending.path);
+                if let Some(canon) = &canonical_target {
+                    self.close_tabs_under_path(canon);
                 }
 
                 // Remove do workspace se era projeto raiz; senão recarrega árvores
@@ -497,16 +836,17 @@ impl BlackHoleApp {
         kind: NewItemMockKind,
         target: Option<ExplorerSelection>,
     ) {
-        let base = match kind {
-            NewItemMockKind::JavaProject => "Novo Projeto Java",
-            NewItemMockKind::MavenProject => "Novo Projeto Maven",
-            NewItemMockKind::EmptyProject => "Novo Projeto (pasta vazia)",
-            NewItemMockKind::Package => "Novo Pacote Java",
-            NewItemMockKind::Class => "Nova Classe Java",
-            NewItemMockKind::Interface => "Nova Interface Java",
-            NewItemMockKind::Record => "Novo Record Java",
-            NewItemMockKind::Enum => "Novo Enum Java",
-            NewItemMockKind::FileWithExtension => "Novo Arquivo (solicitará extensão)",
+        let base: String = match kind {
+            NewItemMockKind::JavaProject => "Novo Projeto Java".to_owned(),
+            NewItemMockKind::MavenProject => "Novo Projeto Maven".to_owned(),
+            NewItemMockKind::Package => "Novo Pacote Java".to_owned(),
+            NewItemMockKind::Class => "Nova Classe Java".to_owned(),
+            NewItemMockKind::Interface => "Nova Interface Java".to_owned(),
+            NewItemMockKind::Record => "Novo Record Java".to_owned(),
+            NewItemMockKind::Enum => "Novo Enum Java".to_owned(),
+            NewItemMockKind::FileWithExtension => "Novo Arquivo (solicitará extensão)".to_owned(),
+            NewItemMockKind::Folder => "Nova Pasta".to_owned(),
+            NewItemMockKind::FileOfType(label) => format!("Novo Arquivo {label}"),
         };
         let msg = match target {
             Some(sel) => format!(
