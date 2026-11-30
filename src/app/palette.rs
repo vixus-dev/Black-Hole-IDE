@@ -2,7 +2,10 @@ use super::BlackHoleApp;
 use super::explorer::tree::{collect_paths, file_icon_for_name};
 use super::samples::sample_text;
 use crate::{
-    documents::{Document, FileNode, MAX_FILE_BYTES, same_file_path},
+    documents::{
+        Document, FileNode, MAX_FILE_BYTES, normalized_key_is_same_or_descendant,
+        normalized_path_key as doc_normalized_path_key, same_normalized_path,
+    },
     icons::{self, Icon},
     runtime::jvm_safe_path,
     theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, TEXT, WARNING, label},
@@ -25,9 +28,55 @@ const PREVIEW_WINDOW_LINES: usize = 36;
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(160);
 const PREVIEW_CACHE_CAP: usize = 24;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SearchScopeMode {
+    #[default]
+    Project,
+    Cluster,
+    Global,
+}
+
+impl SearchScopeMode {
+    pub(super) const ALL: [Self; 3] = [Self::Project, Self::Cluster, Self::Global];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Project => "Projeto",
+            Self::Cluster => "Cluster",
+            Self::Global => "Global",
+        }
+    }
+
+    pub(super) fn description(self) -> &'static str {
+        match self {
+            Self::Project => "Projeto atual",
+            Self::Cluster => "Cluster do projeto atual",
+            Self::Global => "Todos os projetos do workspace",
+        }
+    }
+
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::Project => Self::Cluster,
+            Self::Cluster => Self::Global,
+            Self::Global => Self::Project,
+        }
+    }
+
+    pub(super) fn prev(self) -> Self {
+        match self {
+            Self::Project => Self::Global,
+            Self::Cluster => Self::Project,
+            Self::Global => Self::Cluster,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SearchScope {
     Project { name: String, root: PathBuf },
+    Cluster { name: String, roots: Vec<PathBuf> },
+    NoCluster { message: &'static str },
     Sample,
     Standalone { doc_id: u64, name: String },
     Global,
@@ -37,6 +86,8 @@ impl SearchScope {
     fn label(&self) -> String {
         match self {
             Self::Project { name, .. } => format!("Projeto: {name}"),
+            Self::Cluster { name, .. } => format!("Cluster: {name}"),
+            Self::NoCluster { .. } => "Cluster: nenhum".to_owned(),
             Self::Sample => "Projeto: orbit-demo".to_owned(),
             Self::Standalone { name, .. } => format!("Arquivo atual: {name}"),
             Self::Global => "Global: todos os projetos".to_owned(),
@@ -187,7 +238,7 @@ pub(super) struct PaletteState {
     cached_query: String,
     cached_rev: u64,
     last_query: String,
-    last_global: bool,
+    last_scope_mode: SearchScopeMode,
     selected_idx: usize,
     scroll_to_selected: bool,
     last_pointer_pos: Option<egui::Pos2>,
@@ -238,13 +289,44 @@ impl BlackHoleApp {
 
     pub(super) fn palette_ui(&mut self, ctx: &egui::Context) {
         if !self.ui.palette_open {
-            self.ui.palette.invalidate();
+            if self.ui.palette.index.is_some()
+                || self.ui.palette.symbol_rx.is_some()
+                || self.ui.palette.preview_rx.is_some()
+            {
+                self.ui.palette.invalidate();
+            }
             return;
         }
-        if self.ui.palette.last_global != self.ui.global_search {
-            self.ui.palette.last_global = self.ui.global_search;
+
+        let next_scope = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::CTRL,
+                Key::Plus,
+            )) || i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::CTRL,
+                Key::Equals,
+            )) || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Plus)
+                || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Equals)
+        });
+        let prev_scope = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::CTRL,
+                Key::Minus,
+            )) || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Minus)
+        });
+        if next_scope {
+            self.ui.search_scope_mode = self.ui.search_scope_mode.next();
+            self.ui.palette_focus = true;
+        } else if prev_scope {
+            self.ui.search_scope_mode = self.ui.search_scope_mode.prev();
+            self.ui.palette_focus = true;
+        }
+
+        if self.ui.palette.last_scope_mode != self.ui.search_scope_mode {
+            self.ui.palette.last_scope_mode = self.ui.search_scope_mode;
             self.ui.palette.invalidate();
             self.ui.palette.selected_idx = 0;
+            self.ui.palette.scroll_to_selected = true;
         }
         if self.ui.palette.index.is_none() {
             self.start_palette_index(ctx);
@@ -345,10 +427,19 @@ impl BlackHoleApp {
             .as_ref()
             .map(|idx| idx.scope.label())
             .unwrap_or_default();
+        let no_cluster_message = self
+            .ui
+            .palette
+            .index
+            .as_ref()
+            .and_then(|idx| match idx.scope {
+                SearchScope::NoCluster { message } => Some(message),
+                _ => None,
+            });
 
         let viewport_w = ctx.input(|i| i.content_rect().width());
         let window_w = (viewport_w - 48.).clamp(520., 900.);
-        let list_h = 360.;
+        let list_h = 352.;
 
         let mut open = self.ui.palette_open;
         let mut chosen_result: Option<PaletteResultItem> = if enter_pressed && !results.is_empty() {
@@ -357,12 +448,13 @@ impl BlackHoleApp {
             None
         };
         let mut hovered_idx: Option<usize> = None;
+        let mut clicked_scope_mode: Option<SearchScopeMode> = None;
 
         egui::Window::new("Ir para arquivo")
             .id(egui::Id::unique("palette"))
             .collapsible(false)
             .resizable(false)
-            .fixed_size(Vec2::new(window_w, 455.))
+            .fixed_size(Vec2::new(window_w, 460.))
             .anchor(egui::Align2::CENTER_TOP, [0., 76.])
             .open(&mut open)
             .show(ctx, |ui| {
@@ -417,12 +509,23 @@ impl BlackHoleApp {
                                     ui.spacing_mut().item_spacing.y = 2.;
                                     if results.is_empty() {
                                         ui.add_space(12.);
-                                        label(
-                                            ui,
-                                            "Nenhum arquivo ou símbolo encontrado neste escopo.",
-                                            MUTED,
-                                            12.,
-                                        );
+                                        if let Some(msg) = no_cluster_message {
+                                            label(ui, msg, SECONDARY, 12.);
+                                            ui.add_space(4.);
+                                            label(
+                                                ui,
+                                                "Use Ctrl+ / Ctrl- ou o seletor abaixo para alternar o escopo.",
+                                                MUTED,
+                                                11.,
+                                            );
+                                        } else {
+                                            label(
+                                                ui,
+                                                "Nenhum arquivo ou símbolo encontrado neste escopo.",
+                                                MUTED,
+                                                12.,
+                                            );
+                                        }
                                         return;
                                     }
 
@@ -584,14 +687,58 @@ impl BlackHoleApp {
                 ui.add_space(4.);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    label(
-                        ui,
-                        "↑↓ navegar · Mouse pré-visualizar · Enter abrir · Esc fechar · Ctrl+O disco",
-                        MUTED,
-                        11.,
-                    );
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(18, 30, 41))
+                        .stroke(Stroke::new(1., BORDER))
+                        .corner_radius(5)
+                        .inner_margin(egui::Margin::symmetric(5, 2))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().button_padding = egui::vec2(6.0, 1.5);
+                            ui.spacing_mut().interact_size.y = 18.0;
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            label(ui, "<", MUTED, 11.);
+                            for (idx, mode) in SearchScopeMode::ALL.iter().copied().enumerate() {
+                                if idx > 0 {
+                                    label(ui, "/", MUTED, 11.);
+                                }
+                                let selected = self.ui.search_scope_mode == mode;
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(mode.label())
+                                        .size(11.0)
+                                        .color(if selected { ACCENT } else { SECONDARY }),
+                                )
+                                .fill(if selected {
+                                    Color32::from_rgb(31, 61, 76)
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .stroke(if selected {
+                                    Stroke::new(1., ACCENT.gamma_multiply(0.6))
+                                } else {
+                                    Stroke::NONE
+                                })
+                                .corner_radius(4.0)
+                                .min_size(Vec2::new(0., 18.));
+                                let resp = ui
+                                    .add(btn)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(format!(
+                                        "Buscar em: {}\nClique para selecionar ou use Ctrl+ / Ctrl-",
+                                        mode.description()
+                                    ));
+                                if resp.clicked() {
+                                    clicked_scope_mode = Some(mode);
+                                }
+                            }
+                            label(ui, ">", MUTED, 11.);
+                        });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        label(ui, "Ctrl+, busca global", MUTED, 11.);
+                        label(
+                            ui,
+                            "Ctrl+/- escopo · ↑↓ navegar · Enter abrir · Esc fechar",
+                            MUTED,
+                            11.,
+                        );
                     });
                 });
             });
@@ -599,6 +746,13 @@ impl BlackHoleApp {
         self.ui.palette.scroll_to_selected = false;
         if let Some(idx) = hovered_idx {
             self.ui.palette.selected_idx = idx;
+        }
+        if let Some(mode) = clicked_scope_mode
+            && mode != self.ui.search_scope_mode
+        {
+            self.ui.search_scope_mode = mode;
+            self.ui.palette_focus = true;
+            ctx.request_repaint();
         }
         self.ui.palette_open = open;
 
@@ -979,9 +1133,14 @@ impl BlackHoleApp {
     }
 
     pub(super) fn resolve_search_scope(&self) -> SearchScope {
-        if self.ui.global_search {
-            return SearchScope::Global;
+        match self.ui.search_scope_mode {
+            SearchScopeMode::Global => SearchScope::Global,
+            SearchScopeMode::Cluster => self.resolve_cluster_search_scope(),
+            SearchScopeMode::Project => self.resolve_project_search_scope(),
         }
+    }
+
+    fn resolve_project_search_scope(&self) -> SearchScope {
         if let Some(active_doc) = self
             .editor
             .active_index()
@@ -1024,6 +1183,86 @@ impl BlackHoleApp {
             SearchScope::Sample
         } else {
             SearchScope::Global
+        }
+    }
+
+    fn resolve_cluster_search_scope(&self) -> SearchScope {
+        let active_clusters = self.workspace.active_clusters();
+        if active_clusters.is_empty() {
+            return SearchScope::NoCluster {
+                message: "Nenhum cluster ativo neste workspace.",
+            };
+        }
+
+        let cluster_for_project = |project_path: &Path| {
+            let proj_key = normalized_path_key(project_path);
+            active_clusters.iter().copied().find(|cluster| {
+                cluster
+                    .project_paths
+                    .iter()
+                    .any(|p| normalized_path_key(p) == proj_key)
+            })
+        };
+
+        let build_cluster_scope = |cluster: &crate::workspace::Cluster| {
+            let member_keys: HashSet<String> = cluster
+                .project_paths
+                .iter()
+                .map(|p| normalized_path_key(p))
+                .collect();
+            let roots: Vec<PathBuf> = self
+                .explorer
+                .projects
+                .iter()
+                .filter(|p| member_keys.contains(&normalized_path_key(&p.path)))
+                .map(|p| jvm_safe_path(&p.path))
+                .collect();
+            SearchScope::Cluster {
+                name: cluster.name.clone(),
+                roots,
+            }
+        };
+
+        if let Some(active_doc) = self
+            .editor
+            .active_index()
+            .and_then(|i| self.editor.documents.get(i))
+            && let Some(doc_path) = &active_doc.path
+        {
+            if let Some(project) = find_project_containing(&self.explorer.projects, doc_path)
+                && let Some(cluster) = cluster_for_project(&project.path)
+            {
+                return build_cluster_scope(cluster);
+            }
+            return SearchScope::NoCluster {
+                message: "O projeto atual não pertence a nenhum cluster.",
+            };
+        }
+
+        if let Some(sel) = &self.explorer.selected {
+            if let Some(cluster_id) = sel.cluster_id()
+                && let Some(cluster) = active_clusters.iter().copied().find(|c| c.id == cluster_id)
+            {
+                return build_cluster_scope(cluster);
+            }
+            if let Some(disk_path) = &sel.disk_path {
+                if let Some(project) = find_project_containing(&self.explorer.projects, disk_path)
+                    && let Some(cluster) = cluster_for_project(&project.path)
+                {
+                    return build_cluster_scope(cluster);
+                }
+                return SearchScope::NoCluster {
+                    message: "O projeto selecionado não pertence a nenhum cluster.",
+                };
+            }
+        }
+
+        if let Some(first_cluster) = active_clusters.first().copied() {
+            return build_cluster_scope(first_cluster);
+        }
+
+        SearchScope::NoCluster {
+            message: "Nenhum cluster ativo neste workspace.",
         }
     }
 
@@ -1126,22 +1365,14 @@ fn push_preview_cache(cache: &mut Vec<CachedPreview>, file_index: usize, content
 }
 
 fn normalized_path_key(path: &Path) -> String {
-    let safe = jvm_safe_path(path);
-    #[cfg(windows)]
-    {
-        safe.to_string_lossy().to_ascii_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        safe.to_string_lossy().into_owned()
-    }
+    doc_normalized_path_key(path)
 }
 
 fn find_project_containing<'a>(projects: &'a [FileNode], path: &Path) -> Option<&'a FileNode> {
-    let safe_target = jvm_safe_path(path);
+    let target_key = normalized_path_key(path);
     projects.iter().find(|project| {
-        let safe_root = jvm_safe_path(&project.path);
-        path_starts_with_ci(&safe_target, &safe_root)
+        let root_key = normalized_path_key(&project.path);
+        normalized_key_is_same_or_descendant(&root_key, &target_key)
     })
 }
 
@@ -1391,6 +1622,8 @@ fn build_palette_index_for_scope(
             files.push(entry);
         };
 
+    let multi_project_scope = matches!(scope, SearchScope::Global | SearchScope::Cluster { .. });
+
     // 1. Documentos abertos que pertencem ao escopo (já estão em memória — 0 I/O)
     for doc in open_docs {
         let include = match (scope, &doc.path) {
@@ -1400,6 +1633,12 @@ fn build_palette_index_for_scope(
             (SearchScope::Project { root, .. }, Some(doc_path)) => {
                 path_starts_with_ci(&jvm_safe_path(doc_path), root)
             }
+            (SearchScope::Cluster { roots, .. }, Some(doc_path)) => {
+                let doc_key = normalized_path_key(doc_path);
+                roots.iter().any(|root| {
+                    normalized_key_is_same_or_descendant(&normalized_path_key(root), &doc_key)
+                })
+            }
             _ => false,
         };
         if !include {
@@ -1407,7 +1646,7 @@ fn build_palette_index_for_scope(
         }
         let display_path = match (scope, &doc.path) {
             (SearchScope::Project { root, .. }, Some(p)) => relative_project_path(root, p),
-            (SearchScope::Global, Some(p)) => {
+            (SearchScope::Global | SearchScope::Cluster { .. }, Some(p)) => {
                 if let Some(proj) = find_project_containing(projects, p) {
                     format!("{}\\{}", proj.name, relative_project_path(&proj.path, p))
                 } else {
@@ -1468,17 +1707,31 @@ fn build_palette_index_for_scope(
         }
     }
 
-    // 3. Arquivos em disco do projeto atual (ou de todos os projetos no modo Global)
+    // 3. Arquivos em disco do projeto atual, do cluster atual ou de todos os projetos no modo Global
     //    Nenhum arquivo em disco é lido na thread da UI; os caminhos já estão na árvore em memória.
     let scoped_projects: Vec<&FileNode> = match scope {
-        SearchScope::Project { root, .. } => projects
-            .iter()
-            .filter(|p| {
-                same_file_path(&p.path, root) || path_starts_with_ci(&jvm_safe_path(&p.path), root)
-            })
-            .collect(),
+        SearchScope::Project { root, .. } => {
+            let root_key = normalized_path_key(root);
+            projects
+                .iter()
+                .filter(|p| {
+                    let p_key = normalized_path_key(&p.path);
+                    same_normalized_path(&p.path, root)
+                        || normalized_key_is_same_or_descendant(&root_key, &p_key)
+                })
+                .collect()
+        }
+        SearchScope::Cluster { roots, .. } => {
+            let root_keys: HashSet<String> = roots.iter().map(|r| normalized_path_key(r)).collect();
+            projects
+                .iter()
+                .filter(|p| root_keys.contains(&normalized_path_key(&p.path)))
+                .collect()
+        }
         SearchScope::Global => projects.iter().collect(),
-        SearchScope::Sample | SearchScope::Standalone { .. } => Vec::new(),
+        SearchScope::Sample | SearchScope::Standalone { .. } | SearchScope::NoCluster { .. } => {
+            Vec::new()
+        }
     };
 
     for root in scoped_projects {
@@ -1493,7 +1746,7 @@ fn build_palette_index_for_scope(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
             let rel = relative_project_path(&root.path, &path);
-            let display_path = if matches!(scope, SearchScope::Global) {
+            let display_path = if multi_project_scope {
                 format!("{}\\{}", root.name, rel)
             } else {
                 rel.clone()
@@ -2967,5 +3220,137 @@ public class Player {
             "palette window overflowed horizontally: width={}",
             palette_win_rect.width()
         );
+    }
+
+    #[test]
+    fn search_scope_mode_cycles_with_ctrl_plus_and_ctrl_minus_without_zooming() {
+        assert_eq!(SearchScopeMode::Project.next(), SearchScopeMode::Cluster);
+        assert_eq!(SearchScopeMode::Cluster.next(), SearchScopeMode::Global);
+        assert_eq!(SearchScopeMode::Global.next(), SearchScopeMode::Project);
+        assert_eq!(SearchScopeMode::Global.prev(), SearchScopeMode::Cluster);
+        assert_eq!(SearchScopeMode::Cluster.prev(), SearchScopeMode::Project);
+        assert_eq!(SearchScopeMode::Project.prev(), SearchScopeMode::Global);
+
+        let runtime = crate::runtime::ExecutionCoordinator::new(std::sync::Arc::new(|| {}));
+        let mut app = BlackHoleApp::new_with_runtime(runtime);
+        app.open_palette();
+        assert_eq!(app.ui.search_scope_mode, SearchScopeMode::Project);
+
+        let ctx = egui::Context::default();
+        let send_key = |app: &mut BlackHoleApp, key: Key, modifiers: egui::Modifiers| {
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280., 800.),
+                )),
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw_input, |ui| {
+                let ctx = ui.ctx().clone();
+                app.palette_ui(&ctx);
+            });
+            out.textures_delta.clear();
+        };
+
+        // Ctrl + (Equals) -> Cluster
+        send_key(&mut app, Key::Equals, egui::Modifiers::CTRL);
+        assert_eq!(app.ui.search_scope_mode, SearchScopeMode::Cluster);
+        assert_eq!(ctx.zoom_factor(), 1.0);
+
+        // Ctrl + Plus -> Global
+        send_key(&mut app, Key::Plus, egui::Modifiers::CTRL);
+        assert_eq!(app.ui.search_scope_mode, SearchScopeMode::Global);
+        assert_eq!(ctx.zoom_factor(), 1.0);
+
+        // Ctrl + Shift + Plus no último -> volta para o primeiro (Project)
+        send_key(
+            &mut app,
+            Key::Plus,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        );
+        assert_eq!(app.ui.search_scope_mode, SearchScopeMode::Project);
+        assert_eq!(ctx.zoom_factor(), 1.0);
+
+        // Ctrl - no primeiro -> volta para o último (Global)
+        send_key(&mut app, Key::Minus, egui::Modifiers::CTRL);
+        assert_eq!(app.ui.search_scope_mode, SearchScopeMode::Global);
+        assert_eq!(ctx.zoom_factor(), 1.0);
+
+        // Ctrl - novamente -> volta um (Cluster)
+        send_key(&mut app, Key::Minus, egui::Modifiers::CTRL);
+        assert_eq!(app.ui.search_scope_mode, SearchScopeMode::Cluster);
+        assert_eq!(ctx.zoom_factor(), 1.0);
+    }
+
+    #[test]
+    fn cluster_search_scope_indexes_only_projects_in_active_cluster() {
+        let root_a = PathBuf::from(r"C:\ws\ProjA");
+        let root_b = PathBuf::from(r"C:\ws\ProjB");
+        let root_c = PathBuf::from(r"C:\ws\ProjC");
+
+        let proj_a = FileNode {
+            name: "ProjA".to_owned(),
+            path: root_a.clone(),
+            is_dir: true,
+            truncated: false,
+            children: vec![FileNode {
+                name: "Alpha.java".to_owned(),
+                path: root_a.join("Alpha.java"),
+                is_dir: false,
+                truncated: false,
+                children: Vec::new(),
+            }],
+        };
+        let proj_b = FileNode {
+            name: "ProjB".to_owned(),
+            path: root_b.clone(),
+            is_dir: true,
+            truncated: false,
+            children: vec![FileNode {
+                name: "Beta.java".to_owned(),
+                path: root_b.join("Beta.java"),
+                is_dir: false,
+                truncated: false,
+                children: Vec::new(),
+            }],
+        };
+        let proj_c = FileNode {
+            name: "ProjC".to_owned(),
+            path: root_c.clone(),
+            is_dir: true,
+            truncated: false,
+            children: vec![FileNode {
+                name: "Gamma.java".to_owned(),
+                path: root_c.join("Gamma.java"),
+                is_dir: false,
+                truncated: false,
+                children: Vec::new(),
+            }],
+        };
+
+        let scope = SearchScope::Cluster {
+            name: "Backend".to_owned(),
+            roots: vec![root_a.clone(), root_b.clone()],
+        };
+        let (index, _) =
+            build_palette_index_for_scope(&scope, &[], &[proj_a, proj_b, proj_c], false);
+        let names: Vec<&str> = index.files.iter().map(|f| f.file_name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha.java", "Beta.java"]);
+        assert_eq!(index.files[0].display_path, r"ProjA\Alpha.java");
+        assert_eq!(index.files[1].display_path, r"ProjB\Beta.java");
+
+        let no_cluster = SearchScope::NoCluster {
+            message: "O projeto atual não pertence a nenhum cluster.",
+        };
+        let (empty_index, jobs) = build_palette_index_for_scope(&no_cluster, &[], &[], false);
+        assert!(empty_index.files.is_empty());
+        assert!(jobs.is_empty());
     }
 }
