@@ -2,9 +2,7 @@ use super::BlackHoleApp;
 use crate::{
     icons::{self, Icon},
     runtime::RunState,
-    theme::{
-        self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
-    },
+    theme::{self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label},
 };
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
 
@@ -19,7 +17,7 @@ impl BlackHoleApp {
             icons::logo(ui, 32.).on_hover_text("Black Hole");
             ui.add_space(10.);
 
-            // Pill compacta do Workspace ativo (abre o Gerenciador de Workspaces)
+            // Pill compacta do Workspace ativo (abre o dropdown de workspaces)
             let ws_active = self.workspace.active.is_some();
             let ws_name = self
                 .workspace
@@ -33,33 +31,35 @@ impl BlackHoleApp {
             let pill_w = text_est.clamp(112., pill_max_w);
             let (pill_rect, pill_resp) =
                 ui.allocate_exact_size(Vec2::new(pill_w, 30.), Sense::click());
+            self.workspace.dropdown_anchor = Some(pill_rect);
             let pill_tip = if ws_active {
                 let loaded = self.explorer.projects.len();
                 let libs = self.workspace.libs.len();
                 if missing_count > 0 {
                     format!(
-                        "Workspace: {ws_name}\n{loaded} carregado(s), {missing_count} ausente(s) · {libs} lib(s)\nClique para gerenciar workspaces"
+                        "Workspace: {ws_name}\n{loaded} carregado(s), {missing_count} ausente(s) · {libs} lib(s)\nClique para trocar ou gerenciar workspaces"
                     )
                 } else {
                     format!(
-                        "Workspace: {ws_name}\n{loaded} projeto(s) · {libs} lib(s)\nClique para gerenciar workspaces"
+                        "Workspace: {ws_name}\n{loaded} projeto(s) · {libs} lib(s)\nClique para trocar ou gerenciar workspaces"
                     )
                 }
             } else {
-                "Sessão temporária (sem workspace ativo)\nClique para criar ou abrir um workspace"
+                "Sessão temporária (sem workspace ativo)\nClique para trocar ou gerenciar workspaces"
                     .to_owned()
             };
             let pill_resp = pill_resp
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(pill_tip);
-            let pill_fill = if self.workspace.manager_open {
+            let pill_open = self.workspace.dropdown_open || self.workspace.manager_open;
+            let pill_fill = if pill_open {
                 Color32::from_rgb(31, 61, 76)
             } else if pill_resp.hovered() {
                 Color32::from_rgb(38, 55, 69)
             } else {
                 Color32::from_rgb(21, 34, 46)
             };
-            let pill_stroke = if self.workspace.manager_open {
+            let pill_stroke = if pill_open {
                 Stroke::new(1., ACCENT)
             } else if pill_resp.hovered() {
                 Stroke::new(1., ACCENT.gamma_multiply(0.55))
@@ -80,7 +80,7 @@ impl BlackHoleApp {
             icons::draw(
                 ui.painter(),
                 pill_icon_rect,
-                Icon::Project,
+                Icon::Workspace,
                 if ws_active { ACCENT } else { SECONDARY },
             );
             let right_pad = if missing_count > 0 { 36. } else { 20. };
@@ -116,29 +116,37 @@ impl BlackHoleApp {
                 );
                 icons::draw(ui.painter(), warn_rect, Icon::StatusError, WARNING);
             }
-            let pill_chev_rect = egui::Rect::from_center_size(
-                egui::pos2(pill_rect.right() - 11., pill_rect.center().y),
-                Vec2::splat(10.),
-            );
-            icons::draw(
-                ui.painter(),
-                pill_chev_rect,
-                Icon::ChevronRight,
-                if pill_resp.hovered() || self.workspace.manager_open {
-                    ACCENT
-                } else {
-                    MUTED
-                },
-            );
+            let chev_cx = pill_rect.right() - 11.;
+            let chev_cy = pill_rect.center().y;
+            let chev_color = if pill_resp.hovered() || pill_open {
+                ACCENT
+            } else {
+                MUTED
+            };
+            let chev_pts = if self.workspace.dropdown_open {
+                vec![
+                    egui::pos2(chev_cx - 3.2, chev_cy + 1.6),
+                    egui::pos2(chev_cx, chev_cy - 2.0),
+                    egui::pos2(chev_cx + 3.2, chev_cy + 1.6),
+                ]
+            } else {
+                vec![
+                    egui::pos2(chev_cx - 3.2, chev_cy - 1.6),
+                    egui::pos2(chev_cx, chev_cy + 2.0),
+                    egui::pos2(chev_cx + 3.2, chev_cy - 1.6),
+                ]
+            };
+            ui.painter()
+                .add(egui::Shape::line(chev_pts, Stroke::new(1.35, chev_color)));
             if pill_resp.clicked() {
-                if self.workspace.manager_open {
-                    self.close_workspace_manager();
+                if self.workspace.dropdown_open {
+                    self.close_workspace_dropdown();
                 } else {
-                    self.open_workspace_manager();
+                    self.open_workspace_dropdown(pill_rect);
                 }
             }
 
-            let right_controls_reserve = 186.;
+            let right_controls_reserve = 140.;
             let max_search_for_space = (ui.available_width() - right_controls_reserve - 24.).max(180.);
             let search_width = (rect.width() * 0.34)
                 .clamp(210., 420.)
@@ -200,9 +208,7 @@ impl BlackHoleApp {
                 .min_size(Vec2::new(106., 34.));
                 let run_resp = ui
                     .add_enabled(can_run, run_button)
-                    .on_hover_text(
-                        "Executar código Java · F5\nInicia uma nova instância no Terminal Nativo",
-                    )
+                    .on_hover_text("Executar código Java · F5\nInicia uma nova instância no Terminal")
                     .on_disabled_hover_text(if !jdk_ok {
                         "JDK 21 não encontrado. Configure o caminho do JDK em Configurações (Ctrl+,)."
                     } else {
@@ -229,24 +235,6 @@ impl BlackHoleApp {
                 icons::draw(ui.painter(), play_rect, Icon::Play, run_fg);
                 if run_resp.clicked() {
                     self.trigger_run();
-                }
-                ui.add_space(6.);
-                let save_shadow = ui.painter().add(egui::Shape::Noop);
-                let save = icons::button(ui, Icon::Save, "Salvar · Ctrl+S", false);
-                ui.painter().set(
-                    save_shadow,
-                    egui::Shape::Rect(
-                        egui::epaint::Shadow {
-                            offset: [2, 3],
-                            blur: 6,
-                            spread: 0,
-                            color: Color32::from_black_alpha(110),
-                        }
-                        .as_shape(save.rect, 5),
-                    ),
-                );
-                if save.clicked() && self.editor.active != 0 {
-                    self.save_document(self.editor.active, false);
                 }
             });
         });
@@ -281,6 +269,7 @@ impl BlackHoleApp {
             if icons::button(ui, Icon::Console, "Console · Ctrl+J", self.ui.console_open).clicked()
             {
                 self.ui.console_open = !self.ui.console_open;
+                self.editor.layout.ensure_console(self.ui.console_open);
                 self.persist_active_workspace();
             }
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
@@ -291,8 +280,8 @@ impl BlackHoleApp {
                     self.ui.settings_open = !self.ui.settings_open;
                 }
                 ui.add_space(12.);
-                ui.label(RichText::new("02").monospace().size(11.).color(MUTED))
-                    .on_hover_text("Protótipo 02");
+                ui.label(RichText::new("06").monospace().size(11.).color(MUTED))
+                    .on_hover_text("Protótipo 06");
             });
         });
     }
@@ -341,7 +330,7 @@ impl BlackHoleApp {
                         ui.scope_id().with("status-active-runs"),
                         Sense::click(),
                     )
-                    .on_hover_text("Mostrar Terminal Nativo")
+                    .on_hover_text("Mostrar Terminal")
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if click_resp.clicked() {
                     self.ui.console_open = true;
@@ -364,6 +353,11 @@ impl BlackHoleApp {
                     .unwrap_or("—");
                 label(ui, lang.to_uppercase(), SECONDARY, 11.);
                 ui.add_space(10.);
+                let pane_count = self.editor.layout.editor_pane_count();
+                if pane_count > 1 {
+                    label(ui, format!("Split {pane_count}/16"), ACCENT, 11.);
+                    ui.add_space(10.);
+                }
                 label(ui, "UTF-8", SECONDARY, 11.);
             });
         });

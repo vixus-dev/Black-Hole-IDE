@@ -3,7 +3,7 @@
 //! Layout em disco sob `<root>` (por padrão `%LOCALAPPDATA%\.blackhole` no Windows):
 //! - `state.dat`: `schema_version=1`, `last_workspace_id`, `recent_workspace_ids` ordenados.
 //! - `workspaces/<workspace-id>/workspace.dat`: manifesto do workspace (projetos e preferências).
-//! - `workspaces/<workspace-id>/jars/<workspace-id>.jar`: artefato JAR exportado do workspace.
+//! - `workspaces/<workspace-id>/exports/<workspace-id>.zip`: artefato ZIP exportado do workspace.
 //! - `workspaces/<workspace-id>/libs/*.jar`: bibliotecas `.jar` externas do workspace.
 //!
 //! Este módulo nunca inicia processos Java, nunca persiste sessões/PIDs de JVM ativos
@@ -48,8 +48,141 @@ impl Default for WorkspaceGlobalState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClusterColorPreset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub bg_color: [u8; 4],
+    pub accent_color: [u8; 4],
+}
+
+pub const CLUSTER_COLOR_PRESETS: &[ClusterColorPreset] = &[
+    ClusterColorPreset {
+        id: "nebula-cyan",
+        name: "Nebula Cyan",
+        bg_color: [20, 46, 58, 220],
+        accent_color: [79, 209, 232, 255],
+    },
+    ClusterColorPreset {
+        id: "cosmic-violet",
+        name: "Cosmic Violet",
+        bg_color: [38, 28, 64, 220],
+        accent_color: [167, 139, 250, 255],
+    },
+    ClusterColorPreset {
+        id: "solar-amber",
+        name: "Solar Amber",
+        bg_color: [56, 42, 22, 220],
+        accent_color: [245, 178, 72, 255],
+    },
+    ClusterColorPreset {
+        id: "emerald-pulse",
+        name: "Emerald Pulse",
+        bg_color: [20, 50, 42, 220],
+        accent_color: [74, 222, 168, 255],
+    },
+    ClusterColorPreset {
+        id: "crimson-nova",
+        name: "Crimson Nova",
+        bg_color: [58, 26, 36, 220],
+        accent_color: [248, 113, 133, 255],
+    },
+    ClusterColorPreset {
+        id: "rose-quartz",
+        name: "Rose Quartz",
+        bg_color: [54, 28, 52, 220],
+        accent_color: [240, 132, 208, 255],
+    },
+    ClusterColorPreset {
+        id: "white",
+        name: "Branco",
+        bg_color: [56, 62, 72, 220],
+        accent_color: [248, 250, 252, 255],
+    },
+    ClusterColorPreset {
+        id: "light-gray",
+        name: "Cinza Claro",
+        bg_color: [42, 48, 56, 220],
+        accent_color: [203, 213, 225, 255],
+    },
+];
+
+pub fn find_cluster_preset(id: &str) -> Option<&'static ClusterColorPreset> {
+    CLUSTER_COLOR_PRESETS.iter().find(|preset| preset.id == id)
+}
+
+pub fn default_cluster_colors() -> ([u8; 4], [u8; 4]) {
+    let first = &CLUSTER_COLOR_PRESETS[0];
+    (first.bg_color, first.accent_color)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cluster {
+    pub id: String,
+    pub name: String,
+    pub project_paths: Vec<PathBuf>,
+    pub bg_color: [u8; 4],
+    pub accent_color: [u8; 4],
+    pub preset_id: Option<String>,
+    /// `None` = cluster Global (importável e exportável); `Some(ws_id)` = cluster Local do workspace.
+    pub local_workspace_id: Option<String>,
+}
+
+impl Cluster {
+    pub fn is_local(&self) -> bool {
+        self.local_workspace_id.is_some()
+    }
+
+    pub fn is_global(&self) -> bool {
+        self.local_workspace_id.is_none()
+    }
+
+    pub fn can_export(&self) -> bool {
+        self.is_global()
+    }
+
+    pub fn is_visible_in_workspace(&self, workspace_id: &str) -> bool {
+        self.is_global() || self.local_workspace_id.as_deref() == Some(workspace_id)
+    }
+
+    pub fn is_importable_into_workspace(&self, _workspace_id: &str) -> bool {
+        self.is_global()
+    }
+
+    pub fn contains_project(&self, path: &Path) -> bool {
+        self.project_paths
+            .iter()
+            .any(|existing| same_clean_path(existing, path))
+    }
+
+    pub fn add_project_path(&mut self, path: &Path) -> bool {
+        let clean = normalize_project_ref_path(path);
+        if self.contains_project(&clean) {
+            return false;
+        }
+        self.project_paths.push(clean);
+        true
+    }
+
+    pub fn remove_project_path(&mut self, path: &Path) -> bool {
+        let before = self.project_paths.len();
+        self.project_paths
+            .retain(|existing| !same_clean_path(existing, path));
+        self.project_paths.len() != before
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredProject {
+    pub path: PathBuf,
+    pub name: String,
+    pub kind_label: Option<String>,
+    pub source_folder: PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceProjectRef {
+    pub id: String,
     pub path: PathBuf,
     pub label: Option<String>,
     pub jdk_home: Option<PathBuf>,
@@ -80,6 +213,7 @@ pub struct WorkspaceSettings {
     pub show_sample_demo: bool,
     pub open_files: Vec<PathBuf>,
     pub active_file: Option<PathBuf>,
+    pub split_layout: Option<String>,
 }
 
 impl Default for WorkspaceSettings {
@@ -93,6 +227,7 @@ impl Default for WorkspaceSettings {
             show_sample_demo: false,
             open_files: Vec::new(),
             active_file: None,
+            split_layout: None,
         }
     }
 }
@@ -105,6 +240,7 @@ pub struct WorkspaceManifest {
     pub created_at_epoch_secs: u64,
     pub updated_at_epoch_secs: u64,
     pub projects: Vec<WorkspaceProjectRef>,
+    pub cluster_ids: Vec<String>,
     pub settings: WorkspaceSettings,
 }
 
@@ -113,6 +249,7 @@ pub struct WorkspaceSummary {
     pub id: String,
     pub name: String,
     pub project_count: usize,
+    pub cluster_count: usize,
     pub created_at_epoch_secs: u64,
     pub updated_at_epoch_secs: u64,
 }
@@ -204,6 +341,10 @@ impl WorkspaceStore {
         self.root.join("state.dat")
     }
 
+    pub fn clusters_file_path(&self) -> PathBuf {
+        self.root.join("clusters.dat")
+    }
+
     pub fn workspaces_dir(&self) -> PathBuf {
         self.root.join("workspaces")
     }
@@ -217,20 +358,20 @@ impl WorkspaceStore {
         Ok(self.workspace_dir(id)?.join("workspace.dat"))
     }
 
-    pub fn workspace_jars_dir(&self, id: &str) -> Result<PathBuf, String> {
-        Ok(self.workspace_dir(id)?.join("jars"))
+    pub fn workspace_exports_dir(&self, id: &str) -> Result<PathBuf, String> {
+        Ok(self.workspace_dir(id)?.join("exports"))
     }
 
     pub fn workspace_libs_dir(&self, id: &str) -> Result<PathBuf, String> {
         Ok(self.workspace_dir(id)?.join("libs"))
     }
 
-    pub fn workspace_artifact_jar_path(
+    pub fn workspace_artifact_zip_path(
         &self,
         manifest: &WorkspaceManifest,
     ) -> Result<PathBuf, String> {
-        let jars_dir = self.workspace_jars_dir(&manifest.id)?;
-        Ok(jars_dir.join(format!("{}.jar", manifest.id)))
+        let exports_dir = self.workspace_exports_dir(&manifest.id)?;
+        Ok(exports_dir.join(format!("{}.zip", manifest.id)))
     }
 
     pub fn load_state(&self) -> Result<WorkspaceGlobalState, String> {
@@ -298,7 +439,7 @@ impl WorkspaceStore {
         let id = self.allocate_unique_id(trimmed)?;
         let ws_dir = self.workspace_dir(&id)?;
         ensure_safe_dir(&ws_dir)?;
-        ensure_safe_dir(&ws_dir.join("jars"))?;
+        ensure_safe_dir(&ws_dir.join("exports"))?;
         ensure_safe_dir(&ws_dir.join("libs"))?;
 
         let now = current_epoch_secs();
@@ -309,6 +450,7 @@ impl WorkspaceStore {
             created_at_epoch_secs: now,
             updated_at_epoch_secs: now,
             projects: Vec::new(),
+            cluster_ids: Vec::new(),
             settings: WorkspaceSettings::default(),
         };
         self.save_workspace(&manifest)?;
@@ -360,6 +502,7 @@ impl WorkspaceStore {
                     id: manifest.id,
                     name: manifest.name,
                     project_count: manifest.projects.len(),
+                    cluster_count: manifest.cluster_ids.len(),
                     created_at_epoch_secs: manifest.created_at_epoch_secs,
                     updated_at_epoch_secs: manifest.updated_at_epoch_secs,
                 });
@@ -443,7 +586,7 @@ impl WorkspaceStore {
         ensure_safe_dir(&self.workspaces_dir())?;
         let ws_dir = self.workspace_dir(&manifest.id)?;
         ensure_safe_dir(&ws_dir)?;
-        ensure_safe_dir(&ws_dir.join("jars"))?;
+        ensure_safe_dir(&ws_dir.join("exports"))?;
         ensure_safe_dir(&ws_dir.join("libs"))?;
 
         let serialized = serialize_manifest(manifest)?;
@@ -458,6 +601,434 @@ impl WorkspaceStore {
         manifest.updated_at_epoch_secs = current_epoch_secs();
         self.save_workspace(&manifest)?;
         Ok(manifest)
+    }
+
+    /// Atualiza o nome e/ou identificador (`id`) de um workspace existente,
+    /// movendo sua pasta sob `workspaces/` e atualizando referências em `state.dat`.
+    pub fn update_workspace_identity(
+        &self,
+        old_id: &str,
+        new_id: &str,
+        new_name: &str,
+    ) -> Result<WorkspaceManifest, String> {
+        validate_workspace_id(old_id)?;
+        let trimmed_id = new_id.trim();
+        validate_workspace_id(trimmed_id)?;
+        let trimmed_name = validate_workspace_name(new_name)?;
+
+        let mut manifest = self.load_workspace(old_id)?;
+        if trimmed_id == old_id {
+            manifest.name = trimmed_name.to_owned();
+            manifest.updated_at_epoch_secs = current_epoch_secs();
+            self.save_workspace(&manifest)?;
+            return Ok(manifest);
+        }
+
+        let old_dir = self.workspace_dir(old_id)?;
+        let new_dir = self.workspace_dir(trimmed_id)?;
+        let case_only_rename = cfg!(windows) && old_id.eq_ignore_ascii_case(trimmed_id);
+
+        if !case_only_rename && fs::symlink_metadata(&new_dir).is_ok() {
+            return Err(format!(
+                "Já existe um workspace com o identificador '{trimmed_id}'."
+            ));
+        }
+
+        if case_only_rename {
+            let seq = NEXT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let temp_dir = self
+                .workspaces_dir()
+                .join(format!(".ws-rename-{}-{seq}", std::process::id()));
+            fs::rename(&old_dir, &temp_dir).map_err(|error| {
+                format!("Não foi possível preparar a renomeação do workspace '{old_id}': {error}.")
+            })?;
+            if let Err(error) = fs::rename(&temp_dir, &new_dir) {
+                let _ = fs::rename(&temp_dir, &old_dir);
+                return Err(format!(
+                    "Não foi possível renomear o workspace '{old_id}' para '{trimmed_id}': {error}."
+                ));
+            }
+        } else {
+            fs::rename(&old_dir, &new_dir).map_err(|error| {
+                format!(
+                    "Não foi possível mover a pasta do workspace '{old_id}' para '{trimmed_id}': {error}."
+                )
+            })?;
+        }
+
+        // Se existir artefato ZIP com o ID antigo, renomeia em melhor esforço.
+        let old_zip = new_dir.join("exports").join(format!("{old_id}.zip"));
+        let new_zip = new_dir.join("exports").join(format!("{trimmed_id}.zip"));
+        if fs::symlink_metadata(&old_zip).is_ok_and(|m| !is_link_or_reparse(&m) && m.is_file()) {
+            let _ = fs::rename(&old_zip, &new_zip);
+        }
+
+        manifest.id = trimmed_id.to_owned();
+        manifest.name = trimmed_name.to_owned();
+        manifest.updated_at_epoch_secs = current_epoch_secs();
+        self.save_workspace(&manifest)?;
+
+        let mut state = self.load_state().unwrap_or_default();
+        if state.last_workspace_id.as_deref() == Some(old_id) {
+            state.last_workspace_id = Some(trimmed_id.to_owned());
+        }
+        let mut updated_recents = Vec::with_capacity(state.recent_workspace_ids.len());
+        let mut seen = HashSet::new();
+        for recent in state.recent_workspace_ids {
+            let mapped = if recent == old_id {
+                trimmed_id.to_owned()
+            } else {
+                recent
+            };
+            if seen.insert(mapped.clone()) {
+                updated_recents.push(mapped);
+            }
+        }
+        state.recent_workspace_ids = updated_recents;
+        self.save_state(&state)?;
+
+        // Atualiza `local_workspace_id` de clusters locais vinculados ao workspace renomeado.
+        if let Ok(mut clusters) = self.load_clusters() {
+            let mut changed = false;
+            for cluster in &mut clusters {
+                if cluster.local_workspace_id.as_deref() == Some(old_id) {
+                    cluster.local_workspace_id = Some(trimmed_id.to_owned());
+                    changed = true;
+                }
+            }
+            if changed {
+                self.save_clusters(&clusters)?;
+            }
+        }
+
+        Ok(manifest)
+    }
+
+    pub fn load_clusters(&self) -> Result<Vec<Cluster>, String> {
+        let path = self.clusters_file_path();
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if is_link_or_reparse(&meta) {
+                    return Err(format!(
+                        "O arquivo de clusters não pode ser um link simbólico: {}.",
+                        path.display()
+                    ));
+                }
+                if !meta.is_file() {
+                    return Err(format!(
+                        "O caminho de clusters não é um arquivo regular: {}.",
+                        path.display()
+                    ));
+                }
+                if meta.len() > MAX_MANIFEST_BYTES {
+                    return Err(format!(
+                        "O arquivo de clusters excede o tamanho máximo suportado: {}.",
+                        path.display()
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Vec::new());
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Não foi possível consultar {}: {error}.",
+                    path.display()
+                ));
+            }
+        }
+        let content = fs::read_to_string(&path)
+            .map_err(|error| format!("Não foi possível ler {}: {error}.", path.display()))?;
+        deserialize_clusters(&content)
+    }
+
+    pub fn list_clusters(&self) -> Vec<Cluster> {
+        self.load_clusters().unwrap_or_default()
+    }
+
+    pub fn save_clusters(&self, clusters: &[Cluster]) -> Result<(), String> {
+        let mut seen_ids = HashSet::new();
+        for cluster in clusters {
+            validate_cluster_id(&cluster.id)?;
+            validate_cluster_name(&cluster.name)?;
+            if let Some(ws_id) = cluster.local_workspace_id.as_deref() {
+                validate_workspace_id(ws_id)?;
+            }
+            if !seen_ids.insert(cluster.id.clone()) {
+                return Err(format!(
+                    "Identificador de cluster duplicado: '{}'.",
+                    cluster.id
+                ));
+            }
+        }
+        ensure_safe_dir(&self.root)?;
+        let serialized = serialize_clusters(clusters)?;
+        atomic_write_bytes(&self.clusters_file_path(), serialized.as_bytes())
+    }
+
+    pub fn create_cluster(
+        &self,
+        name: &str,
+        bg_color: [u8; 4],
+        accent_color: [u8; 4],
+        preset_id: Option<String>,
+        project_paths: Vec<PathBuf>,
+    ) -> Result<Cluster, String> {
+        self.create_cluster_with_scope(
+            name,
+            bg_color,
+            accent_color,
+            preset_id,
+            project_paths,
+            None,
+            &[],
+        )
+    }
+
+    /// Cria um cluster Global (`local_workspace_id = None`) ou Local (`Some(ws_id)`).
+    /// Quando `workspace_cluster_ids` é informado, garante a invariante de um único cluster
+    /// por projeto dentro do workspace removendo os caminhos selecionados dos demais clusters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_cluster_with_scope(
+        &self,
+        name: &str,
+        bg_color: [u8; 4],
+        accent_color: [u8; 4],
+        preset_id: Option<String>,
+        project_paths: Vec<PathBuf>,
+        local_workspace_id: Option<String>,
+        workspace_cluster_ids: &[String],
+    ) -> Result<Cluster, String> {
+        let trimmed = validate_cluster_name(name)?;
+        if let Some(ws_id) = local_workspace_id.as_deref() {
+            validate_workspace_id(ws_id)?;
+        }
+        let mut clusters = self.load_clusters()?;
+        let id = allocate_unique_cluster_id(trimmed, &clusters)?;
+        let mut clean_paths = Vec::new();
+        for path in project_paths {
+            let clean = normalize_project_ref_path(&path);
+            if !clean_paths
+                .iter()
+                .any(|existing: &PathBuf| same_clean_path(existing, &clean))
+            {
+                clean_paths.push(clean);
+            }
+        }
+        // Invariante: um projeto só pode pertencer a um cluster por workspace.
+        strip_paths_from_other_workspace_clusters(
+            &mut clusters,
+            workspace_cluster_ids,
+            local_workspace_id.as_deref(),
+            None,
+            &clean_paths,
+        );
+        let cluster = Cluster {
+            id,
+            name: trimmed.to_owned(),
+            project_paths: clean_paths,
+            bg_color,
+            accent_color,
+            preset_id: preset_id.and_then(|p| {
+                let t = p.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_owned())
+                }
+            }),
+            local_workspace_id,
+        };
+        clusters.push(cluster.clone());
+        self.save_clusters(&clusters)?;
+        Ok(cluster)
+    }
+
+    pub fn save_cluster(&self, cluster: &Cluster) -> Result<Cluster, String> {
+        validate_cluster_id(&cluster.id)?;
+        let trimmed_name = validate_cluster_name(&cluster.name)?;
+        if let Some(ws_id) = cluster.local_workspace_id.as_deref() {
+            validate_workspace_id(ws_id)?;
+        }
+        let mut normalized = cluster.clone();
+        normalized.name = trimmed_name.to_owned();
+        let mut deduped_paths = Vec::new();
+        for path in &cluster.project_paths {
+            let clean = normalize_project_ref_path(path);
+            if !deduped_paths
+                .iter()
+                .any(|existing: &PathBuf| same_clean_path(existing, &clean))
+            {
+                deduped_paths.push(clean);
+            }
+        }
+        normalized.project_paths = deduped_paths;
+
+        let mut clusters = self.load_clusters()?;
+        if let Some(existing) = clusters.iter_mut().find(|c| c.id == normalized.id) {
+            *existing = normalized.clone();
+        } else {
+            clusters.push(normalized.clone());
+        }
+        self.save_clusters(&clusters)?;
+
+        if let Some(owner_ws_id) = normalized.local_workspace_id.as_deref() {
+            self.detach_cluster_from_other_workspaces(&normalized.id, owner_ws_id);
+        }
+        Ok(normalized)
+    }
+
+    /// Salva um cluster no contexto de um workspace específico, garantindo:
+    /// - Se o cluster for Local, ele pertence a `workspace_id` e é desvinculado de todos os outros workspaces.
+    /// - Nenhum projeto em `cluster.project_paths` permanece em outro cluster do mesmo workspace.
+    pub fn save_cluster_for_workspace(
+        &self,
+        cluster: &Cluster,
+        workspace_id: &str,
+        workspace_cluster_ids: &[String],
+    ) -> Result<Cluster, String> {
+        validate_workspace_id(workspace_id)?;
+        validate_cluster_id(&cluster.id)?;
+        let trimmed_name = validate_cluster_name(&cluster.name)?;
+        if let Some(owner_ws) = cluster.local_workspace_id.as_deref() {
+            validate_workspace_id(owner_ws)?;
+            if owner_ws != workspace_id {
+                return Err(format!(
+                    "O cluster local '{}' pertence ao workspace '{}' e não pode ser salvo como local em '{}'.",
+                    cluster.name, owner_ws, workspace_id
+                ));
+            }
+        }
+
+        let mut normalized = cluster.clone();
+        normalized.name = trimmed_name.to_owned();
+        let mut deduped_paths = Vec::new();
+        for path in &cluster.project_paths {
+            let clean = normalize_project_ref_path(path);
+            if !deduped_paths
+                .iter()
+                .any(|existing: &PathBuf| same_clean_path(existing, &clean))
+            {
+                deduped_paths.push(clean);
+            }
+        }
+        normalized.project_paths = deduped_paths;
+
+        let mut clusters = self.load_clusters()?;
+        strip_paths_from_other_workspace_clusters(
+            &mut clusters,
+            workspace_cluster_ids,
+            Some(workspace_id),
+            Some(&normalized.id),
+            &normalized.project_paths,
+        );
+        if let Some(existing) = clusters.iter_mut().find(|c| c.id == normalized.id) {
+            *existing = normalized.clone();
+        } else {
+            clusters.push(normalized.clone());
+        }
+        self.save_clusters(&clusters)?;
+
+        if normalized.is_local() {
+            self.detach_cluster_from_other_workspaces(&normalized.id, workspace_id);
+        }
+        Ok(normalized)
+    }
+
+    fn detach_cluster_from_other_workspaces(&self, cluster_id: &str, owner_workspace_id: &str) {
+        for summary in self.list_workspaces() {
+            if summary.id == owner_workspace_id {
+                continue;
+            }
+            if let Ok(mut manifest) = self.load_workspace(&summary.id)
+                && detach_cluster(&mut manifest, cluster_id)
+            {
+                let _ = self.save_workspace(&manifest);
+            }
+        }
+    }
+
+    pub fn delete_cluster(&self, cluster_id: &str) -> Result<bool, String> {
+        validate_cluster_id(cluster_id)?;
+        let mut clusters = self.load_clusters()?;
+        let before = clusters.len();
+        clusters.retain(|c| c.id != cluster_id);
+        let removed = clusters.len() != before;
+        if removed {
+            self.save_clusters(&clusters)?;
+        }
+        // Remove referências pendentes em todos os workspaces salvos.
+        for summary in self.list_workspaces() {
+            if let Ok(mut manifest) = self.load_workspace(&summary.id)
+                && detach_cluster(&mut manifest, cluster_id)
+            {
+                let _ = self.save_workspace(&manifest);
+            }
+        }
+        Ok(removed)
+    }
+
+    pub fn assign_project_to_cluster(
+        &self,
+        cluster_id: &str,
+        project_path: &Path,
+    ) -> Result<Cluster, String> {
+        validate_cluster_id(cluster_id)?;
+        let mut clusters = self.load_clusters()?;
+        let Some(cluster) = clusters.iter_mut().find(|c| c.id == cluster_id) else {
+            return Err(format!("Cluster '{cluster_id}' não encontrado."));
+        };
+        cluster.add_project_path(project_path);
+        let updated = cluster.clone();
+        self.save_clusters(&clusters)?;
+        Ok(updated)
+    }
+
+    pub fn remove_project_from_cluster(
+        &self,
+        cluster_id: &str,
+        project_path: &Path,
+    ) -> Result<Cluster, String> {
+        validate_cluster_id(cluster_id)?;
+        let mut clusters = self.load_clusters()?;
+        let Some(cluster) = clusters.iter_mut().find(|c| c.id == cluster_id) else {
+            return Err(format!("Cluster '{cluster_id}' não encontrado."));
+        };
+        cluster.remove_project_path(project_path);
+        let updated = cluster.clone();
+        self.save_clusters(&clusters)?;
+        Ok(updated)
+    }
+
+    /// Move um projeto entre clusters dentro do escopo informado (`scope_cluster_ids`),
+    /// removendo-o dos outros clusters do escopo e adicionando ao `target_cluster_id` (se `Some`).
+    pub fn move_project_to_cluster(
+        &self,
+        project_path: &Path,
+        target_cluster_id: Option<&str>,
+        scope_cluster_ids: &[String],
+    ) -> Result<Vec<Cluster>, String> {
+        if let Some(target) = target_cluster_id {
+            validate_cluster_id(target)?;
+        }
+        let mut clusters = self.load_clusters()?;
+        if let Some(target) = target_cluster_id
+            && !clusters.iter().any(|c| c.id == target)
+        {
+            return Err(format!("Cluster '{target}' não encontrado."));
+        }
+        for cluster in &mut clusters {
+            let in_scope = scope_cluster_ids.is_empty()
+                || scope_cluster_ids.iter().any(|id| id == &cluster.id);
+            if in_scope && target_cluster_id != Some(cluster.id.as_str()) {
+                cluster.remove_project_path(project_path);
+            }
+            if target_cluster_id == Some(cluster.id.as_str()) {
+                cluster.add_project_path(project_path);
+            }
+        }
+        self.save_clusters(&clusters)?;
+        Ok(clusters)
     }
 
     /// Remove exclusivamente os metadados do workspace sob `<root>/workspaces/<id>`.
@@ -507,6 +1078,15 @@ impl WorkspaceStore {
                 .cloned();
         }
         self.save_state(&state)?;
+
+        // Remove clusters locais que pertenciam exclusivamente ao workspace excluído.
+        if let Ok(mut clusters) = self.load_clusters() {
+            let before = clusters.len();
+            clusters.retain(|c| c.local_workspace_id.as_deref() != Some(id));
+            if clusters.len() != before {
+                let _ = self.save_clusters(&clusters);
+            }
+        }
         Ok(())
     }
 
@@ -720,8 +1300,8 @@ impl WorkspaceStore {
     }
 
     /// Empacota todos os projetos carregados do workspace em
-    /// `workspaces/<id>/jars/<id>.jar` com substituição atômica.
-    pub fn export_workspace_jar(
+    /// `workspaces/<id>/exports/<id>.zip` com substituição atômica.
+    pub fn export_workspace_zip(
         &self,
         manifest: &WorkspaceManifest,
         mounted: &MountedWorkspace,
@@ -737,14 +1317,11 @@ impl WorkspaceStore {
         let loaded: Vec<(&WorkspaceProjectRef, &FileNode)> = mounted.loaded_projects().collect();
         if loaded.is_empty() {
             return Err(
-                "Não há projetos carregados no workspace para exportar como JAR.".to_owned(),
+                "Não há projetos carregados no workspace para exportar como ZIP.".to_owned(),
             );
         }
 
-        let mut entries: Vec<(String, Vec<u8>)> = vec![(
-            "META-INF/MANIFEST.MF".to_owned(),
-            b"Manifest-Version: 1.0\r\nCreated-By: Black Hole IDE\r\n\r\n".to_vec(),
-        )];
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
         let mut used_prefixes: HashSet<String> = HashSet::new();
 
         for (reference, root) in loaded {
@@ -770,29 +1347,29 @@ impl WorkspaceStore {
             collect_dir_for_archive(&root.path, &prefix, &mut entries)?;
         }
 
-        let jars_dir = self.workspace_jars_dir(&manifest.id)?;
+        let exports_dir = self.workspace_exports_dir(&manifest.id)?;
         ensure_safe_dir(&self.root)?;
         ensure_safe_dir(&self.workspaces_dir())?;
         ensure_safe_dir(&self.workspace_dir(&manifest.id)?)?;
-        ensure_safe_dir(&jars_dir)?;
+        ensure_safe_dir(&exports_dir)?;
 
-        let jar_path = self.workspace_artifact_jar_path(manifest)?;
-        ensure_not_link_or_dir(&jar_path)?;
+        let zip_path = self.workspace_artifact_zip_path(manifest)?;
+        ensure_not_link_or_dir(&zip_path)?;
 
-        let staged = StagedFile::create_empty(&jar_path)?;
+        let staged = StagedFile::create_empty(&zip_path)?;
         write_zip_file(&staged.path, &entries).map_err(|error| {
             format!(
-                "Não foi possível gravar o JAR do workspace em {}: {error}.",
-                jar_path.display()
+                "Não foi possível gravar o ZIP do workspace em {}: {error}.",
+                zip_path.display()
             )
         })?;
-        fs::rename(&staged.path, &jar_path).map_err(|error| {
+        fs::rename(&staged.path, &zip_path).map_err(|error| {
             format!(
-                "Não foi possível publicar o JAR do workspace em {}: {error}.",
-                jar_path.display()
+                "Não foi possível publicar o ZIP do workspace em {}: {error}.",
+                zip_path.display()
             )
         })?;
-        Ok(jar_path)
+        Ok(zip_path)
     }
 
     fn allocate_unique_id(&self, name: &str) -> Result<String, String> {
@@ -918,6 +1495,107 @@ pub fn slugify_workspace_id(name: &str) -> String {
     }
 }
 
+/// Valida um identificador de projeto dentro de um workspace.
+pub fn validate_project_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("O identificador do projeto não pode estar vazio.".to_owned());
+    }
+    if trimmed != id {
+        return Err(format!(
+            "O identificador do projeto não pode ter espaços nas extremidades: '{id}'."
+        ));
+    }
+    if id.len() > MAX_WORKSPACE_ID_LEN {
+        return Err(format!(
+            "O identificador do projeto excede {MAX_WORKSPACE_ID_LEN} bytes."
+        ));
+    }
+    for ch in id.chars() {
+        if ch == '\0'
+            || ch.is_control()
+            || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        {
+            return Err(format!(
+                "Identificador de projeto contém caractere proibido: '{id}'."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Valida um identificador global de cluster.
+pub fn validate_cluster_id(id: &str) -> Result<(), String> {
+    validate_workspace_id(id).map_err(|err| err.replace("workspace", "cluster"))
+}
+
+/// Valida um nome de cluster.
+pub fn validate_cluster_name(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("O nome do cluster não pode estar vazio.".to_owned());
+    }
+    if trimmed.contains('\0') {
+        return Err("O nome do cluster contém caractere NUL inválido.".to_owned());
+    }
+    Ok(trimmed)
+}
+
+/// Gera o identificador padrão de um projeto a partir do nome da pasta.
+pub fn default_project_id(path: &Path) -> String {
+    let raw = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let slug = slugify_workspace_id(&raw);
+    if slug == "workspace" {
+        "projeto".to_owned()
+    } else {
+        slug
+    }
+}
+
+fn allocate_unique_project_id(existing: &[WorkspaceProjectRef], path: &Path) -> String {
+    let base = default_project_id(path);
+    if !existing.iter().any(|p| p.id == base) {
+        return base;
+    }
+    for suffix in 2..10_000u32 {
+        let candidate = format!("{base}-{suffix}");
+        if !existing.iter().any(|p| p.id == candidate) {
+            return candidate;
+        }
+    }
+    format!("{base}-extra")
+}
+
+fn allocate_unique_cluster_id(name: &str, existing: &[Cluster]) -> Result<String, String> {
+    let raw = slugify_workspace_id(name);
+    let base = if raw == "workspace" {
+        "cluster".to_owned()
+    } else {
+        raw
+    };
+    if !existing.iter().any(|c| c.id == base) {
+        validate_cluster_id(&base)?;
+        return Ok(base);
+    }
+    for suffix in 2..10_000u32 {
+        let candidate = format!("{base}-{suffix}");
+        if !existing.iter().any(|c| c.id == candidate) {
+            validate_cluster_id(&candidate)?;
+            return Ok(candidate);
+        }
+    }
+    Err("Não foi possível alocar um identificador único para o cluster.".to_owned())
+}
+
+fn normalize_project_ref_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path)
+        .map(|p| strip_verbatim_prefix(&p))
+        .unwrap_or_else(|_| strip_verbatim_prefix(path))
+}
+
 /// Adiciona uma pasta de projeto existente ao manifesto do workspace, convertendo para
 /// caminho absoluto e deduplicando via `crate::documents::same_file_path`.
 /// Retorna `Ok(true)` quando adicionado e `Ok(false)` se já fazia parte do workspace.
@@ -930,13 +1608,337 @@ pub fn add_project(manifest: &mut WorkspaceManifest, path: &Path) -> Result<bool
     {
         return Ok(false);
     }
+    let project_id = allocate_unique_project_id(&manifest.projects, &canonical);
     manifest.projects.push(WorkspaceProjectRef {
+        id: project_id,
         path: canonical,
         label: None,
         jdk_home: None,
     });
     manifest.updated_at_epoch_secs = current_epoch_secs();
     Ok(true)
+}
+
+/// Renomeia o rótulo de exibição de um projeto no manifesto do workspace.
+/// Passar `None` ou string vazia limpa o rótulo e volta a usar o nome da pasta.
+pub fn rename_project(
+    manifest: &mut WorkspaceManifest,
+    path: &Path,
+    new_label: Option<&str>,
+) -> Result<(), String> {
+    let Some(project) = manifest
+        .projects
+        .iter_mut()
+        .find(|existing| same_clean_path(&existing.path, path))
+    else {
+        return Err(format!(
+            "Projeto não encontrado no workspace: {}.",
+            path.display()
+        ));
+    };
+    let normalized_label = match new_label.map(str::trim) {
+        Some(trimmed) if !trimmed.is_empty() => {
+            if trimmed.contains('\0') {
+                return Err("O nome do projeto contém caractere NUL inválido.".to_owned());
+            }
+            Some(trimmed.to_owned())
+        }
+        _ => None,
+    };
+    project.label = normalized_label;
+    manifest.updated_at_epoch_secs = current_epoch_secs();
+    Ok(())
+}
+
+/// Atualiza o identificador (`id`) e o rótulo de exibição (`label`) de um projeto no manifesto.
+pub fn update_project_identity(
+    manifest: &mut WorkspaceManifest,
+    path: &Path,
+    new_id: &str,
+    new_label: Option<&str>,
+) -> Result<(), String> {
+    let trimmed_id = new_id.trim();
+    validate_project_id(trimmed_id)?;
+    let Some(target_idx) = manifest
+        .projects
+        .iter()
+        .position(|existing| same_clean_path(&existing.path, path))
+    else {
+        return Err(format!(
+            "Projeto não encontrado no workspace: {}.",
+            path.display()
+        ));
+    };
+    if manifest
+        .projects
+        .iter()
+        .enumerate()
+        .any(|(idx, existing)| idx != target_idx && existing.id == trimmed_id)
+    {
+        return Err(format!(
+            "Já existe outro projeto com o identificador '{trimmed_id}' neste workspace."
+        ));
+    }
+    let normalized_label = match new_label.map(str::trim) {
+        Some(trimmed) if !trimmed.is_empty() => {
+            if trimmed.contains('\0') {
+                return Err("O nome do projeto contém caractere NUL inválido.".to_owned());
+            }
+            Some(trimmed.to_owned())
+        }
+        _ => None,
+    };
+    manifest.projects[target_idx].id = trimmed_id.to_owned();
+    manifest.projects[target_idx].label = normalized_label;
+    manifest.updated_at_epoch_secs = current_epoch_secs();
+    Ok(())
+}
+
+/// Vincula um cluster global (por `id`) ao manifesto do workspace.
+/// Retorna `Ok(true)` se adicionado, `Ok(false)` se já estava vinculado.
+pub fn attach_cluster(manifest: &mut WorkspaceManifest, cluster_id: &str) -> Result<bool, String> {
+    validate_cluster_id(cluster_id)?;
+    if manifest.cluster_ids.iter().any(|id| id == cluster_id) {
+        return Ok(false);
+    }
+    manifest.cluster_ids.push(cluster_id.to_owned());
+    manifest.updated_at_epoch_secs = current_epoch_secs();
+    Ok(true)
+}
+
+/// Desvincula um cluster global do manifesto do workspace (sem apagar o cluster global nem arquivos em disco).
+pub fn detach_cluster(manifest: &mut WorkspaceManifest, cluster_id: &str) -> bool {
+    let before = manifest.cluster_ids.len();
+    manifest.cluster_ids.retain(|id| id != cluster_id);
+    let removed = manifest.cluster_ids.len() != before;
+    if removed {
+        manifest.updated_at_epoch_secs = current_epoch_secs();
+    }
+    removed
+}
+
+/// Importa um cluster para o workspace: vincula seu `id` em `cluster_ids` e
+/// adiciona ao workspace todas as pastas de projetos válidas pertencentes ao cluster.
+/// Rejeita clusters locais pertencentes a outro workspace.
+/// Retorna a quantidade de projetos novos adicionados ao workspace.
+pub fn import_cluster_into_workspace(
+    manifest: &mut WorkspaceManifest,
+    cluster: &Cluster,
+) -> Result<usize, String> {
+    if cluster.is_local() && cluster.local_workspace_id.as_deref() != Some(manifest.id.as_str()) {
+        return Err(format!(
+            "O cluster local '{}' pertence a outro workspace e não pode ser importado.",
+            cluster.name
+        ));
+    }
+    attach_cluster(manifest, &cluster.id)?;
+    let mut added = 0;
+    for path in &cluster.project_paths {
+        if let Ok(true) = add_project(manifest, path) {
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// Retorna o conjunto de caminhos normalizados de projetos que já pertencem a OUTROS
+/// clusters vinculados ao workspace (excluindo `editing_cluster_id`, quando em edição).
+pub fn occupied_project_paths_in_other_clusters(
+    clusters: &[Cluster],
+    workspace_cluster_ids: &[String],
+    editing_cluster_id: Option<&str>,
+) -> HashSet<PathBuf> {
+    let mut occupied = HashSet::new();
+    for cluster in clusters {
+        if editing_cluster_id == Some(cluster.id.as_str()) {
+            continue;
+        }
+        if !workspace_cluster_ids.iter().any(|id| id == &cluster.id) {
+            continue;
+        }
+        for path in &cluster.project_paths {
+            occupied.insert(normalize_project_ref_path(path));
+        }
+    }
+    occupied
+}
+
+/// Retorna `true` se `project_path` já pertence a algum outro cluster vinculado ao workspace
+/// (ignorando `editing_cluster_id`), usando comparação segura/case-insensitive no Windows.
+pub fn is_project_in_other_cluster(
+    clusters: &[Cluster],
+    workspace_cluster_ids: &[String],
+    editing_cluster_id: Option<&str>,
+    project_path: &Path,
+) -> bool {
+    clusters.iter().any(|cluster| {
+        editing_cluster_id != Some(cluster.id.as_str())
+            && workspace_cluster_ids.iter().any(|id| id == &cluster.id)
+            && cluster.contains_project(project_path)
+    })
+}
+
+fn strip_paths_from_other_workspace_clusters(
+    clusters: &mut [Cluster],
+    workspace_cluster_ids: &[String],
+    workspace_id: Option<&str>,
+    current_cluster_id: Option<&str>,
+    paths_to_claim: &[PathBuf],
+) {
+    if paths_to_claim.is_empty() {
+        return;
+    }
+    for cluster in clusters {
+        if current_cluster_id == Some(cluster.id.as_str()) {
+            continue;
+        }
+        let in_workspace = workspace_cluster_ids.iter().any(|id| id == &cluster.id)
+            || workspace_id
+                .is_some_and(|ws_id| cluster.local_workspace_id.as_deref() == Some(ws_id));
+        if !in_workspace {
+            continue;
+        }
+        for path in paths_to_claim {
+            cluster.remove_project_path(path);
+        }
+    }
+}
+
+/// Escaneia uma pasta selecionada pelo usuário e retorna os projetos/subpastas encontrados
+/// para seleção em checkboxes no Assistente de Novo Workspace e no Editor de Workspace.
+pub fn discover_projects_in_folder(dir: &Path) -> Result<Vec<DiscoveredProject>, String> {
+    let canonical = normalize_existing_dir(dir)?;
+    let entries = fs::read_dir(&canonical).map_err(|error| {
+        format!(
+            "Não foi possível listar a pasta {}: {error}.",
+            canonical.display()
+        )
+    })?;
+
+    let mut child_dirs: Vec<(PathBuf, String)> = Vec::new();
+    let mut has_direct_java = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link_or_reparse(&meta) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if meta.is_file() {
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("java"))
+            {
+                has_direct_java = true;
+            }
+            continue;
+        }
+        if !meta.is_dir() {
+            continue;
+        }
+        if name.starts_with('.') || is_ignored_discovery_dir(&name) {
+            continue;
+        }
+        let clean = fs::canonicalize(&path)
+            .map(|p| strip_verbatim_prefix(&p))
+            .unwrap_or(path);
+        child_dirs.push((clean, name));
+    }
+
+    let root_build_kind = detect_build_marker(&canonical);
+    let only_internal_project_dirs = !child_dirs.is_empty()
+        && child_dirs.iter().all(|(_, name)| {
+            matches!(
+                name.to_ascii_lowercase().as_str(),
+                "src" | "resources" | "lib" | "libs" | "docs" | "test" | "tests"
+            )
+        });
+
+    if root_build_kind.is_some()
+        || child_dirs.is_empty()
+        || (only_internal_project_dirs && (has_direct_java || canonical.join("src").is_dir()))
+    {
+        let root_name = canonical
+            .file_name()
+            .unwrap_or(canonical.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let kind_label = detect_project_kind(&canonical);
+        return Ok(vec![DiscoveredProject {
+            path: canonical.clone(),
+            name: root_name,
+            kind_label,
+            source_folder: canonical,
+        }]);
+    }
+
+    child_dirs.sort_by(|a, b| {
+        a.1.to_lowercase()
+            .cmp(&b.1.to_lowercase())
+            .then(a.0.cmp(&b.0))
+    });
+    let discovered = child_dirs
+        .into_iter()
+        .map(|(path, name)| {
+            let kind_label = detect_project_kind(&path);
+            DiscoveredProject {
+                path,
+                name,
+                kind_label,
+                source_folder: canonical.clone(),
+            }
+        })
+        .collect();
+    Ok(discovered)
+}
+
+fn is_ignored_discovery_dir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "target" | "node_modules" | "build" | "out" | "bin" | "dist" | "__pycache__"
+    )
+}
+
+fn detect_build_marker(dir: &Path) -> Option<String> {
+    if dir.join("pom.xml").is_file() {
+        return Some("Maven".to_owned());
+    }
+    if dir.join("build.gradle").is_file() || dir.join("build.gradle.kts").is_file() {
+        return Some("Gradle".to_owned());
+    }
+    if dir.join("Cargo.toml").is_file() {
+        return Some("Rust".to_owned());
+    }
+    if dir.join("package.json").is_file() {
+        return Some("Node".to_owned());
+    }
+    None
+}
+
+fn detect_project_kind(dir: &Path) -> Option<String> {
+    if let Some(marker) = detect_build_marker(dir) {
+        return Some(marker);
+    }
+    if dir.join("src").is_dir() {
+        return Some("Java".to_owned());
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("java"))
+            {
+                return Some("Java".to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// Remove apenas a referência do projeto do manifesto, sem tocar nos arquivos em disco.
@@ -1050,6 +2052,14 @@ fn validate_manifest(manifest: &WorkspaceManifest) -> Result<(), String> {
     }
     validate_workspace_id(&manifest.id)?;
     validate_workspace_name(&manifest.name)?;
+    for cluster_id in &manifest.cluster_ids {
+        validate_cluster_id(cluster_id)?;
+    }
+    for project in &manifest.projects {
+        if !project.id.is_empty() {
+            validate_project_id(&project.id)?;
+        }
+    }
     if !manifest.settings.font_size.is_finite() || manifest.settings.font_size <= 0.0 {
         return Err(format!(
             "Tamanho de fonte inválido no workspace: {}.",
@@ -1578,9 +2588,22 @@ fn serialize_manifest(manifest: &WorkspaceManifest) -> Result<String, String> {
             escape_value(path_to_utf8(open_file)?)
         ));
     }
+    if let Some(split_layout) = s.split_layout.as_deref() {
+        out.push_str(&format!(
+            "setting.split_layout={}\n",
+            escape_value(split_layout)
+        ));
+    }
+
+    for cluster_id in &manifest.cluster_ids {
+        out.push_str(&format!("cluster_id={}\n", escape_value(cluster_id)));
+    }
 
     for project in &manifest.projects {
         out.push_str("project.start\n");
+        if !project.id.is_empty() {
+            out.push_str(&format!("project.id={}\n", escape_value(&project.id)));
+        }
         out.push_str(&format!(
             "project.path={}\n",
             escape_value(path_to_utf8(&project.path)?)
@@ -1602,6 +2625,7 @@ fn serialize_manifest(manifest: &WorkspaceManifest) -> Result<String, String> {
 
 #[derive(Default)]
 struct PendingProject {
+    id: Option<String>,
     path: Option<PathBuf>,
     label: Option<String>,
     jdk_home: Option<PathBuf>,
@@ -1615,6 +2639,8 @@ fn deserialize_manifest(input: &str) -> Result<WorkspaceManifest, String> {
     let mut updated_at_epoch_secs: u64 = 0;
     let mut settings = WorkspaceSettings::default();
     let mut projects: Vec<WorkspaceProjectRef> = Vec::new();
+    let mut cluster_ids: Vec<String> = Vec::new();
+    let mut seen_clusters: HashSet<String> = HashSet::new();
     let mut current_project: Option<PendingProject> = None;
 
     for (line_idx, raw_line) in input.lines().enumerate() {
@@ -1645,7 +2671,12 @@ fn deserialize_manifest(input: &str) -> Result<WorkspaceManifest, String> {
                     line_idx + 1
                 )
             })?;
+            let proj_id = match pending.id {
+                Some(explicit) => explicit,
+                None => allocate_unique_project_id(&projects, &path),
+            };
             projects.push(WorkspaceProjectRef {
+                id: proj_id,
                 path,
                 label: pending.label,
                 jdk_home: pending.jdk_home,
@@ -1662,6 +2693,11 @@ fn deserialize_manifest(input: &str) -> Result<WorkspaceManifest, String> {
 
         if let Some(pending) = current_project.as_mut() {
             match key {
+                "project.id" => {
+                    let decoded = unescape_value(value)?;
+                    validate_project_id(&decoded)?;
+                    pending.id = Some(decoded);
+                }
                 "project.path" => {
                     let decoded = decode_path_value(value, "project.path")?;
                     pending.path = Some(decoded);
@@ -1714,6 +2750,13 @@ fn deserialize_manifest(input: &str) -> Result<WorkspaceManifest, String> {
                     format!("updated_at_epoch_secs inválido em workspace.dat: '{value}'.")
                 })?;
             }
+            "cluster_id" => {
+                let decoded = unescape_value(value)?;
+                validate_cluster_id(&decoded)?;
+                if seen_clusters.insert(decoded.clone()) {
+                    cluster_ids.push(decoded);
+                }
+            }
             "setting.auto_save_run" => {
                 settings.auto_save_run = parse_bool(value, "setting.auto_save_run")?;
             }
@@ -1748,6 +2791,17 @@ fn deserialize_manifest(input: &str) -> Result<WorkspaceManifest, String> {
                     .open_files
                     .push(decode_path_value(value, "setting.open_file")?);
             }
+            "setting.split_layout" => {
+                let decoded = unescape_value(value)?;
+                if decoded.contains('\0') {
+                    return Err("setting.split_layout contém byte NUL inválido.".to_owned());
+                }
+                settings.split_layout = if decoded.trim().is_empty() {
+                    None
+                } else {
+                    Some(decoded)
+                };
+            }
             _ => {
                 return Err(format!(
                     "Chave desconhecida em workspace.dat (linha {}): '{key}'.",
@@ -1779,10 +2833,224 @@ fn deserialize_manifest(input: &str) -> Result<WorkspaceManifest, String> {
         created_at_epoch_secs,
         updated_at_epoch_secs,
         projects,
+        cluster_ids,
         settings,
     };
     validate_manifest(&manifest)?;
     Ok(manifest)
+}
+
+fn format_rgba(rgba: [u8; 4]) -> String {
+    format!("{},{},{},{}", rgba[0], rgba[1], rgba[2], rgba[3])
+}
+
+fn parse_rgba(value: &str, field: &str) -> Result<[u8; 4], String> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 4 {
+        return Err(format!(
+            "Cor RGBA inválida em '{field}': esperado 'r,g,b,a', encontrado '{value}'."
+        ));
+    }
+    let mut out = [0u8; 4];
+    for (idx, part) in parts.iter().enumerate() {
+        out[idx] = part
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| format!("Componente de cor inválido em '{field}': '{value}'."))?;
+    }
+    Ok(out)
+}
+
+fn serialize_clusters(clusters: &[Cluster]) -> Result<String, String> {
+    let mut out = String::new();
+    out.push_str(&format!("schema_version={SCHEMA_VERSION}\n"));
+    for cluster in clusters {
+        out.push_str("cluster.start\n");
+        out.push_str(&format!("cluster.id={}\n", escape_value(&cluster.id)));
+        out.push_str(&format!("cluster.name={}\n", escape_value(&cluster.name)));
+        out.push_str(&format!(
+            "cluster.bg_color={}\n",
+            format_rgba(cluster.bg_color)
+        ));
+        out.push_str(&format!(
+            "cluster.accent_color={}\n",
+            format_rgba(cluster.accent_color)
+        ));
+        if let Some(preset_id) = cluster.preset_id.as_deref() {
+            out.push_str(&format!("cluster.preset_id={}\n", escape_value(preset_id)));
+        }
+        if let Some(local_ws_id) = cluster.local_workspace_id.as_deref() {
+            out.push_str(&format!(
+                "cluster.local_workspace_id={}\n",
+                escape_value(local_ws_id)
+            ));
+        }
+        for path in &cluster.project_paths {
+            out.push_str(&format!(
+                "cluster.project_path={}\n",
+                escape_value(path_to_utf8(path)?)
+            ));
+        }
+        out.push_str("cluster.end\n");
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
+struct PendingCluster {
+    id: Option<String>,
+    name: Option<String>,
+    bg_color: Option<[u8; 4]>,
+    accent_color: Option<[u8; 4]>,
+    preset_id: Option<String>,
+    local_workspace_id: Option<String>,
+    project_paths: Vec<PathBuf>,
+}
+
+fn deserialize_clusters(input: &str) -> Result<Vec<Cluster>, String> {
+    let mut schema_version: Option<u32> = None;
+    let mut clusters: Vec<Cluster> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut current: Option<PendingCluster> = None;
+    let (default_bg, default_accent) = default_cluster_colors();
+
+    for (line_idx, raw_line) in input.lines().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "cluster.start" {
+            if current.is_some() {
+                return Err(format!(
+                    "Bloco 'cluster.start' aninhado sem 'cluster.end' (linha {}).",
+                    line_idx + 1
+                ));
+            }
+            current = Some(PendingCluster::default());
+            continue;
+        }
+        if line == "cluster.end" {
+            let pending = current.take().ok_or_else(|| {
+                format!(
+                    "'cluster.end' encontrado sem 'cluster.start' (linha {}).",
+                    line_idx + 1
+                )
+            })?;
+            let id = pending.id.ok_or_else(|| {
+                format!(
+                    "Bloco de cluster sem 'cluster.id' (linha {}).",
+                    line_idx + 1
+                )
+            })?;
+            let name = pending.name.ok_or_else(|| {
+                format!(
+                    "Bloco de cluster sem 'cluster.name' (linha {}).",
+                    line_idx + 1
+                )
+            })?;
+            validate_cluster_id(&id)?;
+            validate_cluster_name(&name)?;
+            if seen_ids.insert(id.clone()) {
+                clusters.push(Cluster {
+                    id,
+                    name,
+                    project_paths: pending.project_paths,
+                    bg_color: pending.bg_color.unwrap_or(default_bg),
+                    accent_color: pending.accent_color.unwrap_or(default_accent),
+                    preset_id: pending.preset_id,
+                    local_workspace_id: pending.local_workspace_id,
+                });
+            }
+            continue;
+        }
+
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!(
+                "Linha inválida em clusters.dat (linha {}): esperado 'chave=valor'.",
+                line_idx + 1
+            ));
+        };
+
+        if let Some(pending) = current.as_mut() {
+            match key {
+                "cluster.id" => {
+                    let decoded = unescape_value(value)?;
+                    validate_cluster_id(&decoded)?;
+                    pending.id = Some(decoded);
+                }
+                "cluster.name" => {
+                    let decoded = unescape_value(value)?;
+                    validate_cluster_name(&decoded)?;
+                    pending.name = Some(decoded);
+                }
+                "cluster.bg_color" => {
+                    pending.bg_color = Some(parse_rgba(value, "cluster.bg_color")?);
+                }
+                "cluster.accent_color" => {
+                    pending.accent_color = Some(parse_rgba(value, "cluster.accent_color")?);
+                }
+                "cluster.preset_id" => {
+                    let decoded = unescape_value(value)?;
+                    if !decoded.trim().is_empty() {
+                        pending.preset_id = Some(decoded);
+                    }
+                }
+                "cluster.local_workspace_id" => {
+                    let decoded = unescape_value(value)?;
+                    if !decoded.trim().is_empty() {
+                        validate_workspace_id(&decoded)?;
+                        pending.local_workspace_id = Some(decoded);
+                    }
+                }
+                "cluster.project_path" => {
+                    let decoded = decode_path_value(value, "cluster.project_path")?;
+                    if !pending
+                        .project_paths
+                        .iter()
+                        .any(|existing| same_clean_path(existing, &decoded))
+                    {
+                        pending.project_paths.push(decoded);
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "Chave inesperada dentro de bloco de cluster (linha {}): '{key}'.",
+                        line_idx + 1
+                    ));
+                }
+            }
+            continue;
+        }
+
+        match key {
+            "schema_version" => {
+                let parsed = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("schema_version inválido em clusters.dat: '{value}'."))?;
+                schema_version = Some(parsed);
+            }
+            _ => {
+                return Err(format!(
+                    "Chave desconhecida em clusters.dat (linha {}): '{key}'.",
+                    line_idx + 1
+                ));
+            }
+        }
+    }
+
+    if current.is_some() {
+        return Err("Bloco 'cluster.start' não foi encerrado com 'cluster.end'.".to_owned());
+    }
+
+    let version = schema_version
+        .ok_or_else(|| "Campo obrigatório 'schema_version' ausente em clusters.dat.".to_owned())?;
+    if version != SCHEMA_VERSION {
+        return Err(format!(
+            "Versão de schema não suportada em clusters.dat: {version} (esperado {SCHEMA_VERSION})."
+        ));
+    }
+
+    Ok(clusters)
 }
 
 fn decode_path_value(raw: &str, field: &str) -> Result<PathBuf, String> {
@@ -2075,6 +3343,7 @@ mod tests {
             show_sample_demo: true,
             open_files: vec![file_a.clone(), file_b.clone()],
             active_file: Some(file_b.clone()),
+            split_layout: Some("H:250:(C|E*:1:0,1)".to_owned()),
         };
 
         store.save_workspace(&manifest).unwrap();
@@ -2296,7 +3565,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_libs_import_list_remove_and_workspace_jar_export() {
+    fn workspace_libs_import_list_remove_and_workspace_zip_export() {
         let root = temp_fixture("libs-and-jar");
         let store = WorkspaceStore::new(root.join("store"));
 
@@ -2348,29 +3617,29 @@ mod tests {
         assert_eq!(listed_after.len(), 1);
         assert_eq!(listed_after[0].file_name().unwrap(), "AlphaLib.JAR");
 
-        // Exportação do JAR do workspace em workspaces/<id>/jars/<id>.jar.
+        // Exportação do ZIP do workspace em workspaces/<id>/exports/<id>.zip.
         let mounted = mount_workspace(&manifest);
-        let jar_path = store.export_workspace_jar(&manifest, &mounted).unwrap();
+        let zip_path = store.export_workspace_zip(&manifest, &mounted).unwrap();
         assert_eq!(
-            jar_path,
-            store.workspace_artifact_jar_path(&manifest).unwrap()
+            zip_path,
+            store.workspace_artifact_zip_path(&manifest).unwrap()
         );
-        assert_eq!(jar_path.file_name().unwrap(), "workspace-export.jar");
+        assert_eq!(zip_path.file_name().unwrap(), "workspace-export.zip");
 
-        let jar_bytes = fs::read(&jar_path).unwrap();
-        assert_eq!(&jar_bytes[0..4], &0x0403_4b50u32.to_le_bytes());
+        let zip_bytes = fs::read(&zip_path).unwrap();
+        assert_eq!(&zip_bytes[0..4], &0x0403_4b50u32.to_le_bytes());
         assert!(
-            jar_bytes
+            !zip_bytes
                 .windows(b"META-INF/MANIFEST.MF".len())
                 .any(|w| w == b"META-INF/MANIFEST.MF")
         );
         assert!(
-            jar_bytes
+            zip_bytes
                 .windows(b"app-core/src/Core.java".len())
                 .any(|w| w == b"app-core/src/Core.java")
         );
         assert!(
-            jar_bytes
+            zip_bytes
                 .windows(b"app-cli/src/Cli.java".len())
                 .any(|w| w == b"app-cli/src/Cli.java")
         );
@@ -2381,40 +3650,40 @@ mod tests {
             "public class Core { int v = 2; }",
         )
         .unwrap();
-        let jar_path_2 = store.export_workspace_jar(&manifest, &mounted).unwrap();
-        assert_eq!(jar_path_2, jar_path);
-        let jar_bytes_2 = fs::read(&jar_path_2).unwrap();
+        let zip_path_2 = store.export_workspace_zip(&manifest, &mounted).unwrap();
+        assert_eq!(zip_path_2, zip_path);
+        let zip_bytes_2 = fs::read(&zip_path_2).unwrap();
         assert!(
-            jar_bytes_2
+            zip_bytes_2
                 .windows(b"int v = 2;".len())
                 .any(|w| w == b"int v = 2;")
         );
-        let jars_dir_entries: Vec<_> =
-            fs::read_dir(store.workspace_jars_dir(&manifest.id).unwrap())
+        let exports_dir_entries: Vec<_> =
+            fs::read_dir(store.workspace_exports_dir(&manifest.id).unwrap())
                 .unwrap()
                 .collect();
-        assert_eq!(jars_dir_entries.len(), 1);
+        assert_eq!(exports_dir_entries.len(), 1);
 
         // Exportar com um projeto ausente ainda empacota os carregados.
         fs::remove_dir_all(&proj_b).unwrap();
         let partial_mounted = mount_workspace(&manifest);
         assert_eq!(partial_mounted.loaded_count(), 1);
         assert_eq!(partial_mounted.missing_count(), 1);
-        let partial_jar = store
-            .export_workspace_jar(&manifest, &partial_mounted)
+        let partial_zip = store
+            .export_workspace_zip(&manifest, &partial_mounted)
             .unwrap();
-        assert_eq!(partial_jar, jar_path);
+        assert_eq!(partial_zip, zip_path);
 
-        // Se todos os projetos estiverem ausentes, export falha e preserva o JAR anterior.
+        // Se todos os projetos estiverem ausentes, export falha e preserva o ZIP anterior.
         fs::remove_dir_all(&proj_a).unwrap();
         let empty_mounted = mount_workspace(&manifest);
         assert_eq!(empty_mounted.loaded_count(), 0);
         assert!(
             store
-                .export_workspace_jar(&manifest, &empty_mounted)
+                .export_workspace_zip(&manifest, &empty_mounted)
                 .is_err()
         );
-        assert!(jar_path.is_file());
+        assert!(zip_path.is_file());
     }
 
     #[test]
@@ -2487,5 +3756,321 @@ mod tests {
         let _ = fs::remove_dir(&junction_proj);
         let _ = fs::remove_dir(&junction_jar);
         assert!(real_dir.join("secret.jar").is_file());
+    }
+
+    #[test]
+    fn global_clusters_crud_colors_workspace_import_and_cleanup() {
+        let root = temp_fixture("global-clusters");
+        let store = WorkspaceStore::new(root.join("store"));
+
+        let proj_ex1 = root.join("exercicios-1");
+        let proj_ex2 = root.join("exercicios-2");
+        fs::create_dir_all(&proj_ex1).unwrap();
+        fs::create_dir_all(&proj_ex2).unwrap();
+
+        let preset = find_cluster_preset("cosmic-violet").unwrap();
+        let created = store
+            .create_cluster(
+                "Exercícios Faculdade",
+                preset.bg_color,
+                preset.accent_color,
+                Some(preset.id.to_owned()),
+                vec![proj_ex1.clone()],
+            )
+            .unwrap();
+        assert_eq!(created.id, "exercicios-faculdade");
+        assert_eq!(created.bg_color, preset.bg_color);
+        assert_eq!(created.accent_color, preset.accent_color);
+        assert_eq!(created.preset_id.as_deref(), Some("cosmic-violet"));
+        assert!(created.contains_project(&proj_ex1));
+
+        // Atualiza cores customizadas e adiciona segundo projeto
+        let mut custom = created.clone();
+        custom.preset_id = None;
+        custom.bg_color = [12, 34, 56, 210];
+        custom.accent_color = [200, 120, 255, 255];
+        custom.add_project_path(&proj_ex2);
+        store.save_cluster(&custom).unwrap();
+
+        let reloaded = store.list_clusters();
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].bg_color, [12, 34, 56, 210]);
+        assert_eq!(reloaded[0].accent_color, [200, 120, 255, 255]);
+        assert_eq!(reloaded[0].project_paths.len(), 2);
+
+        // Importa cluster global em um workspace novo -> traz cluster_id + projetos
+        let mut ws = store.create_workspace("SPTech").unwrap();
+        let added_count = import_cluster_into_workspace(&mut ws, &reloaded[0]).unwrap();
+        assert_eq!(added_count, 2);
+        assert_eq!(ws.cluster_ids, vec!["exercicios-faculdade"]);
+        assert_eq!(ws.projects.len(), 2);
+        store.save_workspace(&ws).unwrap();
+
+        let summaries = store.list_workspaces();
+        assert_eq!(summaries[0].cluster_count, 1);
+
+        let ws_reloaded = store.load_workspace(&ws.id).unwrap();
+        assert_eq!(ws_reloaded.cluster_ids, vec!["exercicios-faculdade"]);
+
+        // Mover projeto para outro cluster dentro do escopo
+        let (bg2, acc2) = default_cluster_colors();
+        let aulas = store
+            .create_cluster(
+                "Aulas Faculdade",
+                bg2,
+                acc2,
+                Some("nebula-cyan".into()),
+                vec![],
+            )
+            .unwrap();
+        let scope = vec![created.id.clone(), aulas.id.clone()];
+        let after_move = store
+            .move_project_to_cluster(&proj_ex2, Some(&aulas.id), &scope)
+            .unwrap();
+        let c1 = after_move.iter().find(|c| c.id == created.id).unwrap();
+        let c2 = after_move.iter().find(|c| c.id == aulas.id).unwrap();
+        assert!(!c1.contains_project(&proj_ex2));
+        assert!(c2.contains_project(&proj_ex2));
+
+        // Excluir cluster global remove também o cluster_id do workspace salvo
+        assert!(store.delete_cluster(&created.id).unwrap());
+        let ws_after_delete = store.load_workspace(&ws.id).unwrap();
+        assert!(ws_after_delete.cluster_ids.is_empty());
+        assert_eq!(ws_after_delete.projects.len(), 2);
+    }
+
+    #[test]
+    fn workspace_and_project_identity_editing_and_legacy_deserialization() {
+        let root = temp_fixture("identity-edit");
+        let store = WorkspaceStore::new(root.join("store"));
+        let proj_a = root.join("proj-a");
+        let proj_b = root.join("proj-b");
+        fs::create_dir_all(&proj_a).unwrap();
+        fs::create_dir_all(&proj_b).unwrap();
+
+        let mut ws = store.create_workspace("Antigo").unwrap();
+        let old_id = ws.id.clone();
+        add_project(&mut ws, &proj_a).unwrap();
+        add_project(&mut ws, &proj_b).unwrap();
+        assert_eq!(ws.projects[0].id, "proj-a");
+        assert_eq!(ws.projects[1].id, "proj-b");
+
+        // Editar ID e nome do projeto + rejeitar duplicado
+        update_project_identity(&mut ws, &proj_a, "core-api", Some("API Principal")).unwrap();
+        assert_eq!(ws.projects[0].id, "core-api");
+        assert_eq!(ws.projects[0].display_name(), "API Principal");
+        assert!(update_project_identity(&mut ws, &proj_b, "core-api", None).is_err());
+        store.save_workspace(&ws).unwrap();
+
+        // Alterar ID e nome do workspace atualiza diretório e state.dat
+        let updated = store
+            .update_workspace_identity(&old_id, "sptech-2026", "SPTech 2026")
+            .unwrap();
+        assert_eq!(updated.id, "sptech-2026");
+        assert_eq!(updated.name, "SPTech 2026");
+        assert!(store.load_workspace(&old_id).is_err());
+        let reloaded = store.load_workspace("sptech-2026").unwrap();
+        assert_eq!(reloaded.projects[0].id, "core-api");
+        assert_eq!(reloaded.projects[0].display_name(), "API Principal");
+        let state = store.load_state().unwrap();
+        assert_eq!(state.last_workspace_id.as_deref(), Some("sptech-2026"));
+        assert!(
+            state
+                .recent_workspace_ids
+                .contains(&"sptech-2026".to_owned())
+        );
+        assert!(!state.recent_workspace_ids.contains(&old_id));
+
+        // Retrocompatibilidade: workspace.dat legado sem project.id nem cluster_id
+        let legacy = format!(
+            "schema_version=1\nid=legacy-ws\nname=Legado\ncreated_at_epoch_secs=1\nupdated_at_epoch_secs=1\nproject.start\nproject.path={}\nproject.end\n",
+            escape_value(path_to_utf8(&proj_a).unwrap())
+        );
+        let parsed = deserialize_manifest(&legacy).unwrap();
+        assert_eq!(parsed.projects.len(), 1);
+        assert_eq!(parsed.projects[0].id, "proj-a");
+        assert!(parsed.cluster_ids.is_empty());
+    }
+
+    #[test]
+    fn discover_projects_in_folder_handles_multi_project_and_single_project_dirs() {
+        let root = temp_fixture("discover-projects");
+        let parent = root.join("faculdade");
+        fs::create_dir_all(parent.join("aula-01/src")).unwrap();
+        fs::create_dir_all(parent.join("maven-api")).unwrap();
+        fs::write(parent.join("maven-api/pom.xml"), "<project/>").unwrap();
+        fs::create_dir_all(parent.join("gradle-lib")).unwrap();
+        fs::write(parent.join("gradle-lib/build.gradle.kts"), "").unwrap();
+        fs::create_dir_all(parent.join("notas-simples")).unwrap();
+        // Pastas ocultas e de build devem ser ignoradas
+        fs::create_dir_all(parent.join(".git")).unwrap();
+        fs::create_dir_all(parent.join("target")).unwrap();
+        fs::create_dir_all(parent.join("node_modules")).unwrap();
+
+        let found = discover_projects_in_folder(&parent).unwrap();
+        let names: Vec<(&str, Option<&str>)> = found
+            .iter()
+            .map(|p| (p.name.as_str(), p.kind_label.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("aula-01", Some("Java")),
+                ("gradle-lib", Some("Gradle")),
+                ("maven-api", Some("Maven")),
+                ("notas-simples", None),
+            ]
+        );
+
+        // Escanear diretamente uma pasta que já é um projeto Maven retorna ela mesma
+        let single = discover_projects_in_folder(&parent.join("maven-api")).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].name, "maven-api");
+        assert_eq!(single[0].kind_label.as_deref(), Some("Maven"));
+    }
+
+    #[test]
+    fn cluster_scope_global_vs_local_single_cluster_invariant_and_new_presets() {
+        // Verifica 8 paletas incluindo Branco e Cinza Claro
+        assert_eq!(CLUSTER_COLOR_PRESETS.len(), 8);
+        let white = find_cluster_preset("white").expect("white preset");
+        assert_eq!(white.name, "Branco");
+        let light_gray = find_cluster_preset("light-gray").expect("light-gray preset");
+        assert_eq!(light_gray.name, "Cinza Claro");
+
+        let root = temp_fixture("cluster-scope-and-invariant");
+        let store = WorkspaceStore::new(root.join("store"));
+        let proj_a = root.join("proj-a");
+        let proj_b = root.join("proj-b");
+        fs::create_dir_all(&proj_a).unwrap();
+        fs::create_dir_all(&proj_b).unwrap();
+
+        let mut ws1 = store.create_workspace("WS One").unwrap();
+        let mut ws2 = store.create_workspace("WS Two").unwrap();
+        add_project(&mut ws1, &proj_a).unwrap();
+        add_project(&mut ws1, &proj_b).unwrap();
+        store.save_workspace(&ws1).unwrap();
+        store.save_workspace(&ws2).unwrap();
+
+        // Cria cluster Global com proj_a e vincula em ws1 e ws2
+        let mut global_c = store
+            .create_cluster_with_scope(
+                "Compartilhado",
+                white.bg_color,
+                white.accent_color,
+                Some(white.id.to_owned()),
+                vec![proj_a.clone()],
+                None,
+                &ws1.cluster_ids,
+            )
+            .unwrap();
+        assert!(global_c.is_global());
+        assert!(!global_c.is_local());
+        assert!(global_c.can_export());
+        assert!(global_c.is_visible_in_workspace(&ws1.id));
+        assert!(global_c.is_visible_in_workspace(&ws2.id));
+        assert!(global_c.is_importable_into_workspace(&ws2.id));
+
+        import_cluster_into_workspace(&mut ws1, &global_c).unwrap();
+        import_cluster_into_workspace(&mut ws2, &global_c).unwrap();
+        store.save_workspace(&ws1).unwrap();
+        store.save_workspace(&ws2).unwrap();
+
+        // Cria segundo cluster em ws1 (Local) reivindicando proj_a -> strip de global_c!
+        let local_c = store
+            .create_cluster_with_scope(
+                "Só WS1",
+                light_gray.bg_color,
+                light_gray.accent_color,
+                Some(light_gray.id.to_owned()),
+                vec![proj_a.clone(), proj_b.clone()],
+                Some(ws1.id.clone()),
+                &ws1.cluster_ids,
+            )
+            .unwrap();
+        assert!(local_c.is_local());
+        assert!(!local_c.is_global());
+        assert!(!local_c.can_export());
+        assert!(local_c.is_visible_in_workspace(&ws1.id));
+        assert!(!local_c.is_visible_in_workspace(&ws2.id));
+        assert!(!local_c.is_importable_into_workspace(&ws2.id));
+
+        attach_cluster(&mut ws1, &local_c.id).unwrap();
+        store.save_workspace(&ws1).unwrap();
+
+        // Invariante de 1 cluster por projeto: proj_a foi removido de global_c
+        let all_clusters = store.list_clusters();
+        let reloaded_global = all_clusters.iter().find(|c| c.id == global_c.id).unwrap();
+        assert!(!reloaded_global.contains_project(&proj_a));
+        assert!(is_project_in_other_cluster(
+            &all_clusters,
+            &ws1.cluster_ids,
+            Some(&global_c.id),
+            &proj_a
+        ));
+        assert!(!is_project_in_other_cluster(
+            &all_clusters,
+            &ws1.cluster_ids,
+            Some(&local_c.id),
+            &proj_a
+        ));
+        let occupied = occupied_project_paths_in_other_clusters(
+            &all_clusters,
+            &ws1.cluster_ids,
+            Some(&global_c.id),
+        );
+        assert_eq!(occupied.len(), 2);
+
+        // Importar cluster local de ws1 em ws2 deve ser rejeitado
+        assert!(import_cluster_into_workspace(&mut ws2, &local_c).is_err());
+
+        // Converter global_c de Global -> Local em ws1 desvincula de ws2!
+        global_c.local_workspace_id = Some(ws1.id.clone());
+        store
+            .save_cluster_for_workspace(&global_c, &ws1.id, &ws1.cluster_ids)
+            .unwrap();
+        let ws2_after = store.load_workspace(&ws2.id).unwrap();
+        assert!(!ws2_after.cluster_ids.contains(&global_c.id));
+
+        // Converter de volta para Global torna importável novamente
+        global_c.local_workspace_id = None;
+        store
+            .save_cluster_for_workspace(&global_c, &ws1.id, &ws1.cluster_ids)
+            .unwrap();
+        assert!(
+            store
+                .list_clusters()
+                .iter()
+                .find(|c| c.id == global_c.id)
+                .unwrap()
+                .is_global()
+        );
+
+        // Renomear ID de ws1 migra local_workspace_id de local_c
+        let renamed_ws1 = store
+            .update_workspace_identity(&ws1.id, "ws-one-renamed", "WS One Renamed")
+            .unwrap();
+        let local_after_rename = store
+            .list_clusters()
+            .into_iter()
+            .find(|c| c.id == local_c.id)
+            .unwrap();
+        assert_eq!(
+            local_after_rename.local_workspace_id.as_deref(),
+            Some(renamed_ws1.id.as_str())
+        );
+
+        // Excluir ws1 remove clusters locais dele e preserva globais
+        store.delete_workspace(&renamed_ws1.id).unwrap();
+        let remaining = store.list_clusters();
+        assert!(!remaining.iter().any(|c| c.id == local_c.id));
+        assert!(remaining.iter().any(|c| c.id == global_c.id));
+
+        // Retrocompatibilidade: clusters.dat legado sem cluster.local_workspace_id -> Global (None)
+        let legacy = "schema_version=1\ncluster.start\ncluster.id=legado\ncluster.name=Legado\ncluster.bg_color=20,46,58,220\ncluster.accent_color=79,209,232,255\ncluster.end\n";
+        let parsed = deserialize_clusters(legacy).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert!(parsed[0].is_global());
+        assert_eq!(parsed[0].local_workspace_id, None);
     }
 }
