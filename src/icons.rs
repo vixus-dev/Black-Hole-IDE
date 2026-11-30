@@ -13,9 +13,12 @@ pub enum Icon {
     Settings,
     Plus,
     Close,
+    #[allow(dead_code)]
     Save,
     Folder,
     Project,
+    Workspace,
+    Cluster,
     Package,
     File,
     Code,
@@ -45,6 +48,9 @@ pub enum Icon {
     FileImage,
     SymbolMethod,
     SymbolVariable,
+    LayoutGrid,
+    #[allow(dead_code)]
+    Grip,
 }
 
 /// Paints a crisp vector icon scaled proportionally to `rect`'s smallest side.
@@ -143,6 +149,64 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             ]);
             line(&[(-6.5, -3.75), (0.0, 0.0), (6.5, -3.75)]);
             line(&[(0.0, 0.0), (0.0, 7.5)]);
+        }
+        Icon::Workspace => {
+            // Galáxia espiral: núcleo luminoso + dois braços espirais inclinados + estrelas sutis
+            let arm_stroke = Stroke::new((1.35 * scale.sqrt()).clamp(1.05, 1.95), color);
+            let tilt: f32 = -0.38;
+            let (sin_t, cos_t) = tilt.sin_cos();
+            for arm in 0..2 {
+                let base_angle = arm as f32 * std::f32::consts::PI;
+                let pts: Vec<Pos2> = (0..=14)
+                    .map(|step| {
+                        let t = step as f32 / 14.0;
+                        let theta = base_angle + t * 2.75;
+                        let r = 1.6 + t * 6.2;
+                        let lx = r * theta.cos();
+                        let ly = r * theta.sin() * 0.72;
+                        let rx = lx * cos_t - ly * sin_t;
+                        let ry = lx * sin_t + ly * cos_t;
+                        p(rx, ry)
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(pts, arm_stroke));
+            }
+            painter.circle_filled(c, (1.85 * scale).max(1.1), color);
+            let star_r = (0.85 * scale).max(0.6);
+            painter.circle_filled(p(-6.4, -4.6), star_r, color);
+            painter.circle_filled(p(6.4, 4.6), star_r, color);
+        }
+        Icon::Cluster => {
+            // Três cubos isométricos agrupados bem próximos entre si
+            let cube_stroke = Stroke::new((1.15 * scale.sqrt()).clamp(0.95, 1.65), color);
+            let draw_cube = |cx: f32, cy: f32, r: f32| {
+                let dx = r * 0.866;
+                let dy = r * 0.5;
+                let hex = [
+                    (cx, cy - r),
+                    (cx + dx, cy - dy),
+                    (cx + dx, cy + dy),
+                    (cx, cy + r),
+                    (cx - dx, cy + dy),
+                    (cx - dx, cy - dy),
+                    (cx, cy - r),
+                ];
+                painter.add(egui::Shape::line(
+                    hex.iter().map(|&(x, y)| p(x, y)).collect(),
+                    cube_stroke,
+                ));
+                painter.add(egui::Shape::line(
+                    vec![p(cx - dx, cy - dy), p(cx, cy), p(cx + dx, cy - dy)],
+                    cube_stroke,
+                ));
+                painter.add(egui::Shape::line(
+                    vec![p(cx, cy), p(cx, cy + r)],
+                    cube_stroke,
+                ));
+            };
+            draw_cube(0.0, -3.55, 3.45);
+            draw_cube(-3.55, 2.55, 3.45);
+            draw_cube(3.55, 2.55, 3.45);
         }
         Icon::Package => {
             let radius = (1.5 * scale).round().max(1.0) as u8;
@@ -423,6 +487,24 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-3.8, -3.8), (0.0, 4.6), (3.8, -3.8)]);
             line(&[(-4.8, -3.8), (-2.8, -3.8)]);
         }
+        Icon::LayoutGrid => {
+            line(&[
+                (-7.0, -6.0),
+                (7.0, -6.0),
+                (7.0, 6.0),
+                (-7.0, 6.0),
+                (-7.0, -6.0),
+            ]);
+            line(&[(0.0, -6.0), (0.0, 6.0)]);
+            line(&[(-7.0, 0.0), (7.0, 0.0)]);
+        }
+        Icon::Grip => {
+            let dot_r = (1.15 * scale).max(0.8);
+            for y in [-4.5_f32, 0.0, 4.5] {
+                painter.circle_filled(p(-2.5, y), dot_r, color);
+                painter.circle_filled(p(2.5, y), dot_r, color);
+            }
+        }
     }
 }
 
@@ -505,7 +587,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> Response {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 38] = [
+    const ALL_ICONS: [Icon; 42] = [
         Icon::Files,
         Icon::Search,
         Icon::Console,
@@ -515,6 +597,8 @@ mod tests {
         Icon::Save,
         Icon::Folder,
         Icon::Project,
+        Icon::Workspace,
+        Icon::Cluster,
         Icon::Package,
         Icon::File,
         Icon::Code,
@@ -544,6 +628,8 @@ mod tests {
         Icon::FileImage,
         Icon::SymbolMethod,
         Icon::SymbolVariable,
+        Icon::LayoutGrid,
+        Icon::Grip,
     ];
 
     fn run_test_ui(
