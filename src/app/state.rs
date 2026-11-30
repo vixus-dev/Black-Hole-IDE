@@ -1,17 +1,21 @@
-use super::explorer::tree::{ExplorerNodeKind, default_expanded_nodes};
-use super::palette::PaletteState;
+use super::explorer::tree::{ExplorerNodeKind, ExplorerSections, default_expanded_nodes};
+use super::palette::{PaletteState, SearchScopeMode};
 use super::samples::{GREETER, MAIN, POM, sample_text};
+use super::split::SplitLayout;
 use crate::{
-    documents::{Document, FileNode},
+    documents::{Document, FileNode, same_normalized_path},
     runtime::{
         CompileDiagnostic, ExecutionCoordinator, InstanceOutputBuffer, InstanceTimingSnapshot,
         RunInstanceId, RunPreflight, RunState,
     },
-    workspace::{WorkspaceManifest, WorkspaceProjectRef, WorkspaceStore, WorkspaceSummary},
+    workspace::{
+        Cluster, ClusterColorPreset, DiscoveredProject, WorkspaceManifest, WorkspaceProjectRef,
+        WorkspaceStore, WorkspaceSummary, default_cluster_colors,
+    },
 };
 use eframe::egui;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -36,6 +40,7 @@ pub(super) struct TerminalSession {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub(super) struct ExecutionHistoryEntry {
     pub(super) instance_id: RunInstanceId,
     pub(super) project_name: String,
@@ -56,6 +61,13 @@ pub(super) struct ExplorerSelection {
     pub(super) sample_file: Option<&'static str>,
 }
 
+impl ExplorerSelection {
+    #[allow(dead_code)]
+    pub(super) fn cluster_id(&self) -> Option<&str> {
+        self.key.strip_prefix("cluster://")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ExplorerClipboard {
     pub(super) name: String,
@@ -64,10 +76,20 @@ pub(super) struct ExplorerClipboard {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(super) enum ContextSubmenu {
     New,
     Export,
     Delete,
+    MoveToCluster,
+    ImportCluster,
+}
+
+/// Terceiro nível do menu Novo (abre ao lado do submenu Novo).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NewNestedSubmenu {
+    Java,
+    File,
 }
 
 #[derive(Clone, Debug)]
@@ -88,13 +110,14 @@ pub(super) struct ExportToast {
 pub(super) enum NewItemMockKind {
     JavaProject,
     MavenProject,
-    EmptyProject,
     Package,
     Class,
     Interface,
     Record,
     Enum,
     FileWithExtension,
+    Folder,
+    FileOfType(&'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -103,10 +126,12 @@ pub(super) struct ExplorerContextMenu {
     pub(super) target: Option<ExplorerSelection>,
     pub(super) open_submenu: Option<ContextSubmenu>,
     pub(super) submenu_anchor_y: f32,
+    pub(super) open_nested: Option<NewNestedSubmenu>,
+    pub(super) nested_anchor_y: f32,
     pub(super) just_opened: bool,
 }
 
-/// Estado do editor de código: documentos abertos, abas e posição do cursor.
+/// Estado do editor de código: documentos abertos, abas, divisões de tela e posição do cursor.
 pub(super) struct EditorState {
     pub(super) documents: Vec<Document>,
     pub(super) tabs: Vec<u64>,
@@ -115,22 +140,28 @@ pub(super) struct EditorState {
     pub(super) line: usize,
     pub(super) column: usize,
     pub(super) pending_jump: Option<(u64, usize, usize)>,
+    pub(super) pending_jump_pane: Option<u64>,
+    pub(super) layout: SplitLayout,
 }
 
 impl EditorState {
     pub(super) fn new_with_samples() -> Self {
+        let tabs = vec![1, 2];
+        let active = 1;
         Self {
             documents: vec![
                 Document::sample(1, "Main.java", MAIN),
                 Document::sample(2, "pom.xml", POM),
                 Document::sample(3, "Greeter.java", GREETER),
             ],
-            tabs: vec![1, 2],
-            active: 1,
+            layout: SplitLayout::new_with_tabs(tabs.clone(), active, true),
+            tabs,
+            active,
             next_id: 4,
             line: 1,
             column: 1,
             pending_jump: None,
+            pending_jump_pane: None,
         }
     }
 
@@ -138,30 +169,91 @@ impl EditorState {
         self.documents.iter().position(|d| d.id == self.active)
     }
 
-    pub(super) fn activate(&mut self, id: u64) {
-        if !self.tabs.contains(&id) {
-            self.tabs.push(id);
+    pub(super) fn sync_from_layout(&mut self) {
+        self.layout.ensure_valid_focus();
+        self.tabs = self.layout.all_tab_ids_ordered();
+        if let Some(pane) = self.layout.focused_pane() {
+            self.active = pane.active;
+            self.line = pane.line.max(1);
+            self.column = pane.column.max(1);
+        } else {
+            self.active = 0;
+            self.line = 1;
+            self.column = 1;
         }
-        self.active = id;
-        self.line = 1;
-        self.column = 1;
+    }
+
+    pub(super) fn activate(&mut self, id: u64) {
+        self.layout.ensure_valid_focus();
+        let target_pane = self.layout.focused_editor;
+        self.activate_in_pane(target_pane, id);
+    }
+
+    pub(super) fn activate_in_pane(&mut self, pane_id: u64, id: u64) {
+        if let Some(pane) = self.layout.editor_pane_mut(pane_id) {
+            pane.activate(id);
+            self.layout.focused_editor = pane_id;
+        }
+        self.sync_from_layout();
+    }
+
+    pub(super) fn focus_pane(&mut self, pane_id: u64) {
+        if self.layout.editor_pane(pane_id).is_some() {
+            self.layout.focused_editor = pane_id;
+            self.sync_from_layout();
+        }
     }
 
     pub(super) fn jump_to(&mut self, id: u64, line: usize, column: usize) {
-        self.activate(id);
+        let target_pane = self
+            .layout
+            .find_pane_showing_doc(id)
+            .unwrap_or(self.layout.focused_editor);
+        self.activate_in_pane(target_pane, id);
         let line = line.max(1);
         let column = column.max(1);
+        if let Some(pane) = self.layout.editor_pane_mut(target_pane) {
+            pane.line = line;
+            pane.column = column;
+        }
         self.line = line;
         self.column = column;
         self.pending_jump = Some((id, line, column));
+        self.pending_jump_pane = Some(target_pane);
     }
 
     pub(super) fn close_tab(&mut self, id: u64) {
         self.documents.retain(|d| d.id != id);
-        self.tabs.retain(|&t| t != id);
-        if self.active == id {
-            self.active = self.tabs.last().copied().unwrap_or(0);
+        self.layout.remove_doc_from_all_panes(id);
+        self.sync_from_layout();
+        if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
+            self.pending_jump = None;
+            self.pending_jump_pane = None;
         }
+    }
+
+    pub(super) fn close_tab_in_pane(&mut self, pane_id: u64, id: u64) {
+        let mut became_empty = false;
+        if let Some(pane) = self.layout.editor_pane_mut(pane_id) {
+            pane.remove_tab(id);
+            became_empty = pane.tabs.is_empty();
+        }
+        if became_empty && self.layout.editor_pane_count() > 1 {
+            self.layout.close_editor_pane(pane_id);
+        }
+        if !self.layout.doc_open_in_other_pane(id, 0) {
+            self.documents.retain(|d| d.id != id);
+            if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
+                self.pending_jump = None;
+                self.pending_jump_pane = None;
+            }
+        }
+        self.sync_from_layout();
+    }
+
+    pub(super) fn reset_layout_single(&mut self, tabs: Vec<u64>, active: u64, console_open: bool) {
+        self.layout = SplitLayout::new_with_tabs(tabs, active, console_open);
+        self.sync_from_layout();
     }
 
     pub(super) fn target_document(&self) -> Option<&Document> {
@@ -183,16 +275,54 @@ impl EditorState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ClusterFingerprint {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) is_local: bool,
+    pub(super) bg_color: [u8; 4],
+    pub(super) accent_color: [u8; 4],
+    pub(super) project_paths: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ExplorerSectionsFingerprint {
+    pub(super) tree_rev: u64,
+    pub(super) show_sample_demo: bool,
+    pub(super) active_ws_id: Option<String>,
+    pub(super) manifest_projects: Vec<(String, PathBuf, Option<String>)>,
+    pub(super) loaded_projects: Vec<(PathBuf, String)>,
+    pub(super) missing_projects: Vec<(PathBuf, String)>,
+    pub(super) clusters: Vec<ClusterFingerprint>,
+    pub(super) open_docs: Vec<(u64, String, Option<PathBuf>)>,
+}
+
+pub(super) struct CachedExplorerSections {
+    pub(super) fingerprint: ExplorerSectionsFingerprint,
+    pub(super) sections: ExplorerSections,
+}
+
 /// Estado do explorador de projetos, seleção, clipboard e overlays do explorador.
 pub(super) struct ExplorerState {
     pub(super) projects: Vec<FileNode>,
     pub(super) expanded_nodes: HashSet<String>,
+    #[allow(dead_code)]
+    pub(super) expanded_clusters: HashSet<String>,
     pub(super) selected: Option<ExplorerSelection>,
     pub(super) focused: bool,
     pub(super) clipboard: Option<ExplorerClipboard>,
     pub(super) context_menu: Option<ExplorerContextMenu>,
     pub(super) pending_delete: Option<PendingDelete>,
     pub(super) export_toast: Option<ExportToast>,
+    pub(super) tree_rev: u64,
+    pub(super) sections_cache: Option<CachedExplorerSections>,
+}
+
+impl ExplorerState {
+    pub(super) fn invalidate_tree_cache(&mut self) {
+        self.tree_rev = self.tree_rev.wrapping_add(1);
+        self.sections_cache = None;
+    }
 }
 
 impl Default for ExplorerState {
@@ -200,12 +330,15 @@ impl Default for ExplorerState {
         Self {
             projects: Vec::new(),
             expanded_nodes: default_expanded_nodes(),
+            expanded_clusters: HashSet::new(),
             selected: None,
             focused: false,
             clipboard: None,
             context_menu: None,
             pending_delete: None,
             export_toast: None,
+            tree_rev: 0,
+            sections_cache: None,
         }
     }
 }
@@ -252,7 +385,7 @@ pub(super) struct UiState {
     pub(super) palette_open: bool,
     pub(super) palette_focus: bool,
     pub(super) query: String,
-    pub(super) global_search: bool,
+    pub(super) search_scope_mode: SearchScopeMode,
     pub(super) palette: PaletteState,
     pub(super) font_size: f32,
     pub(super) auto_save_run: bool,
@@ -272,7 +405,7 @@ impl Default for UiState {
             palette_open: false,
             palette_focus: false,
             query: String::new(),
-            global_search: false,
+            search_scope_mode: SearchScopeMode::Project,
             palette: PaletteState::default(),
             font_size: 15.,
             auto_save_run: false,
@@ -304,7 +437,338 @@ pub(super) struct PendingWorkspaceSwitch {
     pub(super) target_name: String,
 }
 
-/// Estado de workspaces persistentes, bibliotecas `libs/*.jar` e modal gerenciador.
+#[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
+pub(super) struct NewWorkspaceWizardState {
+    pub(super) open: bool,
+    pub(super) name: String,
+    pub(super) scanned_folders: Vec<PathBuf>,
+    pub(super) discovered_projects: Vec<DiscoveredProject>,
+    pub(super) selected_project_paths: Vec<PathBuf>,
+    pub(super) selected_cluster_ids: Vec<String>,
+    pub(super) error: Option<String>,
+}
+
+#[allow(dead_code)]
+impl NewWorkspaceWizardState {
+    pub(super) fn reset(&mut self) {
+        self.name.clear();
+        self.scanned_folders.clear();
+        self.discovered_projects.clear();
+        self.selected_project_paths.clear();
+        self.selected_cluster_ids.clear();
+        self.error = None;
+    }
+
+    pub(super) fn is_project_selected(&self, path: &Path) -> bool {
+        self.selected_project_paths
+            .iter()
+            .any(|p| same_normalized_path(p, path))
+    }
+
+    pub(super) fn toggle_project_selection(&mut self, path: &Path) {
+        if self.is_project_selected(path) {
+            self.selected_project_paths
+                .retain(|p| !same_normalized_path(p, path));
+        } else {
+            self.selected_project_paths.push(path.to_path_buf());
+        }
+    }
+
+    pub(super) fn add_discovered(&mut self, folder: PathBuf, projects: Vec<DiscoveredProject>) {
+        if !self
+            .scanned_folders
+            .iter()
+            .any(|existing| same_normalized_path(existing, &folder))
+        {
+            self.scanned_folders.push(folder);
+        }
+        for project in projects {
+            if !self
+                .discovered_projects
+                .iter()
+                .any(|existing| same_normalized_path(&existing.path, &project.path))
+            {
+                self.discovered_projects.push(project);
+            }
+        }
+    }
+
+    pub(super) fn is_cluster_selected(&self, cluster_id: &str) -> bool {
+        self.selected_cluster_ids.iter().any(|id| id == cluster_id)
+    }
+
+    pub(super) fn toggle_cluster_selection(&mut self, cluster_id: &str) {
+        if self.is_cluster_selected(cluster_id) {
+            self.selected_cluster_ids.retain(|id| id != cluster_id);
+        } else {
+            self.selected_cluster_ids.push(cluster_id.to_owned());
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(super) struct EditableProjectEntry {
+    pub(super) path: PathBuf,
+    pub(super) original_id: String,
+    pub(super) id_input: String,
+    pub(super) name_input: String,
+    pub(super) removed: bool,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub(super) struct ClusterDraftState {
+    pub(super) editing_cluster_id: Option<String>,
+    pub(super) name_input: String,
+    pub(super) is_local: bool,
+    pub(super) preset_id: Option<String>,
+    pub(super) bg_color: [u8; 4],
+    pub(super) accent_color: [u8; 4],
+    pub(super) selected_project_paths: Vec<PathBuf>,
+    pub(super) error: Option<String>,
+}
+
+impl Default for ClusterDraftState {
+    fn default() -> Self {
+        let (bg_color, accent_color) = default_cluster_colors();
+        Self {
+            editing_cluster_id: None,
+            name_input: String::new(),
+            is_local: false,
+            preset_id: Some("nebula-cyan".to_owned()),
+            bg_color,
+            accent_color,
+            selected_project_paths: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl ClusterDraftState {
+    pub(super) fn new_default() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn from_cluster(cluster: &Cluster) -> Self {
+        Self {
+            editing_cluster_id: Some(cluster.id.clone()),
+            name_input: cluster.name.clone(),
+            is_local: cluster.is_local(),
+            preset_id: cluster.preset_id.clone(),
+            bg_color: cluster.bg_color,
+            accent_color: cluster.accent_color,
+            selected_project_paths: cluster.project_paths.clone(),
+            error: None,
+        }
+    }
+
+    pub(super) fn apply_preset(&mut self, preset: &ClusterColorPreset) {
+        self.preset_id = Some(preset.id.to_owned());
+        self.bg_color = preset.bg_color;
+        self.accent_color = preset.accent_color;
+    }
+
+    pub(super) fn is_project_selected(&self, path: &Path) -> bool {
+        self.selected_project_paths
+            .iter()
+            .any(|p| same_normalized_path(p, path))
+    }
+
+    pub(super) fn toggle_project(&mut self, path: &Path) {
+        if self.is_project_selected(path) {
+            self.selected_project_paths
+                .retain(|p| !same_normalized_path(p, path));
+        } else {
+            self.selected_project_paths.push(path.to_path_buf());
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
+pub(super) struct EditWorkspaceState {
+    pub(super) open: bool,
+    pub(super) original_id: String,
+    pub(super) id_input: String,
+    pub(super) name_input: String,
+    pub(super) projects: Vec<EditableProjectEntry>,
+    pub(super) scanned_folders: Vec<PathBuf>,
+    pub(super) discovered_projects: Vec<DiscoveredProject>,
+    pub(super) selected_new_paths: Vec<PathBuf>,
+    pub(super) attached_cluster_ids: Vec<String>,
+    pub(super) cluster_draft_open: bool,
+    pub(super) cluster_draft: ClusterDraftState,
+    pub(super) error: Option<String>,
+}
+
+#[allow(dead_code)]
+impl EditWorkspaceState {
+    pub(super) fn reset(&mut self) {
+        self.open = false;
+        self.original_id.clear();
+        self.id_input.clear();
+        self.name_input.clear();
+        self.projects.clear();
+        self.scanned_folders.clear();
+        self.discovered_projects.clear();
+        self.selected_new_paths.clear();
+        self.attached_cluster_ids.clear();
+        self.cluster_draft_open = false;
+        self.cluster_draft = ClusterDraftState::default();
+        self.error = None;
+    }
+
+    pub(super) fn open_from_manifest(&mut self, manifest: &WorkspaceManifest) {
+        self.reset();
+        self.open = true;
+        self.original_id = manifest.id.clone();
+        self.id_input = manifest.id.clone();
+        self.name_input = manifest.name.clone();
+        self.projects = manifest
+            .projects
+            .iter()
+            .map(|proj| EditableProjectEntry {
+                path: proj.path.clone(),
+                original_id: proj.id.clone(),
+                id_input: proj.id.clone(),
+                name_input: proj.display_name(),
+                removed: false,
+            })
+            .collect();
+        self.attached_cluster_ids = manifest.cluster_ids.clone();
+    }
+
+    pub(super) fn add_discovered(&mut self, folder: PathBuf, projects: Vec<DiscoveredProject>) {
+        if !self
+            .scanned_folders
+            .iter()
+            .any(|existing| same_normalized_path(existing, &folder))
+        {
+            self.scanned_folders.push(folder);
+        }
+        for project in projects {
+            if !self
+                .discovered_projects
+                .iter()
+                .any(|existing| same_normalized_path(&existing.path, &project.path))
+            {
+                self.discovered_projects.push(project);
+            }
+        }
+    }
+
+    pub(super) fn is_new_path_selected(&self, path: &Path) -> bool {
+        self.selected_new_paths
+            .iter()
+            .any(|p| same_normalized_path(p, path))
+    }
+
+    pub(super) fn toggle_new_path(&mut self, path: &Path) {
+        if self.is_new_path_selected(path) {
+            self.selected_new_paths
+                .retain(|p| !same_normalized_path(p, path));
+        } else {
+            self.selected_new_paths.push(path.to_path_buf());
+        }
+    }
+
+    pub(super) fn is_cluster_attached(&self, cluster_id: &str) -> bool {
+        self.attached_cluster_ids.iter().any(|id| id == cluster_id)
+    }
+
+    pub(super) fn toggle_cluster_attached(&mut self, cluster_id: &str) {
+        if self.is_cluster_attached(cluster_id) {
+            self.attached_cluster_ids.retain(|id| id != cluster_id);
+        } else {
+            self.attached_cluster_ids.push(cluster_id.to_owned());
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub(super) struct ClusterDialogState {
+    pub(super) open: bool,
+    pub(super) editing_cluster_id: Option<String>,
+    pub(super) name_input: String,
+    pub(super) is_local: bool,
+    pub(super) preset_id: Option<String>,
+    pub(super) bg_color: [u8; 4],
+    pub(super) accent_color: [u8; 4],
+    pub(super) selected_project_paths: Vec<PathBuf>,
+    pub(super) error: Option<String>,
+}
+
+impl Default for ClusterDialogState {
+    fn default() -> Self {
+        let (bg_color, accent_color) = default_cluster_colors();
+        Self {
+            open: false,
+            editing_cluster_id: None,
+            name_input: String::new(),
+            is_local: false,
+            preset_id: Some("nebula-cyan".to_owned()),
+            bg_color,
+            accent_color,
+            selected_project_paths: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl ClusterDialogState {
+    pub(super) fn open_for_create(&mut self, initial_projects: Vec<PathBuf>) {
+        let (bg_color, accent_color) = default_cluster_colors();
+        self.open = true;
+        self.editing_cluster_id = None;
+        self.name_input.clear();
+        self.is_local = false;
+        self.preset_id = Some("nebula-cyan".to_owned());
+        self.bg_color = bg_color;
+        self.accent_color = accent_color;
+        self.selected_project_paths = initial_projects;
+        self.error = None;
+    }
+
+    pub(super) fn open_for_edit(&mut self, cluster: &Cluster) {
+        self.open = true;
+        self.editing_cluster_id = Some(cluster.id.clone());
+        self.name_input = cluster.name.clone();
+        self.is_local = cluster.is_local();
+        self.preset_id = cluster.preset_id.clone();
+        self.bg_color = cluster.bg_color;
+        self.accent_color = cluster.accent_color;
+        self.selected_project_paths = cluster.project_paths.clone();
+        self.error = None;
+    }
+
+    pub(super) fn apply_preset(&mut self, preset: &ClusterColorPreset) {
+        self.preset_id = Some(preset.id.to_owned());
+        self.bg_color = preset.bg_color;
+        self.accent_color = preset.accent_color;
+    }
+
+    pub(super) fn is_project_selected(&self, path: &Path) -> bool {
+        self.selected_project_paths
+            .iter()
+            .any(|p| same_normalized_path(p, path))
+    }
+
+    pub(super) fn toggle_project(&mut self, path: &Path) {
+        if self.is_project_selected(path) {
+            self.selected_project_paths
+                .retain(|p| !same_normalized_path(p, path));
+        } else {
+            self.selected_project_paths.push(path.to_path_buf());
+        }
+    }
+}
+
+/// Estado de workspaces persistentes, bibliotecas `libs/*.jar`, clusters globais e modais.
 pub(super) struct WorkspaceState {
     pub(super) store: WorkspaceStore,
     pub(super) active: Option<WorkspaceManifest>,
@@ -312,17 +776,34 @@ pub(super) struct WorkspaceState {
     pub(super) missing_projects: Vec<MissingProjectEntry>,
     pub(super) libs: Vec<PathBuf>,
     pub(super) summaries: Vec<WorkspaceSummary>,
+    pub(super) clusters: Vec<Cluster>,
+    pub(super) dropdown_open: bool,
+    pub(super) dropdown_anchor: Option<egui::Rect>,
+    pub(super) dropdown_just_opened: bool,
+    pub(super) dropdown_confirm_id: Option<String>,
+    #[cfg(test)]
+    pub(super) dropdown_confirm_rect: Option<egui::Rect>,
     pub(super) manager_open: bool,
+    #[allow(dead_code)]
+    pub(super) selected_workspace_id: Option<String>,
+    #[allow(dead_code)]
     pub(super) create_name: String,
+    #[allow(dead_code)]
     pub(super) create_adopt_current: bool,
+    #[allow(dead_code)]
     pub(super) rename_target_id: Option<String>,
+    #[allow(dead_code)]
     pub(super) rename_input: String,
     pub(super) confirm_delete_id: Option<String>,
     pub(super) pending_switch: Option<PendingWorkspaceSwitch>,
+    pub(super) wizard: NewWorkspaceWizardState,
+    pub(super) edit_modal: EditWorkspaceState,
+    pub(super) cluster_dialog: ClusterDialogState,
 }
 
 impl WorkspaceState {
     pub(super) fn new(store: WorkspaceStore) -> Self {
+        let clusters = store.list_clusters();
         Self {
             store,
             active: None,
@@ -330,13 +811,24 @@ impl WorkspaceState {
             missing_projects: Vec::new(),
             libs: Vec::new(),
             summaries: Vec::new(),
+            clusters,
+            dropdown_open: false,
+            dropdown_anchor: None,
+            dropdown_just_opened: false,
+            dropdown_confirm_id: None,
+            #[cfg(test)]
+            dropdown_confirm_rect: None,
             manager_open: false,
+            selected_workspace_id: None,
             create_name: String::new(),
             create_adopt_current: true,
             rename_target_id: None,
             rename_input: String::new(),
             confirm_delete_id: None,
             pending_switch: None,
+            wizard: NewWorkspaceWizardState::default(),
+            edit_modal: EditWorkspaceState::default(),
+            cluster_dialog: ClusterDialogState::default(),
         }
     }
 
@@ -348,5 +840,52 @@ impl WorkspaceState {
         self.active
             .as_ref()
             .map_or(self.show_sample_demo, |m| m.settings.show_sample_demo)
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn refresh_clusters(&mut self) {
+        self.clusters = self.store.list_clusters();
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn active_clusters(&self) -> Vec<&Cluster> {
+        let Some(manifest) = self.active.as_ref() else {
+            return Vec::new();
+        };
+        manifest
+            .cluster_ids
+            .iter()
+            .filter_map(|id| {
+                self.clusters
+                    .iter()
+                    .find(|c| &c.id == id && c.is_visible_in_workspace(&manifest.id))
+            })
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn importable_global_clusters(&self, exclude_ids: &[String]) -> Vec<&Cluster> {
+        self.clusters
+            .iter()
+            .filter(|c| c.is_global() && !exclude_ids.iter().any(|id| id == &c.id))
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn workspace_visible_clusters(&self, workspace_id: &str) -> Vec<&Cluster> {
+        self.clusters
+            .iter()
+            .filter(|c| c.is_visible_in_workspace(workspace_id))
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn find_cluster(&self, id: &str) -> Option<&Cluster> {
+        self.clusters.iter().find(|c| c.id == id)
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn any_modal_open(&self) -> bool {
+        self.manager_open || self.wizard.open || self.edit_modal.open || self.cluster_dialog.open
     }
 }

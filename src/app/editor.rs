@@ -1,56 +1,91 @@
 use super::BlackHoleApp;
 use super::explorer::tree::{expand_ancestors_for_file, file_icon_for_name};
 use super::samples::sample_text;
+use super::split::{
+    DropZone, MAX_EDITOR_PANES, SplitAxis, SplitDragPayload, compute_drop_zone, drop_preview_rect,
+};
+#[cfg(test)]
+use super::split::LayoutPreset;
 use super::state::PendingClose;
 use crate::{
     documents::{Document, same_file_path},
     icons::{self, Icon},
-    theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, TEXT, label},
+    theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, label},
 };
-use eframe::egui::{self, Color32, FontId, Sense, Stroke, TextEdit, Vec2};
+use eframe::egui::{
+    self, Align, Color32, FontId, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Vec2,
+};
 use std::path::PathBuf;
 
 impl BlackHoleApp {
-    pub(super) fn open_path(&mut self, path: PathBuf) -> bool {
+    fn ensure_doc_for_path(&mut self, path: &PathBuf) -> Option<u64> {
         if let Some(id) = self
             .editor
             .documents
             .iter()
-            .find(|d| d.path.as_ref().is_some_and(|p| same_file_path(p, &path)))
+            .find(|d| d.path.as_ref().is_some_and(|p| same_file_path(p, path)))
             .map(|d| d.id)
         {
-            self.editor.activate(id);
-            expand_ancestors_for_file(
-                &self.explorer.projects,
-                &path,
-                &mut self.explorer.expanded_nodes,
-            );
-            self.persist_active_workspace();
-            return true;
+            return Some(id);
         }
-        match Document::open(self.editor.next_id, &path) {
+        match Document::open(self.editor.next_id, path) {
             Ok(document) => {
                 let id = document.id;
-                let opened_path = document.path.clone();
                 self.editor.next_id += 1;
                 self.editor.documents.push(document);
-                self.editor.activate(id);
-                if let Some(opened_path) = opened_path {
-                    expand_ancestors_for_file(
-                        &self.explorer.projects,
-                        &opened_path,
-                        &mut self.explorer.expanded_nodes,
-                    );
-                }
-                self.persist_active_workspace();
                 self.ui.notification = Some(("Arquivo aberto".into(), false));
-                true
+                Some(id)
             }
             Err(error) => {
                 self.failure(error);
-                false
+                None
             }
         }
+    }
+
+    fn ensure_doc_for_sample(&mut self, name: &str) -> u64 {
+        if let Some(id) = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.name == name && d.path.is_none())
+            .map(|d| d.id)
+        {
+            return id;
+        }
+        let text = sample_text(name);
+        let id = self.editor.next_id;
+        self.editor.next_id += 1;
+        self.editor.documents.push(Document::sample(id, name, text));
+        id
+    }
+
+    pub(super) fn open_path(&mut self, path: PathBuf) -> bool {
+        let already_open = self
+            .editor
+            .documents
+            .iter()
+            .any(|d| d.path.as_ref().is_some_and(|p| same_file_path(p, &path)));
+        let Some(id) = self.ensure_doc_for_path(&path) else {
+            return false;
+        };
+        let expand_target = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.path.clone())
+            .or_else(|| already_open.then_some(path));
+        self.editor.activate(id);
+        if let Some(target_path) = expand_target {
+            expand_ancestors_for_file(
+                &self.explorer.projects,
+                &target_path,
+                &mut self.explorer.expanded_nodes,
+            );
+        }
+        self.persist_active_workspace();
+        true
     }
 
     pub(super) fn open_cli_path(&mut self, path: PathBuf) {
@@ -147,208 +182,774 @@ impl BlackHoleApp {
     }
 
     pub(super) fn sample(&mut self, name: &str) {
-        if let Some(id) = self
-            .editor
-            .documents
-            .iter()
-            .find(|d| d.name == name && d.path.is_none())
-            .map(|d| d.id)
-        {
-            self.editor.activate(id);
-            return;
-        }
-        let text = sample_text(name);
-        let id = self.editor.next_id;
-        self.editor.next_id += 1;
-        self.editor.documents.push(Document::sample(id, name, text));
+        let id = self.ensure_doc_for_sample(name);
         self.editor.activate(id);
     }
 
-    pub(super) fn tabs_ui(&mut self, ui: &mut egui::Ui) {
-        let mut choose = None;
-        let mut close = None;
-        let bar_height = 34.0;
-        let slant = 10.0;
-        let bar_rect =
-            egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), bar_height));
-        ui.painter()
-            .rect_filled(bar_rect, 0.0, Color32::from_rgb(19, 28, 38));
-        ui.painter()
-            .hline(bar_rect.x_range(), bar_rect.top(), Stroke::new(1., BORDER));
-        ui.painter().hline(
-            bar_rect.x_range(),
-            bar_rect.bottom() - 1.,
-            Stroke::new(1., BORDER),
-        );
-
-        egui::ScrollArea::horizontal()
-            .id_salt("tabs-scroll")
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                ui.set_min_height(bar_height);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.;
-                    let tab_count = self.editor.tabs.len();
-                    for (idx, &id) in self.editor.tabs.iter().enumerate() {
-                        let Some(d) = self.editor.documents.iter().find(|d| d.id == id) else {
-                            continue;
-                        };
-                        let active = id == self.editor.active;
-                        let (tab_icon, tab_icon_color) = file_icon_for_name(&d.name);
-                        let name = format!("{}{}", d.name, if d.is_dirty() { "  •" } else { "" });
-                        let font_id = FontId::proportional(13.);
-                        let galley = ui.fonts_mut(|f| {
-                            f.layout_no_wrap(
-                                name.clone(),
-                                font_id,
-                                if active { TEXT } else { SECONDARY },
-                            )
-                        });
-                        let left_pad = if idx == 0 { 14. } else { 18. };
-                        let tab_w =
-                            (left_pad + 14. + 8. + galley.size().x + 10. + 16. + 18.).max(116.);
-                        let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(tab_w, bar_height), Sense::click());
-                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        let hovered = resp.hovered();
-
-                        let left_top_x = if idx == 0 {
-                            rect.left()
-                        } else {
-                            rect.left() + slant * 0.5
-                        };
-                        let left_bot_x = if idx == 0 {
-                            rect.left()
-                        } else {
-                            rect.left() - slant * 0.5
-                        };
-                        let right_top_x = rect.right() + slant * 0.5;
-                        let right_bot_x = rect.right() - slant * 0.5;
-
-                        let poly = vec![
-                            egui::pos2(left_top_x, rect.top() + 1.),
-                            egui::pos2(right_top_x, rect.top() + 1.),
-                            egui::pos2(right_bot_x, rect.bottom() - 1.),
-                            egui::pos2(left_bot_x, rect.bottom() - 1.),
-                        ];
-                        let fill = if active {
-                            EDITOR
-                        } else if hovered {
-                            Color32::from_rgb(28, 41, 54)
-                        } else {
-                            Color32::from_rgb(19, 28, 38)
-                        };
-                        ui.painter()
-                            .add(egui::Shape::convex_polygon(poly, fill, Stroke::NONE));
-
-                        if active {
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(left_top_x, rect.top() + 1.),
-                                    egui::pos2(right_top_x, rect.top() + 1.),
-                                ],
-                                Stroke::new(2., ACCENT),
-                            );
-                        }
-
-                        if idx + 1 < tab_count || active || hovered {
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(right_top_x, rect.top() + 1.),
-                                    egui::pos2(right_bot_x, rect.bottom() - 1.),
-                                ],
-                                Stroke::new(
-                                    1.2,
-                                    if active || hovered {
-                                        ACCENT.gamma_multiply(0.55)
-                                    } else {
-                                        BORDER
-                                    },
-                                ),
-                            );
-                        }
-
-                        let icon_rect = egui::Rect::from_center_size(
-                            egui::pos2(rect.left() + left_pad + 7., rect.center().y),
-                            Vec2::splat(15.),
-                        );
-                        icons::draw(ui.painter(), icon_rect, tab_icon, tab_icon_color);
-
-                        let text_pos = egui::pos2(
-                            icon_rect.right() + 8.,
-                            rect.center().y - galley.size().y * 0.5,
-                        );
-                        let text_color = if active || hovered { TEXT } else { SECONDARY };
-                        ui.painter().galley(text_pos, galley, text_color);
-
-                        let close_rect = egui::Rect::from_center_size(
-                            egui::pos2(rect.right() - 16., rect.center().y),
-                            Vec2::splat(16.),
-                        );
-                        let close_resp = ui
-                            .interact(
-                                close_rect,
-                                ui.scope_id().with(("editor-tab-close", id)),
-                                Sense::click(),
-                            )
-                            .on_hover_text("Fechar aba · Ctrl+W")
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if close_resp.hovered() {
-                            ui.painter().rect_filled(close_rect, 4.0, RAISED);
-                        }
-                        icons::draw(
-                            ui.painter(),
-                            close_rect.shrink(3.),
-                            Icon::Close,
-                            if active || close_resp.hovered() {
-                                TEXT
-                            } else {
-                                SECONDARY
-                            },
-                        );
-
-                        if close_resp.clicked() {
-                            close = Some(id);
-                        } else if resp.clicked() {
-                            choose = Some(id);
-                        }
-                    }
-                });
-            });
-        if let Some(id) = choose {
-            self.editor.activate(id);
+    pub(super) fn request_tab_close_in_pane(&mut self, pane_id: u64, doc_id: u64) {
+        if self.editor.layout.doc_open_in_other_pane(doc_id, pane_id) {
+            self.editor.close_tab_in_pane(pane_id, doc_id);
             self.persist_active_workspace();
-        }
-        if let Some(id) = close {
-            self.request_tab_close(id);
+        } else {
+            self.request_tab_close(doc_id);
         }
     }
 
-    pub(super) fn editor_ui(&mut self, ui: &mut egui::Ui) {
-        self.tabs_ui(ui);
-        let Some(index) = self.editor.active_index() else {
-            ui.centered_and_justified(|ui| {
-                ui.vertical_centered(|ui| {
-                    icons::logo(ui, 56.);
-                    ui.add_space(12.);
-                    ui.heading("Espaço para a próxima ideia");
-                    label(
-                        ui,
-                        "Abra um arquivo com Ctrl+O ou explore os exemplos.",
-                        SECONDARY,
-                        14.,
-                    );
-                });
-            });
+    pub(super) fn request_focused_close(&mut self) {
+        if self.editor.active != 0 {
+            let pane_id = self.editor.layout.focused_editor;
+            self.request_tab_close_in_pane(pane_id, self.editor.active);
+        } else if self.editor.layout.editor_pane_count() > 1 {
+            let pane_id = self.editor.layout.focused_editor;
+            if self.editor.layout.close_editor_pane(pane_id) {
+                self.editor.sync_from_layout();
+                self.persist_active_workspace();
+            }
+        }
+    }
+
+    pub(super) fn split_pane_in_direction(&mut self, pane_id: u64, axis: SplitAxis) {
+        if self.editor.layout.split_pane(pane_id, axis, true).is_some() {
+            self.editor.sync_from_layout();
+            self.persist_active_workspace();
+        } else {
+            self.ui.notification = Some((
+                format!(
+                    "Limite máximo de {} divisões simultâneas atingido",
+                    MAX_EDITOR_PANES
+                ),
+                true,
+            ));
+        }
+    }
+
+    pub(super) fn split_focused_pane(&mut self, axis: SplitAxis) {
+        self.split_pane_in_direction(self.editor.layout.focused_editor, axis);
+    }
+
+    #[cfg(test)]
+    pub(super) fn apply_split_preset(&mut self, preset: LayoutPreset) {
+        let mut doc_ids = self.editor.tabs.clone();
+        for doc in &self.editor.documents {
+            if !doc_ids.contains(&doc.id) {
+                doc_ids.push(doc.id);
+            }
+        }
+        let want_console = self.editor.layout.apply_preset(
+            preset,
+            &doc_ids,
+            self.editor.active,
+            self.ui.console_open,
+        );
+        self.ui.console_open = want_console;
+        self.editor.sync_from_layout();
+        self.persist_active_workspace();
+    }
+
+    pub(super) fn workspace_area_ui(&mut self, ui: &mut egui::Ui) {
+        self.editor.layout.ensure_console(self.ui.console_open);
+        self.editor.sync_from_layout();
+
+        let total_rect = ui.available_rect_before_wrap();
+        ui.allocate_rect(total_rect, Sense::hover());
+        if total_rect.width() <= 2.0 || total_rect.height() <= 2.0 {
+            return;
+        }
+
+        let (pane_rects, splitter_rects) = self.editor.layout.compute_geometry(total_rect);
+        let editor_pane_count = pane_rects.iter().filter(|p| p.is_editor).count();
+
+        let pointer_pressed = ui.ctx().input(|i| i.pointer.any_pressed());
+        let pointer_pos = ui.ctx().input(|i| i.pointer.interact_pos());
+        if pointer_pressed
+            && let Some(pos) = pointer_pos
+            && self.editor.layout.drag.is_none()
+            && !splitter_rects
+                .iter()
+                .any(|s| s.rect.expand(2.0).contains(pos))
+        {
+            for pr in &pane_rects {
+                if pr.is_editor && pr.rect.contains(pos) {
+                    self.editor.focus_pane(pr.pane_id);
+                    break;
+                }
+            }
+        }
+
+        for pr in &pane_rects {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(pr.rect)
+                    .id_salt(("split-pane", pr.pane_id))
+                    .layout(Layout::top_down(Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(pr.rect);
+                    if pr.is_editor {
+                        self.editor_pane_ui(ui, pr.pane_id, pr.rect, editor_pane_count);
+                    } else {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(20, 30, 41))
+                            .inner_margin(egui::Margin {
+                                left: 8,
+                                right: 8,
+                                top: 6,
+                                bottom: 8,
+                            })
+                            .show(ui, |ui| {
+                                ui.set_min_size(Vec2::new(
+                                    (pr.rect.width() - 16.0).max(0.0),
+                                    (pr.rect.height() - 14.0).max(0.0),
+                                ));
+                                self.console_ui(ui);
+                            });
+                    }
+                },
+            );
+        }
+
+        let mut ratio_changed = false;
+        let mut persist_after_drag = false;
+        for sp in &splitter_rects {
+            let hit_rect = sp.rect.expand(1.5);
+            let resp = ui
+                .interact(
+                    hit_rect,
+                    ui.scope_id().with(("split-divider", sp.split_id)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(match sp.axis {
+                    SplitAxis::Horizontal => egui::CursorIcon::ResizeHorizontal,
+                    SplitAxis::Vertical => egui::CursorIcon::ResizeVertical,
+                })
+                .on_hover_text("Arrastar para redimensionar · Duplo clique para 50/50");
+
+            ui.painter()
+                .rect_filled(sp.rect, 0.0, Color32::from_rgb(13, 19, 27));
+            let line_color = if resp.dragged() {
+                ACCENT
+            } else if resp.hovered() {
+                ACCENT.gamma_multiply(0.7)
+            } else {
+                BORDER
+            };
+            let stroke_w = if resp.hovered() || resp.dragged() {
+                2.0
+            } else {
+                1.0
+            };
+            match sp.axis {
+                SplitAxis::Horizontal => {
+                    let x = sp.rect.center().x;
+                    ui.painter()
+                        .vline(x, sp.rect.y_range(), Stroke::new(stroke_w, line_color));
+                }
+                SplitAxis::Vertical => {
+                    let y = sp.rect.center().y;
+                    ui.painter()
+                        .hline(sp.rect.x_range(), y, Stroke::new(stroke_w, line_color));
+                }
+            }
+
+            if resp.double_clicked() {
+                self.editor.layout.set_split_ratio(sp.split_id, 0.5);
+                persist_after_drag = true;
+            } else if resp.dragged()
+                && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
+            {
+                let new_ratio = match sp.axis {
+                    SplitAxis::Horizontal => {
+                        let span = sp.parent_rect.width().max(1.0);
+                        (pos.x - sp.parent_rect.left()) / span
+                    }
+                    SplitAxis::Vertical => {
+                        let span = sp.parent_rect.height().max(1.0);
+                        (pos.y - sp.parent_rect.top()) / span
+                    }
+                };
+                self.editor.layout.set_split_ratio(sp.split_id, new_ratio);
+                ratio_changed = true;
+            }
+            if resp.drag_stopped() {
+                persist_after_drag = true;
+            }
+        }
+        if ratio_changed {
+            ui.ctx().request_repaint();
+        }
+        if persist_after_drag {
+            self.persist_active_workspace();
+        }
+
+        self.handle_split_drag_overlay(ui, &pane_rects);
+        self.editor.layout.ensure_console(self.ui.console_open);
+        self.editor.sync_from_layout();
+    }
+
+    fn handle_split_drag_overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane_rects: &[super::split::PaneRect],
+    ) {
+        let Some(payload) = self.editor.layout.drag.clone() else {
             return;
         };
+
+        if ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            self.editor.layout.drag = None;
+            return;
+        }
+
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let pointer_pos = ui
+            .ctx()
+            .input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()));
+
+        let mut drop_target: Option<(u64, DropZone, Rect)> = None;
+        if let Some(pos) = pointer_pos {
+            if let Some(target) = pane_rects.iter().find(|pr| pr.rect.contains(pos)) {
+                let zone = resolve_drag_drop_zone(&self.editor.layout, &payload, *target, pos);
+                if let Some(zone) = zone {
+                    drop_target = Some((target.pane_id, zone, target.rect));
+                }
+            }
+
+            let fg = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("split-drag-overlay"),
+            ));
+
+            if let Some((_, zone, target_rect)) = drop_target {
+                let preview = drop_preview_rect(target_rect, zone);
+                fg.rect(
+                    preview.shrink(2.0),
+                    4.0,
+                    ACCENT.gamma_multiply(0.18),
+                    Stroke::new(2.0, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                let hint = zone.label(payload.is_pane());
+                let galley = ui.fonts_mut(|f| {
+                    f.layout_no_wrap(hint.to_owned(), FontId::proportional(12.0), TEXT)
+                });
+                let pill_size = galley.size() + Vec2::new(20.0, 10.0);
+                let pill_rect = Rect::from_center_size(preview.center(), pill_size);
+                fg.rect(
+                    pill_rect,
+                    6.0,
+                    Color32::from_rgba_unmultiplied(16, 25, 35, 235),
+                    Stroke::new(1.0, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                fg.galley(pill_rect.center() - galley.size() * 0.5, galley, TEXT);
+            }
+
+            let badge_text = format!("Movendo: {}", payload.display_label());
+            let badge_galley =
+                ui.fonts_mut(|f| f.layout_no_wrap(badge_text, FontId::proportional(11.5), ACCENT));
+            let badge_pos = pos + Vec2::new(14.0, 14.0);
+            let badge_rect =
+                Rect::from_min_size(badge_pos, badge_galley.size() + Vec2::new(14.0, 8.0));
+            fg.rect(
+                badge_rect,
+                5.0,
+                SURFACE,
+                Stroke::new(1.0, ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            fg.galley(badge_pos + Vec2::new(7.0, 4.0), badge_galley, ACCENT);
+        }
+
+        let released = ui
+            .ctx()
+            .input(|i| i.pointer.any_released() || !i.pointer.primary_down());
+        if released {
+            if let Some((target_pane_id, zone, _)) = drop_target {
+                let mutated = match payload {
+                    SplitDragPayload::Pane { pane_id, .. } => {
+                        self.editor.layout.move_pane(pane_id, target_pane_id, zone)
+                    }
+                    SplitDragPayload::Tab {
+                        source_pane_id,
+                        doc_id,
+                        ..
+                    } => {
+                        let moved = self.editor.layout.move_tab(
+                            source_pane_id,
+                            doc_id,
+                            target_pane_id,
+                            zone,
+                        );
+                        if !moved && self.editor.layout.editor_pane_count() >= MAX_EDITOR_PANES {
+                            self.ui.notification = Some((
+                                format!(
+                                    "Limite máximo de {} divisões simultâneas atingido",
+                                    MAX_EDITOR_PANES
+                                ),
+                                true,
+                            ));
+                        }
+                        moved
+                    }
+                    SplitDragPayload::ExplorerFile {
+                        path, sample_name, ..
+                    } => {
+                        let doc_id = if let Some(path) = path {
+                            self.ensure_doc_for_path(&path)
+                        } else if let Some(name) = sample_name {
+                            Some(self.ensure_doc_for_sample(name))
+                        } else {
+                            None
+                        };
+                        if let Some(doc_id) = doc_id {
+                            if zone == DropZone::Center {
+                                self.editor.activate_in_pane(target_pane_id, doc_id);
+                                true
+                            } else if self
+                                .editor
+                                .layout
+                                .split_pane_with_doc(target_pane_id, zone, doc_id)
+                                .is_some()
+                            {
+                                true
+                            } else {
+                                if self.editor.layout.editor_pane_count() >= MAX_EDITOR_PANES {
+                                    self.ui.notification = Some((
+                                        format!(
+                                            "Limite máximo de {} divisões simultâneas atingido",
+                                            MAX_EDITOR_PANES
+                                        ),
+                                        true,
+                                    ));
+                                }
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if mutated {
+                    self.editor.sync_from_layout();
+                    self.persist_active_workspace();
+                }
+            }
+            self.editor.layout.drag = None;
+        }
+    }
+
+    fn pane_tabs_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane_id: u64,
+        pane_rect: Rect,
+        editor_pane_count: usize,
+    ) {
+        let mut choose: Option<u64> = None;
+        let mut close: Option<u64> = None;
+        let mut start_drag: Option<SplitDragPayload> = None;
+
+        let is_focused = pane_id == self.editor.layout.focused_editor;
+        let compact = pane_rect.width() < 360.0;
+        let bar_height = pane_tab_bar_height(pane_rect);
+        let slant = if compact { 7.0 } else { 10.0 };
+        let bar_rect =
+            Rect::from_min_size(ui.cursor().min, Vec2::new(pane_rect.width(), bar_height));
+
+        ui.painter()
+            .rect_filled(bar_rect, 0.0, Color32::from_rgb(19, 28, 38));
+        let top_border = if editor_pane_count > 1 && is_focused {
+            Stroke::new(2.0, ACCENT.gamma_multiply(0.85))
+        } else {
+            Stroke::new(1.0, BORDER)
+        };
+        ui.painter()
+            .hline(bar_rect.x_range(), bar_rect.top(), top_border);
+        ui.painter().hline(
+            bar_rect.x_range(),
+            bar_rect.bottom() - 1.0,
+            Stroke::new(1.0, BORDER),
+        );
+
+        let pane_tabs = self
+            .editor
+            .layout
+            .editor_pane(pane_id)
+            .map(|p| p.tabs.clone())
+            .unwrap_or_default();
+        let pane_active = self
+            .editor
+            .layout
+            .editor_pane(pane_id)
+            .map(|p| p.active)
+            .unwrap_or(0);
+
+        let tabs_w = bar_rect.width().max(24.0);
+
+        ui.allocate_ui_with_layout(
+            Vec2::new(bar_rect.width(), bar_height),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+
+                // Abas desta divisão
+                ui.allocate_ui_with_layout(
+                    Vec2::new(tabs_w, bar_height),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        egui::ScrollArea::horizontal()
+                            .id_salt(("tabs-scroll", pane_id))
+                            .max_width(tabs_w)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .show(ui, |ui| {
+                                ui.set_min_height(bar_height);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    let tab_count = pane_tabs.len();
+                                    for (idx, &id) in pane_tabs.iter().enumerate() {
+                                        let Some(d) =
+                                            self.editor.documents.iter().find(|d| d.id == id)
+                                        else {
+                                            continue;
+                                        };
+                                        let active = id == pane_active;
+                                        let (tab_icon, tab_icon_color) =
+                                            file_icon_for_name(&d.name);
+                                        let name = format!(
+                                            "{}{}",
+                                            d.name,
+                                            if d.is_dirty() { "  •" } else { "" }
+                                        );
+                                        let font_size = if compact { 12.0 } else { 13.0 };
+                                        let font_id = FontId::proportional(font_size);
+                                        let galley = ui.fonts_mut(|f| {
+                                            f.layout_no_wrap(
+                                                name.clone(),
+                                                font_id,
+                                                if active { TEXT } else { SECONDARY },
+                                            )
+                                        });
+                                        let left_pad = if compact {
+                                            8.0
+                                        } else if idx == 0 {
+                                            10.0
+                                        } else {
+                                            14.0
+                                        };
+                                        let min_tab_w = if compact { 82.0 } else { 110.0 };
+                                        let tab_w = (left_pad
+                                            + 14.0
+                                            + 6.0
+                                            + galley.size().x
+                                            + 8.0
+                                            + 16.0
+                                            + 14.0)
+                                            .max(min_tab_w);
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(tab_w, bar_height),
+                                            Sense::click_and_drag(),
+                                        );
+                                        let resp =
+                                            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        let hovered = resp.hovered();
+
+                                        let left_top_x = if idx == 0 {
+                                            rect.left()
+                                        } else {
+                                            rect.left() + slant * 0.5
+                                        };
+                                        let left_bot_x = if idx == 0 {
+                                            rect.left()
+                                        } else {
+                                            rect.left() - slant * 0.5
+                                        };
+                                        let right_top_x = rect.right() + slant * 0.5;
+                                        let right_bot_x = rect.right() - slant * 0.5;
+
+                                        let poly = vec![
+                                            egui::pos2(left_top_x, rect.top() + 1.0),
+                                            egui::pos2(right_top_x, rect.top() + 1.0),
+                                            egui::pos2(right_bot_x, rect.bottom() - 1.0),
+                                            egui::pos2(left_bot_x, rect.bottom() - 1.0),
+                                        ];
+                                        let fill = if active {
+                                            EDITOR
+                                        } else if hovered {
+                                            Color32::from_rgb(28, 41, 54)
+                                        } else {
+                                            Color32::from_rgb(19, 28, 38)
+                                        };
+                                        ui.painter().add(egui::Shape::convex_polygon(
+                                            poly,
+                                            fill,
+                                            Stroke::NONE,
+                                        ));
+
+                                        if active {
+                                            ui.painter().line_segment(
+                                                [
+                                                    egui::pos2(left_top_x, rect.top() + 1.0),
+                                                    egui::pos2(right_top_x, rect.top() + 1.0),
+                                                ],
+                                                Stroke::new(
+                                                    2.0,
+                                                    if is_focused {
+                                                        ACCENT
+                                                    } else {
+                                                        ACCENT.gamma_multiply(0.5)
+                                                    },
+                                                ),
+                                            );
+                                        }
+
+                                        if idx + 1 < tab_count || active || hovered {
+                                            ui.painter().line_segment(
+                                                [
+                                                    egui::pos2(right_top_x, rect.top() + 1.0),
+                                                    egui::pos2(right_bot_x, rect.bottom() - 1.0),
+                                                ],
+                                                Stroke::new(
+                                                    1.2,
+                                                    if active || hovered {
+                                                        ACCENT.gamma_multiply(0.55)
+                                                    } else {
+                                                        BORDER
+                                                    },
+                                                ),
+                                            );
+                                        }
+
+                                        let icon_rect = Rect::from_center_size(
+                                            egui::pos2(
+                                                rect.left() + left_pad + 7.0,
+                                                rect.center().y,
+                                            ),
+                                            Vec2::splat(14.0),
+                                        );
+                                        icons::draw(
+                                            ui.painter(),
+                                            icon_rect,
+                                            tab_icon,
+                                            tab_icon_color,
+                                        );
+
+                                        let text_pos = egui::pos2(
+                                            icon_rect.right() + 6.0,
+                                            rect.center().y - galley.size().y * 0.5,
+                                        );
+                                        let text_color =
+                                            if active || hovered { TEXT } else { SECONDARY };
+                                        ui.painter().galley(text_pos, galley, text_color);
+
+                                        let close_rect = Rect::from_center_size(
+                                            egui::pos2(rect.right() - 14.0, rect.center().y),
+                                            Vec2::splat(16.0),
+                                        );
+                                        let close_resp = ui
+                                            .interact(
+                                                close_rect,
+                                                ui.scope_id().with((
+                                                    "editor-tab-close",
+                                                    pane_id,
+                                                    id,
+                                                )),
+                                                Sense::click(),
+                                            )
+                                            .on_hover_text("Fechar aba · Ctrl+W")
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if close_resp.hovered() {
+                                            ui.painter().rect_filled(close_rect, 4.0, RAISED);
+                                        }
+                                        icons::draw(
+                                            ui.painter(),
+                                            close_rect.shrink(3.0),
+                                            Icon::Close,
+                                            if active || close_resp.hovered() {
+                                                TEXT
+                                            } else {
+                                                SECONDARY
+                                            },
+                                        );
+
+                                        if close_resp.clicked() {
+                                            close = Some(id);
+                                        } else if resp.drag_started()
+                                            && !close_resp.is_pointer_button_down_on()
+                                        {
+                                            start_drag = Some(SplitDragPayload::Tab {
+                                                source_pane_id: pane_id,
+                                                doc_id: id,
+                                                label: d.name.clone(),
+                                            });
+                                        } else if resp.clicked() {
+                                            choose = Some(id);
+                                        }
+                                    }
+                                });
+                            });
+                    },
+                );
+            },
+        );
+
+        if let Some(drag) = start_drag {
+            self.editor.layout.drag = Some(drag);
+        }
+        if let Some(id) = choose {
+            self.editor.activate_in_pane(pane_id, id);
+            self.persist_active_workspace();
+        }
+        if let Some(id) = close {
+            self.request_tab_close_in_pane(pane_id, id);
+        }
+    }
+
+    fn editor_pane_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane_id: u64,
+        pane_rect: Rect,
+        editor_pane_count: usize,
+    ) {
+        self.pane_tabs_ui(ui, pane_id, pane_rect, editor_pane_count);
+
+        let pane_active = self
+            .editor
+            .layout
+            .editor_pane(pane_id)
+            .map(|p| p.active)
+            .unwrap_or(0);
+        let index = self
+            .editor
+            .documents
+            .iter()
+            .position(|d| d.id == pane_active);
+
+        let Some(index) = index else {
+            if editor_pane_count <= 1 && self.editor.documents.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        icons::logo(ui, 56.);
+                        ui.add_space(12.);
+                        ui.heading("Espaço para a próxima ideia");
+                        label(
+                            ui,
+                            "Abra um arquivo com Ctrl+O ou explore os exemplos.",
+                            SECONDARY,
+                            14.,
+                        );
+                    });
+                });
+            } else {
+                let open_choices: Vec<(u64, String)> = self
+                    .editor
+                    .documents
+                    .iter()
+                    .take(6)
+                    .map(|d| (d.id, d.name.clone()))
+                    .collect();
+                let mut pick_doc = None;
+                let mut close_empty_pane = false;
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        let compact_h = pane_rect.height() < 190.0;
+                        if !compact_h {
+                            icons::draw_inline(ui, Icon::LayoutGrid, 24.0, MUTED);
+                            ui.add_space(6.0);
+                        }
+                        label(
+                            ui,
+                            "Divisão vazia",
+                            TEXT,
+                            if compact_h { 12.0 } else { 13.5 },
+                        );
+                        if !compact_h {
+                            label(
+                                ui,
+                                "Clique no Explorador, Ctrl+P ou arraste uma aba",
+                                SECONDARY,
+                                11.5,
+                            );
+                        }
+                        if !open_choices.is_empty() && pane_rect.height() >= 135.0 {
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for (doc_id, name) in &open_choices {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(name).size(11.0).color(ACCENT),
+                                            )
+                                            .fill(RAISED)
+                                            .stroke(Stroke::new(1.0, BORDER))
+                                            .corner_radius(4.0)
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        pick_doc = Some(*doc_id);
+                                    }
+                                }
+                            });
+                        }
+                        if editor_pane_count > 1 && pane_rect.height() >= 105.0 {
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Fechar divisão").size(11.0).color(SECONDARY),
+                                    )
+                                    .fill(SURFACE)
+                                    .stroke(Stroke::new(1.0, BORDER))
+                                    .corner_radius(4.0)
+                                    .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                close_empty_pane = true;
+                            }
+                        }
+                    });
+                });
+                if let Some(doc_id) = pick_doc {
+                    self.editor.activate_in_pane(pane_id, doc_id);
+                    self.persist_active_workspace();
+                } else if close_empty_pane && self.editor.layout.close_editor_pane(pane_id) {
+                    self.editor.sync_from_layout();
+                    self.persist_active_workspace();
+                }
+            }
+            return;
+        };
+
         let font_size = self.ui.font_size;
         let lang = self.editor.documents[index].language();
         let theme = egui_extras::syntax_highlighting::CodeTheme::dark(font_size);
         let doc_id = self.editor.documents[index].id;
         let line_count = self.editor.documents[index].text.split('\n').count();
+        let narrow_pane = pane_rect.width() < 360.0;
+        let gutter_w = if narrow_pane { 36.0 } else { 56.0 };
+        let gutter_gap = if narrow_pane { 6.0 } else { 12.0 };
+
+        let mut current_line = self
+            .editor
+            .layout
+            .editor_pane(pane_id)
+            .map_or(1, |p| p.line.max(1));
+        let mut current_col = self
+            .editor
+            .layout
+            .editor_pane(pane_id)
+            .map_or(1, |p| p.column.max(1));
+
         egui::ScrollArea::both()
-            .id_salt(("editor-scroll", doc_id))
+            .id_salt(("editor-scroll", pane_id, doc_id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(6.);
@@ -358,12 +959,12 @@ impl BlackHoleApp {
                     let row_height = ui.fonts_mut(|f| f.row_height(&font));
                     let (gutter, _) = ui.allocate_exact_size(
                         Vec2::new(
-                            56.,
+                            gutter_w,
                             (line_count as f32 * row_height).max(ui.available_height()),
                         ),
-                        egui::Sense::hover(),
+                        Sense::hover(),
                     );
-                    ui.add_space(12.);
+                    ui.add_space(gutter_gap);
                     let mut layouter =
                         |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _wrap_width: f32| {
                             let mut job = egui_extras::syntax_highlighting::highlight(
@@ -384,15 +985,25 @@ impl BlackHoleApp {
                             ui.fonts_mut(|f| f.layout_job(job))
                         };
                     let mut output = TextEdit::multiline(&mut self.editor.documents[index].text)
-                        .id(egui::Id::unique(("document", doc_id)))
+                        .id(egui::Id::unique(("document", pane_id, doc_id)))
                         .font(font.clone())
                         .code_editor()
                         .desired_width(f32::INFINITY)
-                        .desired_rows(line_count.max(24))
+                        .desired_rows(line_count.max(12))
                         .frame(egui::Frame::NONE)
                         .layouter(&mut layouter)
                         .show(ui);
-                    if let Some((target_id, jump_line, jump_col)) = self.editor.pending_jump
+
+                    if output.response.has_focus() || output.response.clicked() {
+                        self.editor.layout.focused_editor = pane_id;
+                    }
+
+                    let jump_matches_pane = self
+                        .editor
+                        .pending_jump_pane
+                        .is_none_or(|target_pane| target_pane == pane_id);
+                    if jump_matches_pane
+                        && let Some((target_id, jump_line, jump_col)) = self.editor.pending_jump
                         && target_id == doc_id
                     {
                         let char_idx = char_offset_for_line_col(
@@ -410,26 +1021,32 @@ impl BlackHoleApp {
                         let target_y =
                             output.galley_pos.y + (jump_line.saturating_sub(1) as f32) * row_height;
                         ui.scroll_to_rect(
-                            egui::Rect::from_min_size(
+                            Rect::from_min_size(
                                 egui::pos2(output.galley_pos.x, target_y),
                                 Vec2::new(10., row_height),
                             ),
-                            Some(egui::Align::Center),
+                            Some(Align::Center),
                         );
-                        self.editor.line = jump_line;
-                        self.editor.column = jump_col;
+                        current_line = jump_line;
+                        current_col = jump_col;
                         self.editor.pending_jump = None;
+                        self.editor.pending_jump_pane = None;
                     } else if let Some(range) = output.cursor_range {
                         let char_index: usize = range.primary.index.into();
-                        let preceding: String = self.editor.documents[index]
-                            .text
-                            .chars()
-                            .take(char_index)
-                            .collect();
-                        self.editor.line = preceding.bytes().filter(|&b| b == b'\n').count() + 1;
-                        self.editor.column =
-                            preceding.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+                        let mut line = 1usize;
+                        let mut col = 1usize;
+                        for ch in self.editor.documents[index].text.chars().take(char_index) {
+                            if ch == '\n' {
+                                line += 1;
+                                col = 1;
+                            } else {
+                                col += 1;
+                            }
+                        }
+                        current_line = line;
+                        current_col = col;
                     }
+
                     let gutter_bottom = gutter.bottom().max(output.response.rect.bottom());
                     ui.painter().vline(
                         gutter.right() - 3.,
@@ -443,11 +1060,11 @@ impl BlackHoleApp {
                             let row_rect = row.rect();
                             let y = output.galley_pos.y + row_rect.center().y;
                             ui.painter().text(
-                                egui::pos2(gutter.right() - 14., y),
+                                egui::pos2(gutter.right() - if narrow_pane { 8. } else { 14. }, y),
                                 egui::Align2::RIGHT_CENTER,
                                 logical_line.to_string(),
                                 font.clone(),
-                                if logical_line == self.editor.line {
+                                if logical_line == current_line {
                                     ACCENT
                                 } else {
                                     MUTED.gamma_multiply(0.8)
@@ -463,6 +1080,15 @@ impl BlackHoleApp {
                     }
                 });
             });
+
+        if let Some(pane) = self.editor.layout.editor_pane_mut(pane_id) {
+            pane.line = current_line;
+            pane.column = current_col;
+        }
+        if pane_id == self.editor.layout.focused_editor {
+            self.editor.line = current_line;
+            self.editor.column = current_col;
+        }
     }
 }
 
@@ -484,4 +1110,69 @@ fn char_offset_for_line_col(text: &str, target_line: usize, target_col: usize) -
         }
     }
     text.chars().count()
+}
+
+pub(super) fn pane_tab_bar_height(pane_rect: Rect) -> f32 {
+    if pane_rect.width() < 360.0 {
+        30.0
+    } else {
+        34.0
+    }
+}
+
+pub(super) fn resolve_drag_drop_zone(
+    layout: &super::split::SplitLayout,
+    payload: &SplitDragPayload,
+    target: super::split::PaneRect,
+    pos: Pos2,
+) -> Option<DropZone> {
+    let tab_bar_bottom = (target.rect.top() + pane_tab_bar_height(target.rect)).min(target.rect.bottom());
+    let in_tab_bar = target.is_editor && pos.y <= tab_bar_bottom;
+    let body_rect = if target.is_editor && tab_bar_bottom < target.rect.bottom() {
+        Rect::from_min_max(Pos2::new(target.rect.left(), tab_bar_bottom), target.rect.max)
+    } else {
+        target.rect
+    };
+
+    match payload {
+        SplitDragPayload::Pane { pane_id, .. } => {
+            if *pane_id == target.pane_id {
+                None
+            } else {
+                Some(compute_drop_zone(target.rect, pos, true))
+            }
+        }
+        SplitDragPayload::Tab { source_pane_id, .. } => {
+            let is_self_pane = *source_pane_id == target.pane_id;
+            if is_self_pane {
+                let source_tab_count = layout
+                    .editor_pane(*source_pane_id)
+                    .map_or(0, |p| p.tabs.len());
+                if source_tab_count <= 1 || in_tab_bar {
+                    return None;
+                }
+                let zone = compute_drop_zone(body_rect, pos, true);
+                (zone != DropZone::Center).then_some(zone)
+            } else if target.is_editor {
+                if in_tab_bar {
+                    Some(DropZone::Center)
+                } else {
+                    Some(compute_drop_zone(body_rect, pos, true))
+                }
+            } else {
+                Some(compute_drop_zone(target.rect, pos, false))
+            }
+        }
+        SplitDragPayload::ExplorerFile { .. } => {
+            if target.is_editor {
+                if in_tab_bar {
+                    Some(DropZone::Center)
+                } else {
+                    Some(compute_drop_zone(body_rect, pos, true))
+                }
+            } else {
+                Some(compute_drop_zone(target.rect, pos, false))
+            }
+        }
+    }
 }

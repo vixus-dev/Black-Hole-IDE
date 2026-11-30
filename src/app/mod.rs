@@ -6,6 +6,7 @@ mod explorer;
 mod overlays_ui;
 mod palette;
 mod samples;
+mod split;
 mod state;
 mod workspace_ui;
 
@@ -18,6 +19,7 @@ use crate::{
     workspace::WorkspaceStore,
 };
 use eframe::egui::{self, Color32, Key};
+use split::SplitAxis;
 use state::{
     CaptureState, EditorState, ExecutionState, ExplorerState, PendingClose, UiState, WorkspaceState,
 };
@@ -116,15 +118,24 @@ impl BlackHoleApp {
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::J)) {
             self.ui.console_open = !self.ui.console_open;
+            self.editor.layout.ensure_console(self.ui.console_open);
             self.persist_active_workspace();
+        }
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                Key::Backslash,
+            )
+        }) {
+            self.split_focused_pane(SplitAxis::Vertical);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Backslash)) {
+            self.split_focused_pane(SplitAxis::Horizontal);
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Comma)) {
             self.ui.settings_open = !self.ui.settings_open;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::W))
-            && self.editor.active != 0
-        {
-            self.request_tab_close(self.editor.active);
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::W)) {
+            self.request_focused_close();
         }
         if self.ui.explorer_open && self.explorer.focused && !ctx.egui_wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::C)) {
@@ -138,6 +149,8 @@ impl BlackHoleApp {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.ui.palette_open = false;
             self.ui.settings_open = false;
+            self.editor.layout.drag = None;
+            self.close_workspace_dropdown();
             self.close_workspace_manager();
             self.explorer.context_menu = None;
             self.explorer.pending_delete = None;
@@ -219,9 +232,33 @@ impl eframe::App for BlackHoleApp {
             && self.explorer.pending_delete.is_none()
             && self.ui.error.is_none()
         {
-            if self.workspace.manager_open {
+            if self.workspace.cluster_dialog.open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.workspace.cluster_dialog.open = false;
+                }
+            } else if self.workspace.edit_modal.open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    if self.workspace.edit_modal.cluster_draft_open {
+                        self.workspace.edit_modal.cluster_draft_open = false;
+                    } else {
+                        self.workspace.edit_modal.open = false;
+                    }
+                }
+            } else if self.workspace.wizard.open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.workspace.wizard.open = false;
+                }
+            } else if self.workspace.manager_open {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
                     self.close_workspace_manager();
+                }
+            } else if self.workspace.pending_switch.is_some() {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.workspace.pending_switch = None;
+                }
+            } else if self.workspace.dropdown_open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.close_workspace_dropdown();
                 }
             } else {
                 self.shortcuts(&ctx);
@@ -248,35 +285,19 @@ impl eframe::App for BlackHoleApp {
                 .frame(theme::glass_frame())
                 .show(ui, |ui| self.explorer_ui(ui));
         }
-        if self.ui.console_open {
-            let viewport_h = ctx.input(|i| i.content_rect().height());
-            let max_console_h = (viewport_h * 0.42).clamp(200., 390.);
-            let default_console_h = if viewport_h < 700. { 210. } else { 255. };
-            egui::Panel::bottom("console")
-                .default_size(default_console_h)
-                .min_size(165.)
-                .max_size(max_console_h)
-                .resizable(true)
-                .frame(
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(20, 30, 41))
-                        .inner_margin(egui::Margin {
-                            left: 10,
-                            right: 10,
-                            top: 6,
-                            bottom: 8,
-                        }),
-                )
-                .show(ui, |ui| self.console_ui(ui));
-        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(EDITOR).inner_margin(0))
-            .show(ui, |ui| self.editor_ui(ui));
+            .show(ui, |ui| self.workspace_area_ui(ui));
         self.explorer_context_menu_ui(&ctx);
         self.export_toast_ui(&ctx);
         self.palette_ui(&ctx);
         self.settings_ui(&ctx);
+        self.workspace_dropdown_ui(&ctx);
         self.workspace_manager_ui(&ctx);
+        self.pending_workspace_switch_modal_ui(&ctx);
+        self.new_workspace_wizard_ui(&ctx);
+        self.edit_workspace_ui(&ctx);
+        self.cluster_dialog_ui(&ctx);
         self.pre_run_modal_ui(&ctx);
         self.delete_confirm_modal_ui(&ctx);
         self.close_modal(&ctx);
