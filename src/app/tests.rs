@@ -1,7 +1,7 @@
 use super::console::presentation::{TerminalTabStatusKind, classify_terminal_tab};
 use super::explorer::tree::{
     ExplorerNode, ExplorerNodeKind, build_disk_tree, build_sample_tree, default_expanded_nodes,
-    disk_node_key, expand_project_defaults, file_icon_for_name, is_java_explorer_selection,
+    disk_node_key, file_icon_for_name, is_java_explorer_selection,
 };
 use super::state::{ExplorerSelection, NewItemMockKind};
 use super::*;
@@ -10,7 +10,6 @@ use crate::{
     icons::Icon,
     theme::ERROR,
 };
-use std::collections::HashSet;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -344,9 +343,10 @@ fn package_classification_and_explorer_tree_model() {
     assert!(!sample.children[1].is_java_file);
 
     let expanded_defaults = default_expanded_nodes();
-    assert!(expanded_defaults.contains(&sample.key));
-    assert!(expanded_defaults.contains(&sample.children[0].key));
-    assert!(expanded_defaults.contains(&sample.children[0].children[0].key));
+    assert!(
+        expanded_defaults.is_empty(),
+        "projetos devem iniciar fechados por padrão"
+    );
 
     let proj_dir = temp_project_dir("explorer-tree");
     fs::write(proj_dir.join("pom.xml"), "<project/>").unwrap();
@@ -395,29 +395,240 @@ fn package_classification_and_explorer_tree_model() {
     assert_eq!(resources_node.kind, ExplorerNodeKind::Folder);
     let java_node = find_child(main_node, "java");
     assert_eq!(java_node.kind, ExplorerNodeKind::Folder);
-    let local_node = find_child(java_node, "local");
-    assert_eq!(local_node.kind, ExplorerNodeKind::Package);
-    let blackhole_node = find_child(local_node, "blackhole");
-    assert_eq!(blackhole_node.kind, ExplorerNodeKind::Package);
-    let eco_file = find_child(blackhole_node, "Eco.java");
+    let compacted_pkg = find_child(java_node, "local.blackhole");
+    assert_eq!(compacted_pkg.kind, ExplorerNodeKind::Package);
+    assert!(
+        compacted_pkg
+            .disk_path
+            .as_ref()
+            .is_some_and(|p| same_file_path(p, &proj_dir.join("src/main/java/local/blackhole")))
+    );
+    let eco_file = find_child(compacted_pkg, "Eco.java");
     assert_eq!(eco_file.kind, ExplorerNodeKind::File);
     assert!(eco_file.is_java_file);
 
     let test_node = find_child(src_node, "test");
     let test_java = find_child(test_node, "java");
-    let test_local = find_child(test_java, "local");
+    let test_compacted = find_child(test_java, "local.blackhole");
     assert_eq!(test_java.kind, ExplorerNodeKind::Folder);
-    assert_eq!(test_local.kind, ExplorerNodeKind::Package);
+    assert_eq!(test_compacted.kind, ExplorerNodeKind::Package);
 
-    let mut expanded = HashSet::new();
-    expand_project_defaults(&root_node, &mut expanded);
-    assert!(expanded.contains(&disk_tree.key));
-    assert!(expanded.contains(&src_node.key));
-    assert!(expanded.contains(&main_node.key));
-    assert!(expanded.contains(&java_node.key));
-    assert!(expanded.contains(&local_node.key));
-    assert!(expanded.contains(&blackhole_node.key));
-    assert!(!expanded.contains(&docs_node.key));
+    // Garante que ao adicionar/carregar projeto ele permaneça fechado por padrão
+    let runtime = ExecutionCoordinator::new(Arc::new(|| {}));
+    let mut app = BlackHoleApp::new_with_runtime(runtime);
+    app.add_project_path(&proj_dir);
+    assert!(
+        !app.explorer.expanded_nodes.contains(&disk_tree.key),
+        "projeto recém-adicionado deve iniciar fechado por padrão"
+    );
+    assert!(
+        app.explorer.expanded_nodes.is_empty(),
+        "nenhum projeto deve ser expandido automaticamente por padrão"
+    );
+}
+
+#[test]
+fn empty_middle_packages_compact_and_respect_branches_and_files() {
+    let proj_dir = temp_project_dir("compact-packages");
+    fs::write(proj_dir.join("pom.xml"), "<project/>").unwrap();
+    // Cadeia simples: sptech -> school (vazio no meio) => sptech.school
+    fs::create_dir_all(proj_dir.join("src/main/java/sptech/school")).unwrap();
+    fs::write(
+        proj_dir.join("src/main/java/sptech/school/App.java"),
+        "package sptech.school; public class App {}",
+    )
+    .unwrap();
+    // Cadeia longa com ramificação no fim: br -> com -> demo -> (api, core -> impl)
+    fs::create_dir_all(proj_dir.join("src/main/java/br/com/demo/api")).unwrap();
+    fs::create_dir_all(proj_dir.join("src/main/java/br/com/demo/core/impl")).unwrap();
+    fs::write(
+        proj_dir.join("src/main/java/br/com/demo/api/Api.java"),
+        "package br.com.demo.api; public class Api {}",
+    )
+    .unwrap();
+    fs::write(
+        proj_dir.join("src/main/java/br/com/demo/core/impl/CoreImpl.java"),
+        "package br.com.demo.core.impl; public class CoreImpl {}",
+    )
+    .unwrap();
+    // Pacote pai NÃO vazio (tem arquivo próprio + subpacote) => não deve compactar
+    fs::create_dir_all(proj_dir.join("src/main/java/mixed/sub")).unwrap();
+    fs::write(
+        proj_dir.join("src/main/java/mixed/Root.java"),
+        "package mixed; public class Root {}",
+    )
+    .unwrap();
+    fs::write(
+        proj_dir.join("src/main/java/mixed/sub/Leaf.java"),
+        "package mixed.sub; public class Leaf {}",
+    )
+    .unwrap();
+    // Pacotes vazios sem arquivos => ainda compactam entre si
+    fs::create_dir_all(proj_dir.join("src/main/java/vazio/interno")).unwrap();
+
+    let root_node = read_project_tree(&proj_dir).unwrap();
+    let disk_tree = build_disk_tree(&root_node, 0, false);
+
+    fn find_child<'a>(parent: &'a ExplorerNode, name: &str) -> &'a ExplorerNode {
+        parent
+            .children
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| {
+                let names: Vec<&str> = parent.children.iter().map(|c| c.name.as_str()).collect();
+                panic!("missing child '{name}' in {names:?}")
+            })
+    }
+
+    let java_node = find_child(find_child(find_child(&disk_tree, "src"), "main"), "java");
+
+    let sptech_school = find_child(java_node, "sptech.school");
+    assert_eq!(sptech_school.kind, ExplorerNodeKind::Package);
+    assert_eq!(
+        find_child(sptech_school, "App.java").kind,
+        ExplorerNodeKind::File
+    );
+
+    let br_com_demo = find_child(java_node, "br.com.demo");
+    assert_eq!(br_com_demo.kind, ExplorerNodeKind::Package);
+    assert_eq!(
+        find_child(br_com_demo, "api").kind,
+        ExplorerNodeKind::Package
+    );
+    let core_impl = find_child(br_com_demo, "core.impl");
+    assert_eq!(core_impl.kind, ExplorerNodeKind::Package);
+    assert_eq!(
+        find_child(core_impl, "CoreImpl.java").kind,
+        ExplorerNodeKind::File
+    );
+
+    let mixed = find_child(java_node, "mixed");
+    assert_eq!(mixed.kind, ExplorerNodeKind::Package);
+    assert_eq!(find_child(mixed, "Root.java").kind, ExplorerNodeKind::File);
+    assert_eq!(find_child(mixed, "sub").kind, ExplorerNodeKind::Package);
+
+    let vazio_interno = find_child(java_node, "vazio.interno");
+    assert_eq!(vazio_interno.kind, ExplorerNodeKind::Package);
+    assert!(vazio_interno.children.is_empty());
+
+    // Projeto Java simples sem Maven (src/sptech/school/Main.java)
+    let plain_proj = temp_project_dir("compact-packages-plain");
+    fs::create_dir_all(plain_proj.join("src/sptech/school")).unwrap();
+    fs::write(
+        plain_proj.join("src/sptech/school/Main.java"),
+        "package sptech.school; public class Main {}",
+    )
+    .unwrap();
+    let plain_root = read_project_tree(&plain_proj).unwrap();
+    let plain_tree = build_disk_tree(&plain_root, 0, false);
+    let plain_src = find_child(&plain_tree, "src");
+    assert_eq!(plain_src.kind, ExplorerNodeKind::Folder);
+    let plain_pkg = find_child(plain_src, "sptech.school");
+    assert_eq!(plain_pkg.kind, ExplorerNodeKind::Package);
+    assert_eq!(
+        find_child(plain_pkg, "Main.java").kind,
+        ExplorerNodeKind::File
+    );
+}
+
+#[test]
+fn removing_or_deleting_project_closes_all_its_open_tabs() {
+    let store = temp_workspace_store("close-tabs-on-remove");
+    let proj_a = temp_project_dir("close-tabs-a");
+    let proj_b = temp_project_dir("close-tabs-b");
+    fs::create_dir_all(proj_a.join("src/pkg")).unwrap();
+    let a_main = proj_a.join("Main.java");
+    let a_helper = proj_a.join("src/pkg/Helper.java");
+    let b_keep = proj_b.join("Keep.java");
+    fs::write(&a_main, "public class Main {}\n").unwrap();
+    fs::write(&a_helper, "package pkg; public class Helper {}\n").unwrap();
+    fs::write(&b_keep, "public class Keep {}\n").unwrap();
+
+    let mut app = new_headless_app_with_store(store.clone());
+    app.create_and_activate_workspace("Tabs WS", false).unwrap();
+    app.add_project_path(&proj_a);
+    app.add_project_path(&proj_b);
+
+    assert!(app.open_path(a_main.clone()));
+    assert!(app.open_path(a_helper.clone()));
+    assert!(app.open_path(b_keep.clone()));
+
+    // Torna uma das abas de proj_a dirty para garantir fechamento completo sem bloqueio
+    let helper_doc = app
+        .editor
+        .documents
+        .iter_mut()
+        .find(|d| d.name == "Helper.java")
+        .unwrap();
+    helper_doc.text.push_str("// dirty\n");
+    let helper_id = helper_doc.id;
+    app.ui.pending_close = Some(super::state::PendingClose::Tab(helper_id));
+
+    // 1. Remover proj_a do workspace fecha todas as abas dele e preserva b_keep
+    let proj_a_canon = app.explorer.projects[0].path.clone();
+    app.remove_from_workspace(Some(ExplorerSelection {
+        key: disk_node_key(&proj_a_canon),
+        name: app.explorer.projects[0].name.clone(),
+        kind: ExplorerNodeKind::Project,
+        disk_path: Some(proj_a_canon),
+        sample_file: None,
+    }));
+    assert_eq!(app.editor.tabs.len(), 1);
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(app.editor.documents[0].name, "Keep.java");
+    assert!(app.ui.pending_close.is_none());
+    assert!(a_main.is_file(), "remover do workspace preserva disco");
+
+    // Reabrir no mesmo store confirma que as abas fechadas não foram persistidas
+    let mut reopened = new_headless_app_with_store(store);
+    assert_eq!(reopened.editor.tabs.len(), 1);
+    assert_eq!(reopened.editor.documents[0].name, "Keep.java");
+
+    // 2. Deletar proj_b do disco usando caminho não-canônico fecha completamente a aba dele
+    reopened.request_delete_from_disk(Some(ExplorerSelection {
+        key: disk_node_key(&proj_b),
+        name: "close-tabs-b".to_owned(),
+        kind: ExplorerNodeKind::Project,
+        disk_path: Some(proj_b.clone()),
+        sample_file: None,
+    }));
+    reopened.confirm_delete_from_disk();
+    assert!(!proj_b.exists());
+    assert!(reopened.editor.tabs.is_empty());
+    assert!(reopened.editor.documents.is_empty());
+    assert_eq!(reopened.editor.active, 0);
+}
+
+#[test]
+fn console_empty_terminal_and_problems_tab_render_without_history() {
+    let mut app = new_headless_app();
+    app.exec.history.push(super::state::ExecutionHistoryEntry {
+        instance_id: 1,
+        project_name: "demo".to_owned(),
+        main_class: "Main".to_owned(),
+        build_number: Some(1),
+        pid: Some(1234),
+        state: RunState::Exited { code: 0 },
+        timing: Default::default(),
+        diagnostics: Vec::new(),
+    });
+
+    for problems_open in [false, true] {
+        app.ui.problems_open = problems_open;
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(1024., 300.),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            app.console_ui(ui);
+        });
+        output.textures_delta.clear();
+    }
 }
 
 #[test]
@@ -849,7 +1060,7 @@ fn workspace_switch_rename_and_delete_preserves_disk_projects() {
 }
 
 #[test]
-fn workspace_libs_sync_and_export_workspace_jar() {
+fn workspace_libs_sync_and_export_workspace_zip() {
     let store = temp_workspace_store("ws-libs-jar-store");
     let proj_dir = temp_project_dir("ws-libs-proj");
     fs::write(
@@ -880,17 +1091,17 @@ fn workspace_libs_sync_and_export_workspace_jar() {
             &imported
         ));
 
-        let exported_jar = app
-            .export_active_workspace_jar()
-            .expect("export workspace jar");
-        assert!(exported_jar.is_file());
-        assert!(exported_jar.to_string_lossy().contains(&format!(
-            "jars{}{}.jar",
+        let exported_zip = app
+            .export_active_workspace_zip()
+            .expect("export workspace zip");
+        assert!(exported_zip.is_file());
+        assert!(exported_zip.to_string_lossy().contains(&format!(
+            "exports{}{}.zip",
             std::path::MAIN_SEPARATOR,
             ws.id
         )));
-        let jar_bytes = fs::read(&exported_jar).unwrap();
-        assert!(jar_bytes.starts_with(b"PK\x03\x04"));
+        let zip_bytes = fs::read(&exported_zip).unwrap();
+        assert!(zip_bytes.starts_with(b"PK\x03\x04"));
         assert!(app.explorer.export_toast.is_some());
         ws.id
     };
@@ -993,6 +1204,8 @@ fn workspace_manager_ui_renders_cleanly_at_1440x900_and_960x640() {
         }),
         open_submenu: None,
         submenu_anchor_y: 180.,
+        open_nested: None,
+        nested_anchor_y: 0.,
         just_opened: true,
     });
     let ctx = egui::Context::default();
@@ -1069,4 +1282,1649 @@ fn default_workspace_persists_imported_projects_and_allows_removing_demo() {
         reopened.workspace.should_show_sample_demo(),
     );
     assert!(trees.iter().all(|n| n.key != "sample://orbit-demo"));
+}
+
+#[test]
+fn global_clusters_colors_assignment_import_and_strict_sidebar_ordering() {
+    use super::explorer::tree::{build_explorer_sections, rgba_to_color32};
+    use crate::workspace::{self, CLUSTER_COLOR_PRESETS};
+
+    let store = temp_workspace_store("clusters-ordering-store");
+    let proj_clustered = temp_project_dir("cl-proj-clustered");
+    let proj_standalone = temp_project_dir("cl-proj-standalone");
+    let isolated_dir = temp_project_dir("cl-isolated-dir");
+    let isolated_file = isolated_dir.join("LooseNotes.java");
+    fs::write(proj_clustered.join("A.java"), "public class A {}\n").unwrap();
+    fs::write(proj_standalone.join("B.java"), "public class B {}\n").unwrap();
+    fs::write(&isolated_file, "public class LooseNotes {}\n").unwrap();
+
+    let custom_bg = [24, 34, 62, 215];
+    let custom_accent = [250, 118, 196, 255];
+
+    let cluster_id = {
+        let mut app = new_headless_app_with_store(store.clone());
+        app.create_and_activate_workspace("Cluster WS A", false)
+            .unwrap();
+        app.add_project_path(&proj_clustered);
+        app.add_project_path(&proj_standalone);
+        assert!(app.open_path(isolated_file.clone()));
+
+        let clustered_canon = app.explorer.projects[0].path.clone();
+
+        // 1. Cria cluster via diálogo usando paleta predefinida
+        app.open_new_cluster_dialog(Some(clustered_canon.clone()));
+        let preset = &CLUSTER_COLOR_PRESETS[1]; // Cosmic Violet
+        app.workspace.cluster_dialog.name_input = "Aulas Faculdade".to_owned();
+        app.workspace.cluster_dialog.apply_preset(preset);
+        app.save_cluster_dialog();
+
+        assert!(!app.workspace.cluster_dialog.open);
+        assert_eq!(app.workspace.clusters.len(), 1);
+        let created = app.workspace.clusters[0].clone();
+        assert_eq!(created.name, "Aulas Faculdade");
+        assert_eq!(created.preset_id.as_deref(), Some(preset.id));
+        assert_eq!(created.bg_color, preset.bg_color);
+        assert_eq!(created.accent_color, preset.accent_color);
+        assert!(app.explorer.expanded_clusters.contains(&created.id));
+
+        // 2. Verifica ordenação estrita no Explorador: Clusters -> Projetos independentes -> Arquivos isolados
+        let active_clusters = app.workspace.active_clusters();
+        let sections = build_explorer_sections(
+            &app.explorer.projects,
+            &app.workspace.missing_projects,
+            app.workspace.active.as_ref().map(|m| m.projects.as_slice()),
+            &active_clusters,
+            &app.editor.documents,
+            app.workspace.should_show_sample_demo(),
+        );
+        assert_eq!(sections.clusters.len(), 1);
+        assert_eq!(sections.clusters[0].projects.len(), 1);
+        assert_eq!(
+            sections.clusters[0].bg_color,
+            rgba_to_color32(preset.bg_color)
+        );
+        assert_eq!(
+            sections.clusters[0].accent_color,
+            rgba_to_color32(preset.accent_color)
+        );
+        assert_eq!(sections.standalone_projects.len(), 1);
+        assert_eq!(sections.isolated_files.len(), 1);
+        assert_eq!(sections.isolated_files[0].name, "LooseNotes.java");
+        assert_eq!(
+            sections.ordered_root_kinds(),
+            vec![
+                ExplorerNodeKind::Cluster,
+                ExplorerNodeKind::Project,
+                ExplorerNodeKind::File,
+            ]
+        );
+
+        // 3. Move projeto independente para dentro do cluster e remove novamente
+        let standalone_canon = app.explorer.projects[1].path.clone();
+        app.move_project_to_cluster(standalone_canon.clone(), Some(created.id.clone()));
+        assert_eq!(app.workspace.clusters[0].project_paths.len(), 2);
+        app.move_project_to_cluster(standalone_canon, None);
+        assert_eq!(app.workspace.clusters[0].project_paths.len(), 1);
+
+        // 4. Edita cluster com cores personalizadas (bg + accent, preset_id = None)
+        app.open_edit_cluster_dialog(&created.id);
+        app.workspace.cluster_dialog.name_input = "Faculdade Custom".to_owned();
+        app.workspace.cluster_dialog.preset_id = None;
+        app.workspace.cluster_dialog.bg_color = custom_bg;
+        app.workspace.cluster_dialog.accent_color = custom_accent;
+        app.save_cluster_dialog();
+
+        let edited = app.workspace.find_cluster(&created.id).unwrap();
+        assert_eq!(edited.name, "Faculdade Custom");
+        assert_eq!(edited.preset_id, None);
+        assert_eq!(edited.bg_color, custom_bg);
+        assert_eq!(edited.accent_color, custom_accent);
+
+        // Exercita renderização do Explorador (cluster expandido e recolhido) + diálogo de cluster
+        app.open_edit_cluster_dialog(&created.id);
+        for expanded in [true, false] {
+            if expanded {
+                app.explorer.expanded_clusters.insert(created.id.clone());
+            } else {
+                app.explorer.expanded_clusters.remove(&created.id);
+            }
+            let ctx = egui::Context::default();
+            theme::setup(&ctx);
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(1280., 800.),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                let ctx = ui.ctx().clone();
+                egui::Panel::left("explorer")
+                    .default_size(260.)
+                    .frame(theme::glass_frame())
+                    .show(ui, |ui| app.explorer_ui(ui));
+                app.cluster_dialog_ui(&ctx);
+            });
+            output.textures_delta.clear();
+        }
+        app.workspace.cluster_dialog.open = false;
+        created.id
+    };
+
+    // 5. Reabre app no mesmo store: cluster global e cores personalizadas persistem
+    let mut reopened = new_headless_app_with_store(store);
+    let persisted = reopened
+        .workspace
+        .find_cluster(&cluster_id)
+        .expect("global cluster must persist across restart");
+    assert_eq!(persisted.name, "Faculdade Custom");
+    assert_eq!(persisted.bg_color, custom_bg);
+    assert_eq!(persisted.accent_color, custom_accent);
+
+    // 6. Importa cluster global em um segundo workspace e testa detach vs delete global
+    reopened
+        .create_and_activate_workspace("Cluster WS B", false)
+        .unwrap();
+    assert!(reopened.explorer.projects.is_empty());
+    reopened.import_global_cluster_into_active_workspace(&cluster_id);
+    assert_eq!(reopened.workspace.active_clusters().len(), 1);
+    assert_eq!(
+        reopened.explorer.projects.len(),
+        1,
+        "importing global cluster must bring its projects into the workspace"
+    );
+
+    // Remover do workspace preserva cluster globalmente
+    reopened.detach_cluster_from_active_workspace(&cluster_id);
+    assert!(reopened.workspace.active_clusters().is_empty());
+    assert!(reopened.workspace.find_cluster(&cluster_id).is_some());
+
+    // Excluir cluster globalmente remove do store e das referências
+    reopened.delete_global_cluster(&cluster_id);
+    assert!(reopened.workspace.find_cluster(&cluster_id).is_none());
+    assert!(workspace::WorkspaceStore::list_clusters(&reopened.workspace.store).is_empty());
+}
+
+#[test]
+fn new_workspace_wizard_multi_folder_discovery_cluster_import_and_empty_creation() {
+    use crate::workspace::{self, CLUSTER_COLOR_PRESETS};
+
+    let store = temp_workspace_store("wizard-multi-folder-store");
+    let root_a = temp_project_dir("wiz-root-a");
+    let root_b = temp_project_dir("wiz-root-b");
+    let proj_maven = root_a.join("svc-maven");
+    let proj_java = root_a.join("svc-java");
+    let proj_gradle = root_b.join("svc-gradle");
+    fs::create_dir_all(&proj_maven).unwrap();
+    fs::create_dir_all(proj_java.join("src")).unwrap();
+    fs::create_dir_all(&proj_gradle).unwrap();
+    fs::write(proj_maven.join("pom.xml"), "<project/>").unwrap();
+    fs::write(proj_java.join("src/Main.java"), "public class Main {}").unwrap();
+    fs::write(proj_gradle.join("build.gradle"), "plugins {}").unwrap();
+
+    let proj_from_cluster = temp_project_dir("wiz-cluster-proj");
+    fs::write(proj_from_cluster.join("Cl.java"), "class Cl {}").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    let preset = &CLUSTER_COLOR_PRESETS[2];
+    let global_cluster = app
+        .workspace
+        .store
+        .create_cluster(
+            "Shared Services",
+            preset.bg_color,
+            preset.accent_color,
+            Some(preset.id.to_owned()),
+            vec![proj_from_cluster.clone()],
+        )
+        .unwrap();
+
+    // 1. Abre wizard e acumula projetos descobertos de duas pastas distintas + importa cluster global
+    app.open_new_workspace_wizard();
+    assert!(app.workspace.wizard.open);
+    app.workspace.wizard.name = "Multi Folder WS".to_owned();
+
+    let discovered_a = workspace::discover_projects_in_folder(&root_a).unwrap();
+    assert_eq!(discovered_a.len(), 2);
+    app.workspace
+        .wizard
+        .add_discovered(root_a.clone(), discovered_a);
+
+    let discovered_b = workspace::discover_projects_in_folder(&root_b).unwrap();
+    assert_eq!(discovered_b.len(), 1);
+    app.workspace
+        .wizard
+        .add_discovered(root_b.clone(), discovered_b);
+
+    assert_eq!(app.workspace.wizard.scanned_folders.len(), 2);
+    assert_eq!(app.workspace.wizard.discovered_projects.len(), 3);
+
+    // Seleciona apenas 2 dos 3 projetos (1 de root_a e 1 de root_b) + o cluster global
+    let p_maven_disc = app
+        .workspace
+        .wizard
+        .discovered_projects
+        .iter()
+        .find(|p| p.name == "svc-maven")
+        .unwrap()
+        .path
+        .clone();
+    let p_gradle_disc = app
+        .workspace
+        .wizard
+        .discovered_projects
+        .iter()
+        .find(|p| p.name == "svc-gradle")
+        .unwrap()
+        .path
+        .clone();
+    app.workspace.wizard.toggle_project_selection(&p_maven_disc);
+    app.workspace
+        .wizard
+        .toggle_project_selection(&p_gradle_disc);
+    app.workspace
+        .wizard
+        .toggle_cluster_selection(&global_cluster.id);
+
+    // Renderiza a janela do wizard em 1440x900 e 960x640 sem panic ou overflow
+    for (w, h) in [(1440.0_f32, 900.0_f32), (960.0_f32, 640.0_f32)] {
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(w, h),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            let ctx = ui.ctx().clone();
+            app.new_workspace_wizard_ui(&ctx);
+        });
+        output.textures_delta.clear();
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("new-workspace-wizard-modal")))
+            .expect("wizard window rect must exist");
+        assert!(rect.width() <= w && rect.height() <= h);
+    }
+
+    let created = app.create_workspace_from_wizard(false).unwrap();
+    assert!(!app.workspace.wizard.open);
+    assert_eq!(created.name, "Multi Folder WS");
+    assert_eq!(created.cluster_ids, vec![global_cluster.id.clone()]);
+    // 2 selecionados das pastas + 1 trazido pelo cluster global
+    assert_eq!(created.projects.len(), 3);
+    assert_eq!(app.explorer.projects.len(), 3);
+
+    // 2. Cria workspace vazio pelo wizard mesmo com seleções anteriores limpas
+    app.open_new_workspace_wizard();
+    app.workspace.wizard.name = "Workspace Vazio".to_owned();
+    let empty_ws = app.create_workspace_from_wizard(true).unwrap();
+    assert_eq!(empty_ws.name, "Workspace Vazio");
+    assert!(empty_ws.projects.is_empty());
+    assert!(empty_ws.cluster_ids.is_empty());
+    assert!(!app.workspace.should_show_sample_demo());
+}
+
+#[test]
+fn edit_workspace_renames_ids_projects_clusters_and_validates_collisions() {
+    use super::state::ClusterDraftState;
+
+    let store = temp_workspace_store("edit-ws-full-store");
+    let proj_one = temp_project_dir("edit-proj-one");
+    let proj_two = temp_project_dir("edit-proj-two");
+    let proj_three = temp_project_dir("edit-proj-three");
+    fs::write(proj_one.join("One.java"), "class One {}").unwrap();
+    fs::write(proj_two.join("Two.java"), "class Two {}").unwrap();
+    fs::write(proj_three.join("Three.java"), "class Three {}").unwrap();
+
+    let mut app = new_headless_app_with_store(store.clone());
+    let original = app
+        .create_and_activate_workspace("Original WS", false)
+        .unwrap();
+    app.add_project_path(&proj_one);
+    app.add_project_path(&proj_two);
+    assert_eq!(app.explorer.projects.len(), 2);
+
+    // Abre janela de edição para o workspace ativo
+    app.open_edit_workspace(&original.id).unwrap();
+    assert!(app.workspace.edit_modal.open);
+    assert_eq!(app.workspace.edit_modal.projects.len(), 2);
+
+    // Valida rejeição de IDs de projeto duplicados sem alterar estado em disco
+    app.workspace.edit_modal.projects[0].id_input = "dup-id".to_owned();
+    app.workspace.edit_modal.projects[1].id_input = "dup-id".to_owned();
+    assert!(app.commit_edit_workspace().is_err());
+    assert!(app.workspace.edit_modal.error.is_some());
+
+    // Edita identidade do workspace (nome + ID), renomeia/re-ID proj_one, remove proj_two, adiciona proj_three
+    app.workspace.edit_modal.error = None;
+    app.workspace.edit_modal.name_input = "Workspace Editado".to_owned();
+    app.workspace.edit_modal.id_input = "ws-custom-id".to_owned();
+    app.workspace.edit_modal.projects[0].name_input = "API Principal".to_owned();
+    app.workspace.edit_modal.projects[0].id_input = "api-core".to_owned();
+    app.workspace.edit_modal.projects[1].removed = true;
+    app.workspace
+        .edit_modal
+        .selected_new_paths
+        .push(proj_three.clone());
+
+    // Cria e vincula um cluster diretamente pelo editor do workspace
+    let mut draft = ClusterDraftState::new_default();
+    draft.name_input = "Core Services".to_owned();
+    draft.preset_id = None;
+    draft.bg_color = [18, 46, 52, 220];
+    draft.accent_color = [88, 232, 198, 255];
+    draft.toggle_project(&app.workspace.edit_modal.projects[0].path);
+    app.workspace.edit_modal.cluster_draft = draft;
+    app.workspace.edit_modal.cluster_draft_open = true;
+
+    // Renderiza janela de edição (com rascunho de cluster aberto e fechado) em 1440x900 e 960x640
+    for (w, h) in [(1440.0_f32, 900.0_f32), (960.0_f32, 640.0_f32)] {
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(w, h),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            let ctx = ui.ctx().clone();
+            app.edit_workspace_ui(&ctx);
+        });
+        output.textures_delta.clear();
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("edit-workspace-modal")))
+            .expect("edit workspace window rect must exist");
+        assert!(rect.width() <= w && rect.height() <= h);
+    }
+
+    let created_cluster = app.save_edit_workspace_cluster_draft().unwrap();
+    assert!(!app.workspace.edit_modal.cluster_draft_open);
+    assert!(
+        app.workspace
+            .edit_modal
+            .is_cluster_attached(&created_cluster.id)
+    );
+
+    let updated = app.commit_edit_workspace().unwrap();
+    assert!(!app.workspace.edit_modal.open);
+    assert_eq!(updated.id, "ws-custom-id");
+    assert_eq!(updated.name, "Workspace Editado");
+    assert_eq!(updated.projects.len(), 2);
+    assert_eq!(updated.projects[0].id, "api-core");
+    assert_eq!(updated.projects[0].display_name(), "API Principal");
+    assert!(same_file_path(&updated.projects[1].path, &proj_three));
+    assert_eq!(updated.cluster_ids, vec![created_cluster.id.clone()]);
+
+    // Pastas em disco do projeto removido permanecem intactas
+    assert!(proj_two.join("Two.java").is_file());
+    // Nome customizado reflete imediatamente no Explorador
+    assert_eq!(app.explorer.projects[0].name, "API Principal");
+
+    // Reabre no mesmo store: novo ID, nome, projetos e cluster persistem como último workspace ativo
+    let reopened = new_headless_app_with_store(store);
+    let active = reopened.workspace.active.as_ref().unwrap();
+    assert_eq!(active.id, "ws-custom-id");
+    assert_eq!(active.name, "Workspace Editado");
+    assert_eq!(active.projects.len(), 2);
+    assert_eq!(active.projects[0].id, "api-core");
+    assert_eq!(active.projects[0].display_name(), "API Principal");
+    assert_eq!(active.cluster_ids, vec![created_cluster.id]);
+}
+
+#[test]
+fn edit_workspace_and_wizard_windows_keep_stable_bounded_width_across_frames() {
+    use super::state::ClusterDraftState;
+    use crate::workspace::{self, CLUSTER_COLOR_PRESETS};
+
+    let store = temp_workspace_store("ws-window-stability-store");
+    let deep_root_a =
+        temp_project_dir("very-long-parent-directory-name-for-layout-stability-testing-alpha");
+    let deep_root_b =
+        temp_project_dir("very-long-parent-directory-name-for-layout-stability-testing-beta");
+    let proj_a = deep_root_a.join("enterprise-microservice-order-processing-service-java21");
+    let proj_b = deep_root_a.join("enterprise-microservice-billing-reconciliation-engine");
+    let proj_c = deep_root_b.join("enterprise-shared-authentication-and-audit-gateway");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    fs::create_dir_all(&proj_c).unwrap();
+    fs::write(proj_a.join("pom.xml"), "<project/>").unwrap();
+    fs::write(proj_b.join("pom.xml"), "<project/>").unwrap();
+    fs::write(proj_c.join("build.gradle"), "plugins {}").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    let ws = app
+        .create_and_activate_workspace("Stability Test Workspace", false)
+        .unwrap();
+    app.add_project_path(&proj_a);
+    app.add_project_path(&proj_b);
+
+    let preset = &CLUSTER_COLOR_PRESETS[0];
+    let cluster = app
+        .workspace
+        .store
+        .create_cluster(
+            "Cluster com Nome Muito Extenso Para Testar Truncamento de Layout",
+            preset.bg_color,
+            preset.accent_color,
+            Some(preset.id.to_owned()),
+            vec![proj_a.clone()],
+        )
+        .unwrap();
+    app.workspace.refresh_clusters();
+
+    // 1. Testa Editar Workspace por 15 frames consecutivos em 1440x900 e 960x640,
+    //    tanto com a lista Projetos+Clusters quanto com o editor de Cluster aberto,
+    //    com projetos descobertos longos e com ID inválido (ícone vermelho + tooltip).
+    app.open_edit_workspace(&ws.id).unwrap();
+    app.workspace.edit_modal.id_input = "INVALID ID!".to_owned();
+    app.workspace.edit_modal.projects[1].id_input = "bad id".to_owned();
+    let disc_a = workspace::discover_projects_in_folder(&deep_root_a).unwrap();
+    let disc_b = workspace::discover_projects_in_folder(&deep_root_b).unwrap();
+    app.workspace
+        .edit_modal
+        .add_discovered(deep_root_a.clone(), disc_a.clone());
+    app.workspace
+        .edit_modal
+        .add_discovered(deep_root_b.clone(), disc_b.clone());
+    app.workspace.edit_modal.toggle_new_path(&proj_c);
+    app.workspace.edit_modal.cluster_draft = ClusterDraftState::from_cluster(&cluster);
+
+    for draft_open in [false, true] {
+        app.workspace.edit_modal.cluster_draft_open = draft_open;
+        for (w, h) in [(1440.0_f32, 900.0_f32), (960.0_f32, 640.0_f32)] {
+            let ctx = egui::Context::default();
+            theme::setup(&ctx);
+            let mut widths = Vec::new();
+            let mut heights = Vec::new();
+            for _frame in 0..15 {
+                let raw_input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(w, h),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw_input, |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.edit_workspace_ui(&ctx);
+                });
+                output.textures_delta.clear();
+                let rect = ctx
+                    .memory(|m| m.area_rect(egui::Id::unique("edit-workspace-modal")))
+                    .expect("edit-workspace-modal rect must exist");
+                assert!(
+                    rect.width() <= w && rect.height() <= h && rect.width() <= 980.0,
+                    "edit_workspace_ui exceeded bounds on {w}x{h} (draft_open={draft_open}): {rect:?}"
+                );
+                widths.push(rect.width());
+                heights.push(rect.height());
+            }
+            let settled_w = widths[2];
+            let settled_h = heights[2];
+            for frame_idx in 3..widths.len() {
+                assert!(
+                    (widths[frame_idx] - settled_w).abs() <= 0.5,
+                    "edit_workspace_ui width grew/drifted at frame {frame_idx} ({w}x{h}, draft_open={draft_open}): {widths:?}"
+                );
+                assert!(
+                    (heights[frame_idx] - settled_h).abs() <= 0.5,
+                    "edit_workspace_ui height drifted at frame {frame_idx} ({w}x{h}, draft_open={draft_open}): {heights:?}"
+                );
+            }
+        }
+    }
+    app.close_edit_workspace();
+
+    // 2. Testa Novo Workspace Wizard por 15 frames consecutivos em 1440x900 e 960x640
+    app.open_new_workspace_wizard();
+    app.workspace.wizard.name = "Novo Workspace Estabilidade".to_owned();
+    app.workspace.wizard.add_discovered(deep_root_a, disc_a);
+    app.workspace.wizard.add_discovered(deep_root_b, disc_b);
+    app.workspace.wizard.toggle_cluster_selection(&cluster.id);
+
+    for (w, h) in [(1440.0_f32, 900.0_f32), (960.0_f32, 640.0_f32)] {
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let mut widths = Vec::new();
+        let mut heights = Vec::new();
+        for _frame in 0..15 {
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(w, h),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                let ctx = ui.ctx().clone();
+                app.new_workspace_wizard_ui(&ctx);
+            });
+            output.textures_delta.clear();
+            let rect = ctx
+                .memory(|m| m.area_rect(egui::Id::unique("new-workspace-wizard-modal")))
+                .expect("new-workspace-wizard-modal rect must exist");
+            assert!(
+                rect.width() <= w && rect.height() <= h && rect.width() <= 880.0,
+                "new_workspace_wizard_ui exceeded bounds on {w}x{h}: {rect:?}"
+            );
+            widths.push(rect.width());
+            heights.push(rect.height());
+        }
+        let settled_w = widths[2];
+        let settled_h = heights[2];
+        for frame_idx in 3..widths.len() {
+            assert!(
+                (widths[frame_idx] - settled_w).abs() <= 0.5,
+                "new_workspace_wizard_ui width grew/drifted at frame {frame_idx} ({w}x{h}): {widths:?}"
+            );
+            assert!(
+                (heights[frame_idx] - settled_h).abs() <= 0.5,
+                "new_workspace_wizard_ui height drifted at frame {frame_idx} ({w}x{h}): {heights:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cluster_v2_local_vs_global_single_cluster_invariant_and_eight_presets() {
+    use crate::workspace::{self, CLUSTER_COLOR_PRESETS};
+
+    // Req 4: 8 paletas prontas incluindo Branco e Cinza Claro
+    assert_eq!(CLUSTER_COLOR_PRESETS.len(), 8);
+    let white = workspace::find_cluster_preset("white").expect("white preset must exist");
+    assert_eq!(white.name, "Branco");
+    let light_gray =
+        workspace::find_cluster_preset("light-gray").expect("light-gray preset must exist");
+    assert_eq!(light_gray.name, "Cinza Claro");
+
+    let store = temp_workspace_store("cluster-v2-scope-store");
+    let proj_1 = temp_project_dir("cl-v2-proj-1");
+    let proj_2 = temp_project_dir("cl-v2-proj-2");
+    fs::write(proj_1.join("One.java"), "class One {}").unwrap();
+    fs::write(proj_2.join("Two.java"), "class Two {}").unwrap();
+
+    let mut app = new_headless_app_with_store(store.clone());
+    let ws_a = app
+        .create_and_activate_workspace("WS Alpha", false)
+        .unwrap();
+    app.add_project_path(&proj_1);
+    app.add_project_path(&proj_2);
+    let proj_1_canon = app.explorer.projects[0].path.clone();
+    let proj_2_canon = app.explorer.projects[1].path.clone();
+
+    let ws_b = app.create_and_activate_workspace("WS Beta", false).unwrap();
+    app.switch_workspace(&ws_a.id).unwrap();
+
+    // Req 1: Cria cluster LOCAL no WS Alpha usando paleta Branco
+    app.open_new_cluster_dialog(Some(proj_1_canon.clone()));
+    app.workspace.cluster_dialog.name_input = "Local Alpha".to_owned();
+    app.workspace.cluster_dialog.is_local = true;
+    app.workspace.cluster_dialog.apply_preset(white);
+    app.save_cluster_dialog();
+
+    let local_cluster = app
+        .workspace
+        .clusters
+        .iter()
+        .find(|c| c.name == "Local Alpha")
+        .expect("local cluster must be saved")
+        .clone();
+    assert!(local_cluster.is_local());
+    assert!(!local_cluster.is_global());
+    assert!(!local_cluster.can_export());
+    assert_eq!(
+        local_cluster.local_workspace_id.as_deref(),
+        Some(ws_a.id.as_str())
+    );
+    assert!(local_cluster.is_visible_in_workspace(&ws_a.id));
+    assert!(!local_cluster.is_visible_in_workspace(&ws_b.id));
+    assert!(!local_cluster.is_importable_into_workspace(&ws_b.id));
+
+    // Cluster local nunca aparece na lista de clusters globais importáveis nem nos visíveis de WS Beta
+    assert!(
+        app.workspace
+            .importable_global_clusters(&[])
+            .iter()
+            .all(|c| c.id != local_cluster.id)
+    );
+    assert!(
+        app.workspace
+            .workspace_visible_clusters(&ws_b.id)
+            .iter()
+            .all(|c| c.id != local_cluster.id)
+    );
+    let mut ws_b_manifest = store.load_workspace(&ws_b.id).unwrap();
+    assert!(
+        workspace::import_cluster_into_workspace(&mut ws_b_manifest, &local_cluster).is_err(),
+        "importing another workspace's local cluster must fail"
+    );
+
+    // Req 3: Invariante de um único cluster por projeto no workspace
+    let ws_a_cluster_ids = app.workspace.active.as_ref().unwrap().cluster_ids.clone();
+    assert!(workspace::is_project_in_other_cluster(
+        &app.workspace.clusters,
+        &ws_a_cluster_ids,
+        None,
+        &proj_1_canon,
+    ));
+    assert!(!workspace::is_project_in_other_cluster(
+        &app.workspace.clusters,
+        &ws_a_cluster_ids,
+        Some(&local_cluster.id),
+        &proj_1_canon,
+    ));
+    assert!(!workspace::is_project_in_other_cluster(
+        &app.workspace.clusters,
+        &ws_a_cluster_ids,
+        None,
+        &proj_2_canon,
+    ));
+
+    // Cria cluster GLOBAL com proj_2 usando paleta Cinza Claro e importa no WS Beta
+    app.open_new_cluster_dialog(Some(proj_2_canon.clone()));
+    app.workspace.cluster_dialog.name_input = "Global Shared".to_owned();
+    app.workspace.cluster_dialog.is_local = false;
+    app.workspace.cluster_dialog.apply_preset(light_gray);
+    app.save_cluster_dialog();
+
+    let global_cluster = app
+        .workspace
+        .clusters
+        .iter()
+        .find(|c| c.name == "Global Shared")
+        .expect("global cluster must exist")
+        .clone();
+    assert!(global_cluster.is_global());
+    assert!(global_cluster.can_export());
+    assert!(global_cluster.is_importable_into_workspace(&ws_b.id));
+
+    app.switch_workspace(&ws_b.id).unwrap();
+    app.import_global_cluster_into_active_workspace(&global_cluster.id);
+    assert!(
+        store
+            .load_workspace(&ws_b.id)
+            .unwrap()
+            .cluster_ids
+            .contains(&global_cluster.id)
+    );
+
+    // Converte Global Shared -> Local no WS Alpha: deve desvincular automaticamente do WS Beta
+    app.switch_workspace(&ws_a.id).unwrap();
+    app.open_edit_cluster_dialog(&global_cluster.id);
+    app.workspace.cluster_dialog.is_local = true;
+    app.save_cluster_dialog();
+    let converted = app.workspace.find_cluster(&global_cluster.id).unwrap();
+    assert!(converted.is_local());
+    assert_eq!(
+        converted.local_workspace_id.as_deref(),
+        Some(ws_a.id.as_str())
+    );
+    assert!(
+        !store
+            .load_workspace(&ws_b.id)
+            .unwrap()
+            .cluster_ids
+            .contains(&global_cluster.id),
+        "converting cluster to Local in WS Alpha must detach it from WS Beta"
+    );
+
+    // Exclusividade no backend: criar novo cluster com proj_1 remove proj_1 do cluster anterior no mesmo WS
+    let ws_a_ids_now = app.workspace.active.as_ref().unwrap().cluster_ids.clone();
+    let exclusive = store
+        .create_cluster_with_scope(
+            "Exclusive Cluster",
+            white.bg_color,
+            white.accent_color,
+            Some(white.id.to_owned()),
+            vec![proj_1_canon.clone()],
+            None,
+            &ws_a_ids_now,
+        )
+        .unwrap();
+    app.workspace.refresh_clusters();
+    assert!(exclusive.contains_project(&proj_1_canon));
+    assert!(
+        !app.workspace
+            .find_cluster(&local_cluster.id)
+            .unwrap()
+            .contains_project(&proj_1_canon),
+        "project must belong to at most one cluster within a workspace"
+    );
+
+    // Renomear ID do WS Alpha migra local_workspace_id; excluir WS Alpha apaga clusters locais mas preserva globais
+    app.open_edit_workspace(&ws_a.id).unwrap();
+    app.workspace.edit_modal.id_input = "ws-alpha-renamed".to_owned();
+    app.commit_edit_workspace().unwrap();
+    app.workspace.refresh_clusters();
+    assert_eq!(
+        app.workspace
+            .find_cluster(&local_cluster.id)
+            .unwrap()
+            .local_workspace_id
+            .as_deref(),
+        Some("ws-alpha-renamed")
+    );
+
+    app.delete_workspace_by_id("ws-alpha-renamed").unwrap();
+    app.workspace.refresh_clusters();
+    assert!(app.workspace.find_cluster(&local_cluster.id).is_none());
+    assert!(app.workspace.find_cluster(&global_cluster.id).is_none());
+    assert!(
+        app.workspace.find_cluster(&exclusive.id).is_some(),
+        "deleting a workspace must preserve global clusters"
+    );
+}
+
+#[test]
+fn cluster_dialog_v2_two_column_window_stays_bounded_and_stable_across_frames() {
+    use crate::workspace;
+
+    let store = temp_workspace_store("cluster-dialog-v2-stability");
+    let proj_a = temp_project_dir("cluster-preview-enterprise-order-service-alpha");
+    let proj_b = temp_project_dir("cluster-preview-enterprise-billing-service-beta");
+    let proj_c = temp_project_dir("cluster-preview-enterprise-audit-service-gamma");
+    fs::write(proj_a.join("A.java"), "class A {}").unwrap();
+    fs::write(proj_b.join("B.java"), "class B {}").unwrap();
+    fs::write(proj_c.join("C.java"), "class C {}").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    app.create_and_activate_workspace("Cluster Dialog Stability", false)
+        .unwrap();
+    app.add_project_path(&proj_a);
+    app.add_project_path(&proj_b);
+    app.add_project_path(&proj_c);
+
+    let paths: Vec<PathBuf> = app
+        .explorer
+        .projects
+        .iter()
+        .map(|p| p.path.clone())
+        .collect();
+    let white = workspace::find_cluster_preset("white").unwrap();
+    let light_gray = workspace::find_cluster_preset("light-gray").unwrap();
+
+    for (case_idx, (is_local, selected_count, preset)) in
+        [(false, 0usize, white), (true, 3usize, light_gray)]
+            .into_iter()
+            .enumerate()
+    {
+        app.open_new_cluster_dialog(None);
+        app.workspace.cluster_dialog.name_input = format!("Cluster Estabilidade #{case_idx}");
+        app.workspace.cluster_dialog.is_local = is_local;
+        app.workspace.cluster_dialog.apply_preset(preset);
+        app.workspace.cluster_dialog.selected_project_paths =
+            paths.iter().take(selected_count).cloned().collect();
+
+        for (w, h) in [(1440.0_f32, 900.0_f32), (960.0_f32, 640.0_f32)] {
+            let ctx = egui::Context::default();
+            theme::setup(&ctx);
+            let mut widths = Vec::new();
+            let mut heights = Vec::new();
+            for _frame in 0..15 {
+                let raw_input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(w, h),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw_input, |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.cluster_dialog_ui(&ctx);
+                });
+                output.textures_delta.clear();
+                let rect = ctx
+                    .memory(|m| {
+                        m.areas()
+                            .visible_layer_ids()
+                            .into_iter()
+                            .filter(|layer| layer.order == egui::Order::Middle)
+                            .find_map(|layer| m.area_rect(layer.id))
+                    })
+                    .expect("cluster dialog window rect must exist");
+                assert!(
+                    rect.width() <= w && rect.height() <= h && rect.width() <= 800.0,
+                    "cluster_dialog_ui exceeded bounds on {w}x{h} (case={case_idx}): {rect:?}"
+                );
+                widths.push(rect.width());
+                heights.push(rect.height());
+            }
+            let settled_w = widths[2];
+            let settled_h = heights[2];
+            for frame_idx in 3..widths.len() {
+                assert!(
+                    (widths[frame_idx] - settled_w).abs() <= 0.5,
+                    "cluster_dialog_ui width drifted at frame {frame_idx} ({w}x{h}): {widths:?}"
+                );
+                assert!(
+                    (heights[frame_idx] - settled_h).abs() <= 0.5,
+                    "cluster_dialog_ui height drifted at frame {frame_idx} ({w}x{h}): {heights:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn projects_start_collapsed_explorer_caches_sections_and_cluster_scope_resolves() {
+    let store_dir = temp_project_dir("perf-cluster-scope-store");
+    let proj_a = temp_project_dir("perf-proj-a");
+    let proj_b = temp_project_dir("perf-proj-b");
+    let proj_c = temp_project_dir("perf-proj-c");
+    fs::write(proj_a.join("Alpha.java"), "public class Alpha {}").unwrap();
+    fs::write(proj_b.join("Beta.java"), "public class Beta {}").unwrap();
+    fs::write(proj_c.join("Gamma.java"), "public class Gamma {}").unwrap();
+
+    let runtime = ExecutionCoordinator::new(Arc::new(|| {}));
+    let mut app = BlackHoleApp::new_with_runtime_and_store(runtime, WorkspaceStore::new(store_dir));
+    app.add_project_path(&proj_a);
+    app.add_project_path(&proj_b);
+    app.add_project_path(&proj_c);
+
+    // Todos os projetos devem iniciar fechados por padrão
+    assert!(app.explorer.expanded_nodes.is_empty());
+
+    // Cria cluster contendo proj_a e proj_b (proj_c fica independente)
+    app.open_new_cluster_dialog(Some(proj_a.clone()));
+    app.workspace.cluster_dialog.name_input = "Core Services".to_owned();
+    app.workspace.cluster_dialog.toggle_project(&proj_b);
+    app.save_cluster_dialog();
+
+    // Renderiza 2 frames do explorador e garante reaproveitamento do cache
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280., 800.),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw_input.clone(), |ui| {
+        egui::Panel::left("explorer")
+            .default_size(255.)
+            .show(ui, |ui| app.explorer_ui(ui));
+    });
+    out.textures_delta.clear();
+    let ptr_first = app
+        .explorer
+        .sections_cache
+        .as_ref()
+        .expect("cache populated")
+        .sections
+        .standalone_projects
+        .as_ptr();
+
+    let mut out = ctx.run_ui(raw_input, |ui| {
+        egui::Panel::left("explorer")
+            .default_size(255.)
+            .show(ui, |ui| app.explorer_ui(ui));
+    });
+    out.textures_delta.clear();
+    let ptr_second = app
+        .explorer
+        .sections_cache
+        .as_ref()
+        .expect("cache reused")
+        .sections
+        .standalone_projects
+        .as_ptr();
+    assert_eq!(
+        ptr_first, ptr_second,
+        "explorer_ui não deve reconstruir ExplorerSections em frames sem alteração"
+    );
+
+    // Resolução de escopo Cluster na paleta:
+    // 1) Arquivo aberto em proj_a -> resolve Cluster "Core Services" com proj_a e proj_b
+    assert!(app.open_path(proj_a.join("Alpha.java")));
+    app.ui.search_scope_mode = super::palette::SearchScopeMode::Cluster;
+    match app.resolve_search_scope() {
+        super::palette::SearchScope::Cluster { name, roots } => {
+            assert_eq!(name, "Core Services");
+            assert_eq!(roots.len(), 2);
+        }
+        other => panic!("esperava SearchScope::Cluster, obtido {other:?}"),
+    }
+
+    // 2) Arquivo aberto em proj_c (fora de cluster) -> resolve SearchScope::NoCluster
+    assert!(app.open_path(proj_c.join("Gamma.java")));
+    assert!(matches!(
+        app.resolve_search_scope(),
+        super::palette::SearchScope::NoCluster { .. }
+    ));
+
+    // 3) Reabrir workspace do zero mantém projetos fechados por padrão mesmo com abas salvas
+    let ws_id = app.workspace.active.as_ref().unwrap().id.clone();
+    let reloaded = app.workspace.store.load_workspace(&ws_id).unwrap();
+    app.activate_workspace_manifest(reloaded, false);
+    assert!(
+        app.explorer.expanded_nodes.is_empty(),
+        "reabrir workspace deve manter todos os projetos fechados por padrão"
+    );
+}
+
+#[test]
+fn workspace_pill_opens_dropdown_switches_workspace_and_opens_manager_via_gerenciar() {
+    let store = temp_workspace_store("ws-dropdown-store");
+    let proj_a = temp_project_dir("ws-dropdown-a");
+    let proj_b = temp_project_dir("ws-dropdown-b");
+    fs::write(proj_a.join("A.java"), "class A {}").unwrap();
+    fs::write(proj_b.join("B.java"), "class B {}").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    let ws_a = app
+        .create_and_activate_workspace("Alpha WS", false)
+        .unwrap();
+    app.add_project_path(&proj_a);
+    let ws_b = app.create_and_activate_workspace("Beta WS", false).unwrap();
+    app.add_project_path(&proj_b);
+    assert_eq!(app.workspace.active_name(), Some("Beta WS"));
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+
+    let run_frame = |app: &mut BlackHoleApp, events: Vec<egui::Event>| {
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(1280., 800.),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            let ctx = ui.ctx().clone();
+            egui::Panel::top("toolbar")
+                .exact_size(64.)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| app.toolbar(ui));
+            app.workspace_dropdown_ui(&ctx);
+            app.workspace_manager_ui(&ctx);
+            app.pending_workspace_switch_modal_ui(&ctx);
+        });
+        out.textures_delta.clear();
+    };
+
+    let click_at = |app: &mut BlackHoleApp, pos: egui::Pos2| {
+        run_frame(app, vec![egui::Event::PointerMoved(pos)]);
+        run_frame(
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        run_frame(
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    };
+
+    // Frame inicial para calcular a posição do botão de workspaces na toolbar
+    run_frame(&mut app, Vec::new());
+    let pill_rect = app
+        .workspace
+        .dropdown_anchor
+        .expect("workspace pill rect must be recorded");
+
+    // 1. Clicar no botão de workspaces abre o dropdown (e NÃO abre o gerenciador direto)
+    click_at(&mut app, pill_rect.center());
+    assert!(app.workspace.dropdown_open);
+    assert!(!app.workspace.manager_open);
+
+    let dropdown_rect = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("workspace-dropdown")))
+        .expect("workspace dropdown rect must exist");
+    assert!(dropdown_rect.top() >= pill_rect.bottom());
+    assert!(dropdown_rect.right() <= 1280.0 && dropdown_rect.bottom() <= 800.0);
+
+    // 2. Clicar no item inativo (Alpha WS) exibe confirmação no canto esquerdo sem trocar ainda
+    let alpha_idx = app
+        .workspace
+        .summaries
+        .iter()
+        .position(|s| s.id == ws_a.id)
+        .expect("Alpha WS must be in summaries");
+    let beta_idx = app
+        .workspace
+        .summaries
+        .iter()
+        .position(|s| s.id == ws_b.id)
+        .expect("Beta WS must be in summaries");
+    assert_ne!(alpha_idx, beta_idx);
+
+    let gerenciar_pos = egui::pos2(dropdown_rect.center().x, dropdown_rect.bottom() - 20.0);
+    // Header tem ~20px + margem 6px = 26px; cada linha tem 30px + 2px spacing
+    let alpha_y = dropdown_rect.top() + 28.0 + alpha_idx as f32 * 32.0 + 15.0;
+    click_at(&mut app, egui::pos2(dropdown_rect.center().x, alpha_y));
+    assert!(
+        app.workspace.dropdown_open,
+        "dropdown deve permanecer aberto aguardando clique no confirmar"
+    );
+    assert_eq!(
+        app.workspace.dropdown_confirm_id.as_deref(),
+        Some(ws_a.id.as_str())
+    );
+    assert_eq!(app.workspace.active_name(), Some("Beta WS"));
+
+    run_frame(&mut app, Vec::new());
+    let confirm_rect = app
+        .workspace
+        .dropdown_confirm_rect
+        .expect("botão confirmar deve estar visível");
+    assert!(
+        confirm_rect.left() < dropdown_rect.left() + 30.0,
+        "botão confirmar deve aparecer no canto esquerdo do dropdown"
+    );
+
+    // Clicar no botão confirmar no canto esquerdo da linha troca para Alpha WS e fecha o dropdown
+    click_at(&mut app, confirm_rect.center());
+    assert!(!app.workspace.dropdown_open);
+    assert!(app.workspace.dropdown_confirm_id.is_none());
+    assert_eq!(app.workspace.active_name(), Some("Alpha WS"));
+
+    // 3. Reabrir o dropdown e clicar em "Gerenciar" abre o gerenciador de workspaces
+    run_frame(&mut app, Vec::new());
+    let pill_rect = app.workspace.dropdown_anchor.unwrap();
+    click_at(&mut app, pill_rect.center());
+    assert!(app.workspace.dropdown_open);
+
+    click_at(&mut app, gerenciar_pos);
+    assert!(!app.workspace.dropdown_open);
+    assert!(app.workspace.manager_open);
+}
+
+#[test]
+fn elapsed_timer_omits_milliseconds_at_one_minute_or_more() {
+    use super::console::presentation::format_elapsed;
+    use std::time::Duration;
+
+    assert_eq!(format_elapsed(Duration::from_millis(450)), "0.45s");
+    assert_eq!(format_elapsed(Duration::from_millis(59_990)), "59.99s");
+    assert_eq!(format_elapsed(Duration::from_secs(60)), "1m 00s");
+    assert_eq!(format_elapsed(Duration::from_millis(65_750)), "1m 05s");
+    assert_eq!(format_elapsed(Duration::from_millis(150_999)), "2m 30s");
+}
+
+#[test]
+fn collapsed_cluster_keeps_same_width_and_header_height_as_expanded_cluster() {
+    use super::explorer::panel_ui::render_cluster_section;
+    use super::explorer::tree::build_explorer_sections;
+
+    let store_dir = temp_project_dir("cluster-size-consistency-store");
+    let proj_a = temp_project_dir("cluster-size-proj-a");
+    fs::write(proj_a.join("Main.java"), "class Main {}").unwrap();
+
+    let mut app = new_headless_app_with_store(WorkspaceStore::new(store_dir));
+    app.add_project_path(&proj_a);
+    app.open_new_cluster_dialog(Some(proj_a.clone()));
+    app.workspace.cluster_dialog.name_input = "DANTES".to_owned();
+    app.save_cluster_dialog();
+
+    let active_clusters = app.workspace.active_clusters();
+    let sections = build_explorer_sections(
+        &app.explorer.projects,
+        &app.workspace.missing_projects,
+        None,
+        &active_clusters,
+        &app.editor.documents,
+        false,
+    );
+    let cluster = &sections.clusters[0];
+    let cluster_id = cluster.id.clone();
+
+    let mut measure_cluster_rect = |expanded: bool| -> egui::Rect {
+        if expanded {
+            app.explorer.expanded_clusters.insert(cluster_id.clone());
+        } else {
+            app.explorer.expanded_clusters.remove(&cluster_id);
+        }
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(1280., 800.),
+            )),
+            ..Default::default()
+        };
+        let mut measured = None;
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            egui::Panel::left("explorer")
+                .exact_size(255.)
+                .frame(theme::glass_frame())
+                .show(ui, |ui| {
+                    let mut sample_open = None;
+                    let mut path_open = None;
+                    let mut relocate_missing = None;
+                    let mut clicked_selection = None;
+                    let mut right_clicked = None;
+                    let resp = render_cluster_section(
+                        ui,
+                        cluster,
+                        None,
+                        None,
+                        &mut app.explorer.expanded_clusters,
+                        &mut app.explorer.expanded_nodes,
+                        &mut sample_open,
+                        &mut path_open,
+                        &mut relocate_missing,
+                        &mut clicked_selection,
+                        &mut right_clicked,
+                    );
+                    measured = Some(resp.rect);
+                });
+        });
+        out.textures_delta.clear();
+        measured.expect("cluster section rect must be measured")
+    };
+
+    let expanded_rect = measure_cluster_rect(true);
+    let collapsed_rect = measure_cluster_rect(false);
+    assert!(
+        (expanded_rect.width() - collapsed_rect.width()).abs() <= 0.5,
+        "largura do cluster expandido ({}) deve ser igual ao retraído ({})",
+        expanded_rect.width(),
+        collapsed_rect.width()
+    );
+    assert!(
+        (collapsed_rect.height() - 38.5).abs() <= 0.5,
+        "altura do cluster retraído ({}) deve equivaler ao cabeçalho + borda/margem até a linha divisória (~38.5px)",
+        collapsed_rect.height()
+    );
+}
+
+#[test]
+fn collapsed_and_expanded_clusters_do_not_grow_explorer_width_across_frames() {
+    let store_dir = temp_project_dir("cluster-growth-store");
+    let proj_a = temp_project_dir("cluster-growth-proj-a");
+    fs::write(proj_a.join("Main.java"), "class Main {}").unwrap();
+
+    let mut app = new_headless_app_with_store(WorkspaceStore::new(store_dir));
+    app.add_project_path(&proj_a);
+    app.open_new_cluster_dialog(Some(proj_a.clone()));
+    app.workspace.cluster_dialog.name_input = "DANTES".to_owned();
+    app.save_cluster_dialog();
+    let cluster_id = app.workspace.clusters[0].id.clone();
+
+    for expanded in [false, true] {
+        if expanded {
+            app.explorer.expanded_clusters.insert(cluster_id.clone());
+        } else {
+            app.explorer.expanded_clusters.remove(&cluster_id);
+        }
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let mut frame = |events| {
+            let raw_input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(1440., 900.),
+                )),
+                ..Default::default()
+            };
+            let mut panel_w = 0.0;
+            let mut out = ctx.run_ui(raw_input, |ui| {
+                let r = egui::Panel::left("explorer")
+                    .default_size(255.)
+                    .min_size(190.)
+                    .max_size(400.)
+                    .resizable(true)
+                    .frame(theme::glass_frame())
+                    .show(ui, |ui| app.explorer_ui(ui));
+                panel_w = r.response.rect.width();
+            });
+            out.textures_delta.clear();
+            panel_w
+        };
+        let start = egui::pos2(frame(vec![]), 200.);
+        let end = egui::pos2(start.x - 50., start.y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(start)]);
+        frame(vec![button(start, true)]);
+        frame(vec![egui::Event::PointerMoved(end)]);
+        frame(vec![]);
+        frame(vec![button(end, false)]);
+
+        let widths: Vec<_> = (0..12).map(|_| frame(vec![])).collect();
+        assert!(
+            widths.iter().all(|w| (w - end.x).abs() <= 0.5),
+            "largura esperada após arrastar: {} (expanded={expanded}), medidas: {widths:?}",
+            end.x
+        );
+    }
+}
+
+#[test]
+fn split_screen_supports_up_to_16_editor_panes_and_layout_presets() {
+    let mut app = new_headless_app();
+    let dir = temp_project_dir("split-16-panes");
+    let mut paths = Vec::new();
+    for i in 0..16 {
+        let p = dir.join(format!("File{i:02}.java"));
+        fs::write(&p, format!("public class File{i:02} {{}}\n")).unwrap();
+        assert!(app.open_path(p.clone()));
+        paths.push(p);
+    }
+    assert_eq!(app.editor.tabs.len(), 18);
+
+    for (preset, expected_panes) in [
+        (super::split::LayoutPreset::Split2Horizontal, 2),
+        (super::split::LayoutPreset::Grid4, 4),
+        (super::split::LayoutPreset::Grid8, 8),
+        (super::split::LayoutPreset::Grid16, 16),
+    ] {
+        app.apply_split_preset(preset);
+        assert_eq!(app.editor.layout.editor_pane_count(), expected_panes);
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200., 800.));
+        let (pane_rects, _) = app.editor.layout.compute_geometry(bounds);
+        let editor_rects: Vec<_> = pane_rects.iter().filter(|p| p.is_editor).collect();
+        assert_eq!(editor_rects.len(), expected_panes);
+        for pr in &editor_rects {
+            assert!(pr.rect.width() > 40.0 && pr.rect.height() > 40.0);
+        }
+    }
+
+    // 17ª divisão deve ser recusada (limite de 16 editores simultâneos)
+    app.split_focused_pane(super::split::SplitAxis::Horizontal);
+    assert_eq!(app.editor.layout.editor_pane_count(), 16);
+    assert!(app.ui.notification.as_ref().is_some_and(|(_, err)| *err));
+}
+
+#[test]
+fn split_screen_quarter_terminal_half_file_quarter_files_and_drag_swap_reorder() {
+    let mut app = new_headless_app();
+    let dir = temp_project_dir("split-drag-reorder");
+    for name in ["One.java", "Two.java", "Three.java"] {
+        let p = dir.join(name);
+        fs::write(
+            &p,
+            format!("class {} {{}}\n", name.trim_end_matches(".java")),
+        )
+        .unwrap();
+        assert!(app.open_path(p));
+    }
+
+    app.apply_split_preset(super::split::LayoutPreset::HalfTerminalHalfEditorHorizontal);
+    assert!(app.ui.console_open);
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1205., 800.));
+    let (panes_half, _) = app.editor.layout.compute_geometry(bounds);
+    let console_half = panes_half.iter().find(|p| !p.is_editor).unwrap();
+    let editor_half = panes_half.iter().find(|p| p.is_editor).unwrap();
+    assert!((console_half.rect.width() - editor_half.rect.width()).abs() <= 2.0);
+
+    // 1/4 Terminal · 1/2 Arquivo · 1/4 Arquivos
+    app.apply_split_preset(super::split::LayoutPreset::QuarterTerminalHalfFileQuarterFiles);
+    let (panes_q, _) = app.editor.layout.compute_geometry(bounds);
+    let console_q = panes_q.iter().find(|p| !p.is_editor).unwrap();
+    let editors_q: Vec<_> = panes_q.iter().filter(|p| p.is_editor).collect();
+    assert_eq!(editors_q.len(), 3);
+    assert!(
+        (console_q.rect.width() - 300.0).abs() <= 4.0,
+        "terminal deve ocupar ~1/4 (~300px), obteve {}",
+        console_q.rect.width()
+    );
+    assert!(
+        (editors_q[0].rect.width() - 600.0).abs() <= 4.0,
+        "arquivo principal deve ocupar ~1/2 (~600px), obteve {}",
+        editors_q[0].rect.width()
+    );
+    assert!(
+        (editors_q[1].rect.width() - 300.0).abs() <= 4.0
+            && (editors_q[2].rect.width() - 300.0).abs() <= 4.0,
+        "arquivos da direita devem ocupar ~1/4 (~300px)"
+    );
+
+    // Trocar posição (swap) entre o Terminal (esquerda 1/4) e o Arquivo principal (meio 1/2)
+    let console_id = console_q.pane_id;
+    let middle_editor_id = editors_q[0].pane_id;
+    assert!(app.editor.layout.move_pane(
+        console_id,
+        middle_editor_id,
+        super::split::DropZone::Center
+    ));
+    let (panes_swapped, _) = app.editor.layout.compute_geometry(bounds);
+    let swapped_console = panes_swapped.iter().find(|p| !p.is_editor).unwrap();
+    let swapped_middle_editor = panes_swapped
+        .iter()
+        .find(|p| p.pane_id == middle_editor_id)
+        .unwrap();
+    assert!((swapped_middle_editor.rect.left() - 0.0).abs() <= 1.0);
+    assert!((swapped_console.rect.width() - 600.0).abs() <= 4.0);
+
+    // Mover aba de um painel para outro
+    let target_pane = editors_q[1].pane_id;
+    let doc_to_move = app
+        .editor
+        .layout
+        .editor_pane(middle_editor_id)
+        .unwrap()
+        .active;
+    assert!(app.editor.layout.move_tab(
+        middle_editor_id,
+        doc_to_move,
+        target_pane,
+        super::split::DropZone::Center
+    ));
+    assert!(
+        app.editor
+            .layout
+            .editor_pane(target_pane)
+            .unwrap()
+            .tabs
+            .contains(&doc_to_move)
+    );
+}
+
+#[test]
+fn split_screen_persists_and_restores_across_workspace_reopen() {
+    let store = temp_workspace_store("split-persist-store");
+    let proj_dir = temp_project_dir("split-persist-proj");
+    let a = proj_dir.join("A.java");
+    let b = proj_dir.join("B.java");
+    let c = proj_dir.join("C.java");
+    fs::write(&a, "class A {}").unwrap();
+    fs::write(&b, "class B {}").unwrap();
+    fs::write(&c, "class C {}").unwrap();
+
+    {
+        let mut app = new_headless_app_with_store(store.clone());
+        app.create_and_activate_workspace("SplitWS", false).unwrap();
+        app.add_project_path(&proj_dir);
+        assert!(app.open_path(a.clone()));
+        assert!(app.open_path(b.clone()));
+        assert!(app.open_path(c.clone()));
+        app.apply_split_preset(super::split::LayoutPreset::QuarterTerminalHalfFileQuarterFiles);
+        assert_eq!(app.editor.layout.editor_pane_count(), 3);
+        assert!(app.ui.console_open);
+    }
+
+    let reopened = new_headless_app_with_store(store);
+    assert_eq!(reopened.editor.layout.editor_pane_count(), 3);
+    assert!(reopened.ui.console_open);
+    assert!(reopened.editor.layout.has_console());
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1205., 800.));
+    let (panes, _) = reopened.editor.layout.compute_geometry(bounds);
+    let console = panes.iter().find(|p| !p.is_editor).unwrap();
+    assert!((console.rect.width() - 300.0).abs() <= 4.0);
+}
+
+#[test]
+fn split_screen_16_panes_and_terminal_render_cleanly_in_egui() {
+    let mut app = new_headless_app();
+    let dir = temp_project_dir("split-render-16");
+    for i in 0..16 {
+        let p = dir.join(format!("Class{i}.java"));
+        fs::write(
+            &p,
+            format!("public class Class{i} {{\n    int x = {i};\n}}\n"),
+        )
+        .unwrap();
+        assert!(app.open_path(p));
+    }
+    app.apply_split_preset(super::split::LayoutPreset::Grid16);
+    app.ui.console_open = true;
+
+    for (w, h) in [(1440., 900.), (960., 640.)] {
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(w, h),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                app.workspace_area_ui(ui);
+            });
+        });
+        out.textures_delta.clear();
+        assert!(!out.shapes.is_empty());
+    }
+}
+
+#[test]
+fn split_screen_auto_closes_division_when_it_becomes_empty() {
+    let mut app = new_headless_app();
+    let dir = temp_project_dir("split-auto-close");
+    let a = dir.join("A.java");
+    let b = dir.join("B.java");
+    fs::write(&a, "class A {}").unwrap();
+    fs::write(&b, "class B {}").unwrap();
+    assert!(app.open_path(a));
+    assert!(app.open_path(b));
+
+    // 1. Dividir em 2 painéis e fechar a única aba do 2º painel -> 2º painel fecha automaticamente
+    app.split_focused_pane(super::split::SplitAxis::Horizontal);
+    assert_eq!(app.editor.layout.editor_pane_count(), 2);
+    let second_pane = app.editor.layout.focused_editor;
+    let second_doc = app.editor.layout.editor_pane(second_pane).unwrap().active;
+    app.request_tab_close_in_pane(second_pane, second_doc);
+    assert_eq!(
+        app.editor.layout.editor_pane_count(),
+        1,
+        "fechar a última aba da divisão deve fechar a divisão automaticamente"
+    );
+
+    // 2. Dividir novamente com aba única por painel e fechar o documento globalmente -> divisão vazia fecha
+    app.apply_split_preset(super::split::LayoutPreset::Split2Horizontal);
+    assert_eq!(app.editor.layout.editor_pane_count(), 2);
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1000., 600.));
+    let (panes, _) = app.editor.layout.compute_geometry(bounds);
+    let right_pane = panes.iter().filter(|p| p.is_editor).nth(1).unwrap().pane_id;
+    let right_doc = app.editor.layout.editor_pane(right_pane).unwrap().active;
+    app.editor.close_tab(right_doc);
+    assert_eq!(
+        app.editor.layout.editor_pane_count(),
+        1,
+        "remover o único documento de uma divisão deve fechá-la automaticamente"
+    );
+
+    // 3. Mover a única aba de uma divisão para outra divisão fecha a divisão de origem vazia
+    app.apply_split_preset(super::split::LayoutPreset::Split2Horizontal);
+    assert_eq!(app.editor.layout.editor_pane_count(), 2);
+    let (panes2, _) = app.editor.layout.compute_geometry(bounds);
+    let editors2: Vec<_> = panes2.iter().filter(|p| p.is_editor).collect();
+    let src_pane = editors2[1].pane_id;
+    let dst_pane = editors2[0].pane_id;
+    let src_doc = app.editor.layout.editor_pane(src_pane).unwrap().active;
+    assert!(app.editor.layout.move_tab(
+        src_pane,
+        src_doc,
+        dst_pane,
+        super::split::DropZone::Center
+    ));
+    assert_eq!(app.editor.layout.editor_pane_count(), 1);
+
+    // 4. Fechar todas as abas do último painel restante ainda mantém 1 painel de editor ativo
+    let remaining_tabs = app.editor.tabs.clone();
+    for doc_id in remaining_tabs {
+        app.editor.close_tab(doc_id);
+    }
+    assert_eq!(app.editor.layout.editor_pane_count(), 1);
+}
+
+#[test]
+fn split_drop_zone_uses_20_percent_edge_margin_and_tab_bar_adds_to_split() {
+    use super::editor::{pane_tab_bar_height, resolve_drag_drop_zone};
+    use super::split::{DropZone, PaneRect, SplitDragPayload, compute_drop_zone};
+
+    let body = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(500.0, 500.0));
+    // Dentro da margem de 20% (< 100px): cria split na borda correspondente
+    assert_eq!(
+        compute_drop_zone(body, egui::pos2(95.0, 250.0), true),
+        DropZone::Left
+    );
+    assert_eq!(
+        compute_drop_zone(body, egui::pos2(405.0, 250.0), true),
+        DropZone::Right
+    );
+    assert_eq!(
+        compute_drop_zone(body, egui::pos2(250.0, 95.0), true),
+        DropZone::Top
+    );
+    assert_eq!(
+        compute_drop_zone(body, egui::pos2(250.0, 405.0), true),
+        DropZone::Bottom
+    );
+    // Além da margem de 20% (>= 100px de todas as bordas): centro (adiciona às abas)
+    assert_eq!(
+        compute_drop_zone(body, egui::pos2(105.0, 250.0), true),
+        DropZone::Center
+    );
+    assert_eq!(
+        compute_drop_zone(body, egui::pos2(250.0, 105.0), true),
+        DropZone::Center
+    );
+
+    let mut app = new_headless_app();
+    let dir = temp_project_dir("split-20-percent");
+    let a = dir.join("A.java");
+    let b = dir.join("B.java");
+    let c = dir.join("C.java");
+    fs::write(&a, "class A {}").unwrap();
+    fs::write(&b, "class B {}").unwrap();
+    fs::write(&c, "class C {}").unwrap();
+    assert!(app.open_path(a));
+    assert!(app.open_path(b));
+    assert!(app.open_path(c.clone()));
+    app.apply_split_preset(super::split::LayoutPreset::Split2Horizontal);
+
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1000.0, 600.0));
+    let (panes, _) = app.editor.layout.compute_geometry(bounds);
+    let editors: Vec<PaneRect> = panes.into_iter().filter(|p| p.is_editor).collect();
+    assert_eq!(editors.len(), 2);
+    let left_pane = editors[0];
+    let right_pane = editors[1];
+
+    let doc_to_move = app.editor.layout.editor_pane(left_pane.pane_id).unwrap().tabs[0];
+    let tab_drag = SplitDragPayload::Tab {
+        source_pane_id: left_pane.pane_id,
+        doc_id: doc_to_move,
+        label: "A.java".to_owned(),
+    };
+
+    // Soltar na barra de abas do split de destino deve adicionar às abas (Center), nunca dividir acima
+    let tab_bar_y = right_pane.rect.top() + pane_tab_bar_height(right_pane.rect) * 0.5;
+    assert_eq!(
+        resolve_drag_drop_zone(
+            &app.editor.layout,
+            &tab_drag,
+            right_pane,
+            egui::pos2(right_pane.rect.center().x, tab_bar_y),
+        ),
+        Some(DropZone::Center)
+    );
+
+    // Soltar no centro do split de destino (ex: 25% da borda esquerda) também adiciona às abas
+    let center_near_left = egui::pos2(
+        right_pane.rect.left() + right_pane.rect.width() * 0.25,
+        right_pane.rect.center().y,
+    );
+    assert_eq!(
+        resolve_drag_drop_zone(&app.editor.layout, &tab_drag, right_pane, center_near_left),
+        Some(DropZone::Center)
+    );
+
+    // Soltar a <= 20% da borda direita cria novo split à direita
+    let edge_right = egui::pos2(
+        right_pane.rect.right() - right_pane.rect.width() * 0.10,
+        right_pane.rect.center().y,
+    );
+    assert_eq!(
+        resolve_drag_drop_zone(&app.editor.layout, &tab_drag, right_pane, edge_right),
+        Some(DropZone::Right)
+    );
+
+    // Arrastar sobre a própria barra de abas ou centro do mesmo painel não cria split acidental
+    let own_tab_bar_pos = egui::pos2(
+        left_pane.rect.center().x,
+        left_pane.rect.top() + pane_tab_bar_height(left_pane.rect) * 0.5,
+    );
+    assert_eq!(
+        resolve_drag_drop_zone(&app.editor.layout, &tab_drag, left_pane, own_tab_bar_pos),
+        None
+    );
+    assert_eq!(
+        resolve_drag_drop_zone(
+            &app.editor.layout,
+            &tab_drag,
+            left_pane,
+            left_pane.rect.center(),
+        ),
+        None
+    );
+
+    // Arrastar arquivo do Explorador para o centro adiciona às abas do split alvo
+    let explorer_drag = SplitDragPayload::ExplorerFile {
+        path: Some(c),
+        sample_name: None,
+        label: "C.java".to_owned(),
+    };
+    assert_eq!(
+        resolve_drag_drop_zone(
+            &app.editor.layout,
+            &explorer_drag,
+            right_pane,
+            right_pane.rect.center(),
+        ),
+        Some(DropZone::Center)
+    );
+    assert_eq!(
+        resolve_drag_drop_zone(&app.editor.layout, &explorer_drag, right_pane, edge_right),
+        Some(DropZone::Right)
+    );
+}
+
+#[test]
+fn toolbar_has_no_split_button_and_split_renders_cleanly() {
+    let mut app = new_headless_app();
+    app.apply_split_preset(super::split::LayoutPreset::Split2Horizontal);
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 720.0),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw_input, |ui| {
+        egui::Panel::top("toolbar")
+            .exact_size(64.0)
+            .show(ui, |ui| app.toolbar(ui));
+        egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+    });
+    out.textures_delta.clear();
+
+    let mut rendered_texts = Vec::new();
+    for clipped in &out.shapes {
+        if let egui::Shape::Text(text_shape) = &clipped.shape {
+            rendered_texts.push(text_shape.galley.text().to_owned());
+        }
+    }
+    assert!(
+        !rendered_texts.iter().any(|t| t.contains("Split")),
+        "botão superior 'Split' não deve mais aparecer na toolbar: {rendered_texts:?}"
+    );
 }
