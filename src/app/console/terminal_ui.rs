@@ -1,4 +1,5 @@
 use super::super::BlackHoleApp;
+use super::super::split::SplitDragPayload;
 use super::presentation::{
     TerminalTabStatusKind, classify_terminal_tab, draw_slanted_guide_tab, format_elapsed,
 };
@@ -47,7 +48,6 @@ impl BlackHoleApp {
         let mut close_instance = None;
         let mut stop_clicked = false;
         let mut clear_clicked = false;
-        let mut clear_history_clicked = false;
 
         let header_h = 30.0;
         let slant = 10.0;
@@ -64,23 +64,31 @@ impl BlackHoleApp {
             Stroke::new(1., BORDER),
         );
 
+        let header_w = ui.available_width();
+        let compact_header = header_w < 380.0;
+        let mut close_console = false;
+        let mut start_console_drag = false;
+
         ui.allocate_ui_with_layout(
-            Vec2::new(ui.available_width(), header_h),
+            Vec2::new(header_w, header_h),
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
+
                 let term_title = if self.exec.instances.is_empty() {
                     "Terminal".to_owned()
                 } else {
                     format!("Terminal ({})", self.exec.instances.len())
                 };
-                let prob_count = if !self.exec.diagnostics.is_empty() {
-                    self.exec.diagnostics.len()
-                } else {
-                    self.exec.history.len()
-                };
+                let prob_count = self.exec.diagnostics.len();
                 let prob_title = if prob_count == 0 {
-                    "Problemas".to_owned()
+                    if compact_header {
+                        "Prob.".to_owned()
+                    } else {
+                        "Problemas".to_owned()
+                    }
+                } else if compact_header {
+                    format!("Prob. ({prob_count})")
                 } else {
                     format!("Problemas ({prob_count})")
                 };
@@ -92,7 +100,7 @@ impl BlackHoleApp {
                     SECONDARY
                 };
 
-                let term_clicked = draw_slanted_guide_tab(
+                let term_resp = draw_slanted_guide_tab(
                     ui,
                     &term_title,
                     !self.ui.problems_open,
@@ -104,12 +112,15 @@ impl BlackHoleApp {
                     } else {
                         SECONDARY
                     },
-                );
-                if term_clicked {
+                )
+                .on_hover_text("Arrastar para mover ou dividir o Terminal");
+                if term_resp.drag_started() {
+                    start_console_drag = true;
+                } else if term_resp.clicked() {
                     self.ui.problems_open = false;
                 }
 
-                let prob_clicked = draw_slanted_guide_tab(
+                let prob_resp = draw_slanted_guide_tab(
                     ui,
                     &prob_title,
                     self.ui.problems_open,
@@ -117,46 +128,33 @@ impl BlackHoleApp {
                     header_h,
                     slant,
                     prob_color,
-                );
-                if prob_clicked {
+                )
+                .on_hover_text("Arrastar para mover ou dividir o Terminal");
+                if prob_resp.drag_started() {
+                    start_console_drag = true;
+                } else if prob_resp.clicked() {
                     self.ui.problems_open = true;
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.;
+                    ui.spacing_mut().item_spacing.x = 4.;
                     ui.add_space(4.);
                     if icons::button(ui, Icon::Close, "Recolher painel · Ctrl+J", false).clicked()
                     {
-                        self.ui.console_open = false;
+                        close_console = true;
                     }
-                    if self.ui.problems_open {
-                        if !self.exec.history.is_empty()
+                    if !self.ui.problems_open && active_id.is_some() {
+                        if !compact_header
                             && ui
-                                .add(
+                                .add_enabled(
+                                    active_has_output,
                                     egui::Button::new(
-                                        RichText::new("Limpar histórico")
-                                            .size(11.5)
-                                            .color(SECONDARY),
+                                        RichText::new("Limpar").size(11.5).color(SECONDARY),
                                     )
-                                    .min_size(Vec2::new(98., 24.)),
+                                    .min_size(Vec2::new(56., 24.)),
                                 )
-                                .on_hover_text("Limpar histórico de execuções")
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Limpar saída da instância ativa")
                                 .clicked()
-                        {
-                            clear_history_clicked = true;
-                        }
-                    } else if active_id.is_some() {
-                        if ui
-                            .add_enabled(
-                                active_has_output,
-                                egui::Button::new(
-                                    RichText::new("Limpar").size(11.5).color(SECONDARY),
-                                )
-                                .min_size(Vec2::new(58., 24.)),
-                            )
-                            .on_hover_text("Limpar saída da instância ativa")
-                            .clicked()
                         {
                             clear_clicked = true;
                         }
@@ -167,19 +165,25 @@ impl BlackHoleApp {
                             SURFACE
                         };
                         let stop_stroke = if active_is_running { ERROR } else { BORDER };
+                        let stop_label = if compact_header { "  " } else { "   Parar" };
+                        let stop_w = if compact_header { 28. } else { 68. };
                         let stop_btn = egui::Button::new(
-                            RichText::new("   Parar").size(11.5).strong().color(stop_fg),
+                            RichText::new(stop_label).size(11.5).strong().color(stop_fg),
                         )
                         .fill(stop_fill)
                         .stroke(Stroke::new(1., stop_stroke))
                         .corner_radius(5)
-                        .min_size(Vec2::new(68., 24.));
+                        .min_size(Vec2::new(stop_w, 24.));
                         let stop_resp = ui
                             .add_enabled(active_is_running, stop_btn)
                             .on_hover_text("Encerrar processo Java desta instância")
                             .on_disabled_hover_text("Este processo já foi finalizado.");
                         let stop_icon_rect = egui::Rect::from_center_size(
-                            egui::pos2(stop_resp.rect.left() + 14., stop_resp.rect.center().y),
+                            if compact_header {
+                                stop_resp.rect.center()
+                            } else {
+                                egui::pos2(stop_resp.rect.left() + 14., stop_resp.rect.center().y)
+                            },
                             Vec2::splat(12.),
                         );
                         icons::draw(ui.painter(), stop_icon_rect, Icon::Stop, stop_fg);
@@ -191,14 +195,22 @@ impl BlackHoleApp {
             },
         );
 
+        if start_console_drag && let Some(console_id) = self.editor.layout.console_pane_id() {
+            self.editor.layout.drag = Some(SplitDragPayload::Pane {
+                pane_id: console_id,
+                label: "Terminal".to_owned(),
+            });
+        }
+        if close_console {
+            self.ui.console_open = false;
+            self.persist_active_workspace();
+        }
+
         if stop_clicked && let Some(id) = self.exec.active_instance {
             self.exec.runtime.stop_instance(id);
         }
         if clear_clicked && let Some(id) = self.exec.active_instance {
             self.exec.runtime.clear_instance_output(id);
-        }
-        if clear_history_clicked {
-            self.exec.history.clear();
         }
 
         ui.add_space(6.);
@@ -210,31 +222,16 @@ impl BlackHoleApp {
         }
 
         let Some(active_id) = self.exec.active_instance else {
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), body_height),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.add_space(12.);
-                    ui.horizontal(|ui| {
-                        ui.add_space(14.);
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.), Sense::hover());
-                        ui.painter().rect_filled(r, 8, RAISED);
-                        icons::draw(ui.painter(), r, Icon::Console, SECONDARY);
-                        ui.add_space(10.);
-                        ui.vertical(|ui| {
-                            label(ui, "Terminal Nativo Java pronto", TEXT, 13.);
-                            ui.add_space(3.);
-                            ui.label(
-                                RichText::new(
-                                    "Pressione Executar (F5) para compilar com javac e iniciar uma instância isolada.",
-                                )
-                                .size(12.)
-                                .color(SECONDARY),
-                            );
-                        });
-                    });
-                },
-            );
+            egui::Frame::new()
+                .fill(EDITOR)
+                .stroke(Stroke::new(1., BORDER))
+                .corner_radius(6)
+                .show(ui, |ui| {
+                    ui.set_min_size(Vec2::new(
+                        (ui.available_width() - 2.).max(0.),
+                        (body_height - 2.).max(0.),
+                    ));
+                });
             return;
         };
 
@@ -291,390 +288,290 @@ impl BlackHoleApp {
         let output_buffer = std::sync::Arc::clone(&self.exec.instances[session_idx].cached_output);
 
         let total_w = ui.available_width();
-        let right_w = 196.0_f32
-            .clamp(175.0, (total_w * 0.28).max(175.0))
-            .min(205.0);
-        let divider_space = 12.0;
-        let main_w = (total_w - right_w - divider_space).max(200.0);
+        let narrow_console = total_w < 440.0;
         let mut send_line = None;
 
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.;
-            ui.allocate_ui_with_layout(
-                Vec2::new(main_w, body_height),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    egui::Frame::new()
-                        .fill(SURFACE)
-                        .corner_radius(5)
-                        .inner_margin(egui::Margin::symmetric(10, 4))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.;
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&meta_left).size(11.5).color(SECONDARY),
-                                    )
-                                    .truncate(),
-                                );
-                                if timing.started {
-                                    let exec_str = format_elapsed(timing.program_elapsed);
-                                    let real_str = format_elapsed(timing.real_elapsed);
-                                    let exec_label = if timing.waiting_for_input {
-                                        format!("· Exec {exec_str} (pausado)")
-                                    } else {
-                                        format!("· Exec {exec_str}")
-                                    };
-                                    ui.label(
-                                        RichText::new(exec_label)
-                                            .font(FontId::monospace(11.))
-                                            .color(if timing.waiting_for_input {
-                                                WARNING
-                                            } else {
-                                                ACCENT
-                                            }),
-                                    )
-                                    .on_hover_text(
-                                        "Tempo de execução do programa (pausa enquanto aguarda input)",
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("· Real {real_str}"))
-                                            .font(FontId::monospace(11.))
-                                            .color(SECONDARY),
-                                    )
-                                    .on_hover_text("Tempo real (total) desde o início da execução");
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    label(ui, status_badge, status_color, 11.5);
-                                });
-                            });
-                        });
-
-                    ui.add_space(5.);
-                    let stdin_reserved = if show_stdin_bar { 46.0 } else { 0.0 };
-                    let output_height = (ui.available_height() - stdin_reserved).max(52.);
-
-                    egui::Frame::new()
-                        .fill(EDITOR)
-                        .stroke(Stroke::new(1., BORDER))
-                        .corner_radius(6)
-                        .inner_margin(egui::Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            let inner_h = (output_height - 14.).max(36.);
-                            ui.set_min_height(inner_h);
-                            ui.set_max_height(inner_h);
-                            let mono_font = FontId::monospace(13.);
-                            let row_height = ui.fonts_mut(|f| f.row_height(&mono_font)).max(15.);
-                            let truncated_offset = usize::from(output_buffer.is_truncated());
-                            let total_rows = truncated_offset + output_buffer.row_count();
-                            egui::ScrollArea::both()
-                                .id_salt(("terminal-output-scroll", active_id))
-                                .max_height(inner_h)
-                                .auto_shrink([false, false])
-                                .stick_to_bottom(true)
-                                .show_rows(ui, row_height, total_rows, |ui, row_range| {
-                                    ui.spacing_mut().item_spacing.y = 2.;
-                                    for row_idx in row_range {
-                                        if output_buffer.is_truncated() && row_idx == 0 {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(
-                                                        "[sistema] Saída anterior truncada para preservar o limite da sessão.",
-                                                    )
-                                                    .font(FontId::monospace(12.5))
-                                                    .color(SECONDARY),
-                                                )
-                                                .wrap_mode(egui::TextWrapMode::Extend)
-                                                .selectable(true),
-                                            );
-                                            continue;
-                                        }
-                                        let Some((stream, text, complete_line)) =
-                                            output_buffer.row_at(row_idx - truncated_offset)
-                                        else {
-                                            continue;
-                                        };
-                                        if complete_line {
-                                            let (line_text, color) = match stream {
-                                                StreamKind::Stdout => {
-                                                    (std::borrow::Cow::Borrowed(text), TEXT)
-                                                }
-                                                StreamKind::Stderr => {
-                                                    (std::borrow::Cow::Borrowed(text), ERROR)
-                                                }
-                                                StreamKind::StdinEcho => {
-                                                    (std::borrow::Cow::Owned(format!("> {text}")), ACCENT)
-                                                }
-                                                StreamKind::System => (
-                                                    std::borrow::Cow::Owned(format!("[sistema] {text}")),
-                                                    SECONDARY,
-                                                ),
-                                            };
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(line_text.as_ref())
-                                                        .font(mono_font.clone())
-                                                        .color(color),
-                                                )
-                                                .wrap_mode(egui::TextWrapMode::Extend)
-                                                .selectable(true),
-                                            );
-                                        } else {
-                                            let color = match stream {
-                                                StreamKind::Stderr => ERROR,
-                                                _ => TEXT,
-                                            };
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 2.;
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(text)
-                                                            .font(mono_font.clone())
-                                                            .color(color),
-                                                    )
-                                                    .wrap_mode(egui::TextWrapMode::Extend)
-                                                    .selectable(true),
-                                                );
-                                                if is_running {
-                                                    let (cursor_rect, _) = ui.allocate_exact_size(
-                                                        Vec2::new(7., 14.),
-                                                        Sense::hover(),
-                                                    );
-                                                    ui.painter()
-                                                        .rect_filled(cursor_rect, 1, ACCENT);
-                                                }
-                                            });
-                                        }
-                                    }
-                                });
-                        });
-
-                    if show_stdin_bar {
-                        ui.add_space(6.);
-                        egui::Frame::new()
-                            .fill(SURFACE)
-                            .stroke(Stroke::new(1., ACCENT.gamma_multiply(0.55)))
-                            .corner_radius(6)
-                            .inner_margin(egui::Margin::symmetric(10, 5))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.;
-                                    ui.label(
-                                        RichText::new(">")
-                                            .font(FontId::monospace(14.))
-                                            .strong()
-                                            .color(ACCENT),
-                                    );
-                                    let input_width = (ui.available_width() - 82.).max(80.);
-                                    let session = &mut self.exec.instances[session_idx];
-                                    let input_resp = ui.add(
-                                        TextEdit::singleline(&mut session.stdin_input)
-                                            .id(egui::Id::unique(("terminal-stdin", active_id)))
-                                            .font(FontId::monospace(13.5))
-                                            .hint_text(
-                                                "Programa aguardando entrada — digite e pressione Enter…",
-                                            )
-                                            .desired_width(input_width),
-                                    );
-                                    if session.focus_stdin {
-                                        input_resp.request_focus();
-                                        session.focus_stdin = false;
-                                    }
-                                    let pressed_enter = input_resp.lost_focus()
-                                        && ui.input(|i| i.key_pressed(Key::Enter));
-                                    let clicked_send = ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Enviar")
-                                                    .size(12.)
-                                                    .strong()
-                                                    .color(CANVAS),
-                                            )
-                                            .fill(ACCENT)
-                                            .corner_radius(5)
-                                            .min_size(Vec2::new(68., 26.)),
+        if narrow_console {
+            if self.exec.instances.len() > 1 {
+                egui::ScrollArea::horizontal()
+                    .id_salt("terminal-instances-compact-tabs")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for session in &self.exec.instances {
+                                let is_active = Some(session.id) == self.exec.active_instance;
+                                let pres = classify_terminal_tab(&session.state);
+                                let short_main = session
+                                    .main_class
+                                    .rsplit('.')
+                                    .next()
+                                    .unwrap_or(&session.main_class);
+                                let resp = ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(format!(
+                                                "#{} {}",
+                                                session.id, short_main
+                                            ))
+                                            .size(11.0)
+                                            .color(if is_active { TEXT } else { SECONDARY }),
                                         )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked();
-                                    if pressed_enter || clicked_send {
-                                        send_line = Some(std::mem::take(&mut session.stdin_input));
-                                        input_resp.request_focus();
-                                    }
-                                });
-                            });
-                    }
-                },
+                                        .fill(if is_active { RAISED } else { SURFACE })
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if pres.is_error {
+                                                ERROR
+                                            } else if is_active {
+                                                ACCENT
+                                            } else {
+                                                BORDER
+                                            },
+                                        ))
+                                        .corner_radius(4.0)
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if resp.clicked() {
+                                    select_instance = Some(session.id);
+                                }
+                            }
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+            let compact_body_h = ui.available_height().max(80.0);
+            self.render_terminal_main_pane(
+                ui,
+                total_w,
+                compact_body_h,
+                active_id,
+                session_idx,
+                &meta_left,
+                &timing,
+                &status_badge,
+                status_color,
+                is_running,
+                show_stdin_bar,
+                &output_buffer,
+                &mut send_line,
             );
+        } else {
+            let right_w = 196.0_f32
+                .clamp(175.0, (total_w * 0.28).max(175.0))
+                .min(205.0);
+            let divider_space = 12.0;
+            let main_w = (total_w - right_w - divider_space).max(200.0);
 
-            let (div_rect, _) =
-                ui.allocate_exact_size(Vec2::new(divider_space, body_height), Sense::hover());
-            let div_x = div_rect.center().x.floor() + 0.5;
-            ui.painter()
-                .vline(div_x, div_rect.y_range(), Stroke::new(1., BORDER));
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                self.render_terminal_main_pane(
+                    ui,
+                    main_w,
+                    body_height,
+                    active_id,
+                    session_idx,
+                    &meta_left,
+                    &timing,
+                    &status_badge,
+                    status_color,
+                    is_running,
+                    show_stdin_bar,
+                    &output_buffer,
+                    &mut send_line,
+                );
 
-            ui.allocate_ui_with_layout(
-                Vec2::new(right_w, body_height),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(17, 25, 34))
-                        .stroke(Stroke::new(1., BORDER))
-                        .corner_radius(6)
-                        .inner_margin(egui::Margin::same(6))
-                        .show(ui, |ui| {
-                            let inner_w = (right_w - 14.).max(140.);
-                            let inner_h = (body_height - 14.).max(40.);
-                            ui.set_min_size(Vec2::new(inner_w, inner_h));
-                            ui.set_max_size(Vec2::new(inner_w, inner_h));
-                            ui.horizontal(|ui| {
-                                ui.add_space(2.);
-                                label(ui, "EXECUÇÕES", MUTED, 10.);
-                            });
-                            ui.add_space(4.);
-                            egui::ScrollArea::vertical()
-                                .id_salt("terminal-instances-right-tabs")
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 5.;
-                                    for session in &self.exec.instances {
-                                        let is_active =
-                                            Some(session.id) == self.exec.active_instance;
-                                        let pres = classify_terminal_tab(&session.state);
-                                        let short_main = session
-                                            .main_class
-                                            .rsplit('.')
-                                            .next()
-                                            .unwrap_or(&session.main_class);
-                                        let card_fill = match (is_active, pres.is_error) {
-                                            (true, true) => Color32::from_rgb(48, 29, 38),
-                                            (true, false) => RAISED,
-                                            (false, true) => Color32::from_rgb(34, 22, 29),
-                                            (false, false) => SURFACE,
-                                        };
-                                        let card_stroke = if pres.is_error {
-                                            Stroke::new(1.5, ERROR)
-                                        } else if is_active {
-                                            Stroke::new(1.5, ACCENT)
-                                        } else {
-                                            Stroke::new(1.0, BORDER)
-                                        };
-                                        let shown = egui::Frame::new()
-                                            .fill(card_fill)
-                                            .stroke(card_stroke)
-                                            .corner_radius(5)
-                                            .inner_margin(egui::Margin::symmetric(8, 5))
-                                            .show(ui, |ui| {
-                                                let content_w = ui.available_width().max(110.);
-                                                ui.set_min_width(content_w);
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 6.;
-                                                    let body_w = (content_w - 22.).max(70.);
-                                                    let body_resp = ui.allocate_ui_with_layout(
-                                                        Vec2::new(body_w, 32.),
-                                                        Layout::left_to_right(Align::Center),
-                                                        |ui| {
-                                                            ui.set_min_size(Vec2::new(body_w, 32.));
-                                                            ui.set_max_size(Vec2::new(body_w, 32.));
-                                                            ui.spacing_mut().item_spacing.x = 7.;
-                                                            let status_icon = match pres.kind {
-                                                                TerminalTabStatusKind::Active => {
-                                                                    Icon::StatusActive
-                                                                }
-                                                                TerminalTabStatusKind::Stopped => {
-                                                                    Icon::StatusStopped
-                                                                }
-                                                                TerminalTabStatusKind::Error => {
-                                                                    Icon::StatusError
-                                                                }
-                                                            };
-                                                            icons::draw_inline(
-                                                                ui,
-                                                                status_icon,
-                                                                15.,
-                                                                pres.status_color,
-                                                            );
-                                                            ui.vertical(|ui| {
-                                                                ui.spacing_mut().item_spacing.y =
-                                                                    1.;
-                                                                let title_text = RichText::new(
-                                                                    format!(
-                                                                        "#{} {}",
-                                                                        session.id, short_main
-                                                                    ),
-                                                                )
-                                                                .size(12.)
-                                                                .color(if is_active {
-                                                                    TEXT
-                                                                } else {
-                                                                    SECONDARY
-                                                                });
-                                                                let title_text = if is_active {
-                                                                    title_text.strong()
-                                                                } else {
-                                                                    title_text
+                let (div_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(divider_space, body_height), Sense::hover());
+                let div_x = div_rect.center().x.floor() + 0.5;
+                ui.painter()
+                    .vline(div_x, div_rect.y_range(), Stroke::new(1., BORDER));
+
+                ui.allocate_ui_with_layout(
+                    Vec2::new(right_w, body_height),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(17, 25, 34))
+                            .stroke(Stroke::new(1., BORDER))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                let inner_w = (right_w - 14.).max(140.);
+                                let inner_h = (body_height - 14.).max(40.);
+                                ui.set_min_size(Vec2::new(inner_w, inner_h));
+                                ui.set_max_size(Vec2::new(inner_w, inner_h));
+                                ui.horizontal(|ui| {
+                                    ui.add_space(2.);
+                                    label(ui, "EXECUÇÕES", MUTED, 10.);
+                                });
+                                ui.add_space(4.);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("terminal-instances-right-tabs")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 5.;
+                                        for session in &self.exec.instances {
+                                            let is_active =
+                                                Some(session.id) == self.exec.active_instance;
+                                            let pres = classify_terminal_tab(&session.state);
+                                            let short_main = session
+                                                .main_class
+                                                .rsplit('.')
+                                                .next()
+                                                .unwrap_or(&session.main_class);
+                                            let card_fill = match (is_active, pres.is_error) {
+                                                (true, true) => Color32::from_rgb(48, 29, 38),
+                                                (true, false) => RAISED,
+                                                (false, true) => Color32::from_rgb(34, 22, 29),
+                                                (false, false) => SURFACE,
+                                            };
+                                            let card_stroke = if pres.is_error {
+                                                Stroke::new(1.5, ERROR)
+                                            } else if is_active {
+                                                Stroke::new(1.5, ACCENT)
+                                            } else {
+                                                Stroke::new(1.0, BORDER)
+                                            };
+                                            let shown = egui::Frame::new()
+                                                .fill(card_fill)
+                                                .stroke(card_stroke)
+                                                .corner_radius(5)
+                                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                                .show(ui, |ui| {
+                                                    let content_w = ui.available_width().max(110.);
+                                                    ui.set_min_width(content_w);
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.;
+                                                        let body_w = (content_w - 22.).max(70.);
+                                                        let body_resp = ui.allocate_ui_with_layout(
+                                                            Vec2::new(body_w, 32.),
+                                                            Layout::left_to_right(Align::Center),
+                                                            |ui| {
+                                                                ui.set_min_size(Vec2::new(
+                                                                    body_w, 32.,
+                                                                ));
+                                                                ui.set_max_size(Vec2::new(
+                                                                    body_w, 32.,
+                                                                ));
+                                                                ui.spacing_mut().item_spacing.x =
+                                                                    7.;
+                                                                let status_icon = match pres.kind {
+                                                                    TerminalTabStatusKind::Active => {
+                                                                        Icon::StatusActive
+                                                                    }
+                                                                    TerminalTabStatusKind::Stopped => {
+                                                                        Icon::StatusStopped
+                                                                    }
+                                                                    TerminalTabStatusKind::Error => {
+                                                                        Icon::StatusError
+                                                                    }
                                                                 };
-                                                                ui.add(
-                                                                    egui::Label::new(title_text)
+                                                                icons::draw_inline(
+                                                                    ui,
+                                                                    status_icon,
+                                                                    15.,
+                                                                    pres.status_color,
+                                                                );
+                                                                ui.vertical(|ui| {
+                                                                    ui.spacing_mut()
+                                                                        .item_spacing
+                                                                        .y = 1.;
+                                                                    let title_text = RichText::new(
+                                                                        format!(
+                                                                            "#{} {}",
+                                                                            session.id, short_main
+                                                                        ),
+                                                                    )
+                                                                    .size(12.)
+                                                                    .color(if is_active {
+                                                                        TEXT
+                                                                    } else {
+                                                                        SECONDARY
+                                                                    });
+                                                                    let title_text = if is_active {
+                                                                        title_text.strong()
+                                                                    } else {
+                                                                        title_text
+                                                                    };
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            title_text,
+                                                                        )
                                                                         .selectable(false)
                                                                         .truncate(),
-                                                                );
-                                                                ui.add(
-                                                                    egui::Label::new(
-                                                                        RichText::new(
-                                                                            &pres.status_label,
+                                                                    );
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            RichText::new(
+                                                                                &pres.status_label,
+                                                                            )
+                                                                            .size(10.5)
+                                                                            .color(
+                                                                                pres.status_color,
+                                                                            ),
                                                                         )
-                                                                        .size(10.5)
-                                                                        .color(pres.status_color),
-                                                                    )
-                                                                    .selectable(false)
-                                                                    .truncate(),
-                                                                );
-                                                            });
-                                                        },
-                                                    );
-                                                    let click_resp = ui
-                                                        .interact(
-                                                            body_resp.response.rect,
-                                                            ui.scope_id()
-                                                                .with(("term-tab-select", session.id)),
-                                                            Sense::click(),
+                                                                        .selectable(false)
+                                                                        .truncate(),
+                                                                    );
+                                                                });
+                                                            },
+                                                        );
+                                                        let click_resp = ui
+                                                            .interact(
+                                                                body_resp.response.rect,
+                                                                ui.scope_id().with((
+                                                                    "term-tab-select",
+                                                                    session.id,
+                                                                )),
+                                                                Sense::click(),
+                                                            )
+                                                            .on_hover_cursor(
+                                                                egui::CursorIcon::PointingHand,
+                                                            );
+                                                        if click_resp.clicked() {
+                                                            select_instance = Some(session.id);
+                                                        }
+                                                        if icons::small_button(
+                                                            ui,
+                                                            Icon::Close,
+                                                            "Fechar aba desta instância",
+                                                            16.,
+                                                            if is_active {
+                                                                TEXT
+                                                            } else {
+                                                                SECONDARY
+                                                            },
                                                         )
                                                         .on_hover_cursor(
                                                             egui::CursorIcon::PointingHand,
-                                                        );
-                                                    if click_resp.clicked() {
-                                                        select_instance = Some(session.id);
-                                                    }
-                                                    if icons::small_button(
-                                                        ui,
-                                                        Icon::Close,
-                                                        "Fechar aba desta instância",
-                                                        16.,
-                                                        if is_active { TEXT } else { SECONDARY },
-                                                    )
-                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .clicked()
-                                                    {
-                                                        close_instance = Some(session.id);
-                                                    }
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            close_instance = Some(session.id);
+                                                        }
+                                                    });
                                                 });
-                                            });
-                                        if is_active {
-                                            let bar_rect = shown.response.rect;
-                                            let bar_color =
-                                                if pres.is_error { ERROR } else { ACCENT };
-                                            ui.painter().vline(
-                                                bar_rect.left() + 1.5,
-                                                (bar_rect.top() + 4.)..=(bar_rect.bottom() - 4.),
-                                                Stroke::new(2.5, bar_color),
-                                            );
+                                            if is_active {
+                                                let bar_rect = shown.response.rect;
+                                                let bar_color = if pres.is_error {
+                                                    ERROR
+                                                } else {
+                                                    ACCENT
+                                                };
+                                                ui.painter().vline(
+                                                    bar_rect.left() + 1.5,
+                                                    (bar_rect.top() + 4.)..=(bar_rect.bottom() - 4.),
+                                                    Stroke::new(2.5, bar_color),
+                                                );
+                                            }
                                         }
-                                    }
-                                });
-                        });
-                },
-            );
-        });
+                                    });
+                            });
+                    },
+                );
+            });
+        }
 
         if let Some(line) = send_line
             && let Err(error) = self.exec.runtime.send_stdin_line(active_id, line)
@@ -693,5 +590,235 @@ impl BlackHoleApp {
             }
             ui.ctx().request_repaint();
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_terminal_main_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        main_w: f32,
+        body_height: f32,
+        active_id: crate::runtime::RunInstanceId,
+        session_idx: usize,
+        meta_left: &str,
+        timing: &crate::runtime::InstanceTimingSnapshot,
+        status_badge: &str,
+        status_color: Color32,
+        is_running: bool,
+        show_stdin_bar: bool,
+        output_buffer: &std::sync::Arc<crate::runtime::InstanceOutputBuffer>,
+        send_line: &mut Option<String>,
+    ) {
+        let compact = main_w < 380.0;
+        ui.allocate_ui_with_layout(
+            Vec2::new(main_w, body_height),
+            Layout::top_down(Align::Min),
+            |ui| {
+                egui::Frame::new()
+                    .fill(SURFACE)
+                    .corner_radius(5)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.;
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(meta_left).size(11.5).color(SECONDARY),
+                                )
+                                .truncate(),
+                            );
+                            if timing.started && !compact {
+                                let exec_str = format_elapsed(timing.program_elapsed);
+                                let real_str = format_elapsed(timing.real_elapsed);
+                                let exec_label = if timing.waiting_for_input {
+                                    format!("· Exec {exec_str} (pausado)")
+                                } else {
+                                    format!("· Exec {exec_str}")
+                                };
+                                ui.label(
+                                    RichText::new(exec_label)
+                                        .font(FontId::monospace(11.))
+                                        .color(if timing.waiting_for_input {
+                                            WARNING
+                                        } else {
+                                            ACCENT
+                                        }),
+                                )
+                                .on_hover_text(
+                                    "Tempo de execução do programa (pausa enquanto aguarda input)",
+                                );
+                                ui.label(
+                                    RichText::new(format!("· Real {real_str}"))
+                                        .font(FontId::monospace(11.))
+                                        .color(SECONDARY),
+                                )
+                                .on_hover_text("Tempo real (total) desde o início da execução");
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(status_badge).size(11.5).color(status_color),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                        });
+                    });
+
+                ui.add_space(5.);
+                let stdin_reserved = if show_stdin_bar { 46.0 } else { 0.0 };
+                let output_height = (ui.available_height() - stdin_reserved).max(52.);
+
+                egui::Frame::new()
+                    .fill(EDITOR)
+                    .stroke(Stroke::new(1., BORDER))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        let inner_h = (output_height - 14.).max(36.);
+                        ui.set_min_height(inner_h);
+                        ui.set_max_height(inner_h);
+                        let mono_font = FontId::monospace(13.);
+                        let row_height = ui.fonts_mut(|f| f.row_height(&mono_font)).max(15.);
+                        let truncated_offset = usize::from(output_buffer.is_truncated());
+                        let total_rows = truncated_offset + output_buffer.row_count();
+                        egui::ScrollArea::both()
+                            .id_salt(("terminal-output-scroll", active_id))
+                            .max_height(inner_h)
+                            .auto_shrink([false, false])
+                            .stick_to_bottom(true)
+                            .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                                ui.spacing_mut().item_spacing.y = 2.;
+                                for row_idx in row_range {
+                                    if output_buffer.is_truncated() && row_idx == 0 {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(
+                                                    "[sistema] Saída anterior truncada para preservar o limite da sessão.",
+                                                )
+                                                .font(FontId::monospace(12.5))
+                                                .color(SECONDARY),
+                                            )
+                                            .wrap_mode(egui::TextWrapMode::Extend)
+                                            .selectable(true),
+                                        );
+                                        continue;
+                                    }
+                                    let Some((stream, text, complete_line)) =
+                                        output_buffer.row_at(row_idx - truncated_offset)
+                                    else {
+                                        continue;
+                                    };
+                                    if complete_line {
+                                        let (line_text, color) = match stream {
+                                            StreamKind::Stdout => {
+                                                (std::borrow::Cow::Borrowed(text), TEXT)
+                                            }
+                                            StreamKind::Stderr => {
+                                                (std::borrow::Cow::Borrowed(text), ERROR)
+                                            }
+                                            StreamKind::StdinEcho => {
+                                                (std::borrow::Cow::Owned(format!("> {text}")), ACCENT)
+                                            }
+                                            StreamKind::System => (
+                                                std::borrow::Cow::Owned(format!("[sistema] {text}")),
+                                                SECONDARY,
+                                            ),
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(line_text.as_ref())
+                                                    .font(mono_font.clone())
+                                                    .color(color),
+                                            )
+                                            .wrap_mode(egui::TextWrapMode::Extend)
+                                            .selectable(true),
+                                        );
+                                    } else {
+                                        let color = match stream {
+                                            StreamKind::Stderr => ERROR,
+                                            _ => TEXT,
+                                        };
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 2.;
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(text)
+                                                        .font(mono_font.clone())
+                                                        .color(color),
+                                                )
+                                                .wrap_mode(egui::TextWrapMode::Extend)
+                                                .selectable(true),
+                                            );
+                                            if is_running {
+                                                let (cursor_rect, _) = ui.allocate_exact_size(
+                                                    Vec2::new(7., 14.),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter()
+                                                    .rect_filled(cursor_rect, 1, ACCENT);
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                    });
+
+                if show_stdin_bar {
+                    ui.add_space(6.);
+                    egui::Frame::new()
+                        .fill(SURFACE)
+                        .stroke(Stroke::new(1., ACCENT.gamma_multiply(0.55)))
+                        .corner_radius(6)
+                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.;
+                                ui.label(
+                                    RichText::new(">")
+                                        .font(FontId::monospace(14.))
+                                        .strong()
+                                        .color(ACCENT),
+                                );
+                                let input_width = (ui.available_width() - 82.).max(60.);
+                                let session = &mut self.exec.instances[session_idx];
+                                let input_resp = ui.add(
+                                    TextEdit::singleline(&mut session.stdin_input)
+                                        .id(egui::Id::unique(("terminal-stdin", active_id)))
+                                        .font(FontId::monospace(13.5))
+                                        .hint_text(
+                                            "Programa aguardando entrada — digite e pressione Enter…",
+                                        )
+                                        .desired_width(input_width),
+                                );
+                                if session.focus_stdin {
+                                    input_resp.request_focus();
+                                    session.focus_stdin = false;
+                                }
+                                let pressed_enter = input_resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(Key::Enter));
+                                let clicked_send = ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Enviar")
+                                                .size(12.)
+                                                .strong()
+                                                .color(CANVAS),
+                                        )
+                                        .fill(ACCENT)
+                                        .corner_radius(5)
+                                        .min_size(Vec2::new(64., 26.)),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked();
+                                if pressed_enter || clicked_send {
+                                    *send_line = Some(std::mem::take(&mut session.stdin_input));
+                                    input_resp.request_focus();
+                                }
+                            });
+                        });
+                }
+            },
+        );
     }
 }

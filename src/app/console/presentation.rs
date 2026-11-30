@@ -60,14 +60,15 @@ pub(in crate::app) fn classify_terminal_tab(state: &RunState) -> TerminalTabPres
     }
 }
 
-pub(super) fn format_elapsed(duration: Duration) -> String {
-    let total_secs = duration.as_secs_f64();
-    if total_secs < 60.0 {
+pub(in crate::app) fn format_elapsed(duration: Duration) -> String {
+    if duration < Duration::from_secs(60) {
+        let total_secs = duration.as_secs_f64();
         format!("{total_secs:.2}s")
     } else {
-        let mins = duration.as_secs() / 60;
-        let rem = total_secs - (mins as f64 * 60.0);
-        format!("{mins}m {rem:05.2}s")
+        let total_secs = duration.as_secs();
+        let mins = total_secs / 60;
+        let secs = total_secs % 60;
+        format!("{mins}m {secs:02}s")
     }
 }
 
@@ -79,13 +80,13 @@ pub(super) fn draw_slanted_guide_tab(
     height: f32,
     slant: f32,
     text_color: Color32,
-) -> bool {
+) -> egui::Response {
     let font_id = FontId::proportional(12.5);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font_id, text_color));
     let left_pad = if is_first { 14.0 } else { 18.0 };
     let right_pad = 18.0;
     let width = (left_pad + galley.size().x + right_pad).max(94.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = resp.hovered();
 
@@ -160,5 +161,5 @@ pub(super) fn draw_slanted_guide_tab(
     let text_pos = egui::pos2(text_x, rect.center().y - galley.size().y * 0.5);
     ui.painter().galley(text_pos, galley, effective_color);
 
-    resp.clicked()
+    resp
 }

@@ -1,21 +1,15 @@
 use super::super::BlackHoleApp;
-use super::presentation::{TerminalTabStatusKind, classify_terminal_tab, format_elapsed};
 use crate::{
     documents::same_file_path,
     icons::{self, Icon},
-    runtime::RunInstanceId,
-    theme::{BORDER, EDITOR, ERROR, MUTED, SECONDARY, SURFACE, TEXT, label},
+    theme::{BORDER, EDITOR, ERROR, SECONDARY, SURFACE, TEXT, label},
 };
-use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
-use std::collections::HashSet;
+use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 
 impl BlackHoleApp {
     pub(super) fn problems_tab_ui(&mut self, ui: &mut egui::Ui, body_height: f32) {
         let mut jump_target = None;
-        let mut open_instance = None;
         let diagnostics = self.exec.diagnostics.clone();
-        let history = self.exec.history.clone();
-        let open_ids: HashSet<RunInstanceId> = self.exec.instances.iter().map(|s| s.id).collect();
 
         ui.allocate_ui_with_layout(
             Vec2::new(ui.available_width(), body_height),
@@ -30,21 +24,12 @@ impl BlackHoleApp {
                             let (icon_rect, _) =
                                 ui.allocate_exact_size(Vec2::splat(16.), egui::Sense::hover());
                             icons::draw(ui.painter(), icon_rect, Icon::Code, SECONDARY);
-                            label(
-                                ui,
-                                "Histórico de execuções e diagnósticos (javac)",
-                                TEXT,
-                                11.5,
-                            );
+                            label(ui, "Diagnósticos de compilação (javac)", TEXT, 11.5);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let summary = if !diagnostics.is_empty() {
-                                    format!(
-                                        "{} erro(s) · {} execução(ões)",
-                                        diagnostics.len(),
-                                        history.len()
-                                    )
+                                let summary = if diagnostics.is_empty() {
+                                    "Nenhum problema".to_owned()
                                 } else {
-                                    format!("{} execução(ões) registrada(s)", history.len())
+                                    format!("{} erro(s)", diagnostics.len())
                                 };
                                 label(ui, summary, SECONDARY, 11.);
                             });
@@ -68,7 +53,10 @@ impl BlackHoleApp {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 5.;
-                                if !diagnostics.is_empty() {
+                                if diagnostics.is_empty() {
+                                    ui.add_space(4.);
+                                    label(ui, "Nenhum problema encontrado.", SECONDARY, 12.);
+                                } else {
                                     label(ui, "DIAGNÓSTICOS DE COMPILAÇÃO", ERROR, 10.5);
                                     for diag in &diagnostics {
                                         let file_name = diag
@@ -110,140 +98,11 @@ impl BlackHoleApp {
                                             ));
                                         }
                                     }
-                                    ui.add_space(6.);
-                                }
-
-                                label(ui, "HISTÓRICO DE EXECUÇÕES", MUTED, 10.5);
-                                if history.is_empty() {
-                                    ui.add_space(4.);
-                                    label(
-                                        ui,
-                                        "Nenhuma execução registrada nesta sessão. Pressione Executar (F5) para iniciar.",
-                                        SECONDARY,
-                                        12.,
-                                    );
-                                } else {
-                                    for entry in history.iter().rev() {
-                                        let pres = classify_terminal_tab(&entry.state);
-                                        let short_main = entry
-                                            .main_class
-                                            .rsplit('.')
-                                            .next()
-                                            .unwrap_or(&entry.main_class);
-                                        let build_part = entry
-                                            .build_number
-                                            .map(|b| format!("Build #{b}"))
-                                            .unwrap_or_else(|| "Sem build".to_owned());
-                                        let pid_part = entry
-                                            .pid
-                                            .map(|p| format!(" · PID {p}"))
-                                            .unwrap_or_default();
-                                        let time_part = if entry.timing.started {
-                                            format!(
-                                                " · Exec {} · Real {}",
-                                                format_elapsed(entry.timing.program_elapsed),
-                                                format_elapsed(entry.timing.real_elapsed)
-                                            )
-                                        } else {
-                                            String::new()
-                                        };
-                                        let still_open = open_ids.contains(&entry.instance_id);
-                                        let frame_resp = egui::Frame::new()
-                                            .fill(if pres.is_error {
-                                                Color32::from_rgb(34, 22, 29)
-                                            } else {
-                                                SURFACE
-                                            })
-                                            .stroke(Stroke::new(
-                                                1.,
-                                                if pres.is_error {
-                                                    ERROR.gamma_multiply(0.55)
-                                                } else {
-                                                    BORDER
-                                                },
-                                            ))
-                                            .corner_radius(5)
-                                            .inner_margin(egui::Margin::symmetric(10, 6))
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 8.;
-                                                    let status_icon = match pres.kind {
-                                                        TerminalTabStatusKind::Active => {
-                                                            Icon::StatusActive
-                                                        }
-                                                        TerminalTabStatusKind::Stopped => {
-                                                            Icon::StatusStopped
-                                                        }
-                                                        TerminalTabStatusKind::Error => {
-                                                            Icon::StatusError
-                                                        }
-                                                    };
-                                                    icons::draw_inline(
-                                                        ui,
-                                                        status_icon,
-                                                        14.,
-                                                        pres.status_color,
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "#{} {}",
-                                                            entry.instance_id, short_main
-                                                        ))
-                                                        .size(12.)
-                                                        .strong()
-                                                        .color(TEXT),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "{} · {}{}{}",
-                                                            entry.project_name,
-                                                            build_part,
-                                                            pid_part,
-                                                            time_part
-                                                        ))
-                                                        .font(FontId::monospace(11.))
-                                                        .color(SECONDARY),
-                                                    );
-                                                    ui.with_layout(
-                                                        Layout::right_to_left(Align::Center),
-                                                        |ui| {
-                                                            label(
-                                                                ui,
-                                                                &pres.status_label,
-                                                                pres.status_color,
-                                                                11.5,
-                                                            );
-                                                        },
-                                                    );
-                                                });
-                                            });
-                                        if still_open {
-                                            let resp = ui
-                                                .interact(
-                                                    frame_resp.response.rect,
-                                                    ui.scope_id()
-                                                        .with(("history-open", entry.instance_id)),
-                                                    Sense::click(),
-                                                )
-                                                .on_hover_text(
-                                                    "Clique para abrir esta execução no Terminal",
-                                                )
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                            if resp.clicked() {
-                                                open_instance = Some(entry.instance_id);
-                                            }
-                                        }
-                                    }
                                 }
                             });
                     });
             },
         );
-
-        if let Some(id) = open_instance {
-            self.exec.active_instance = Some(id);
-            self.ui.problems_open = false;
-        }
 
         if let Some((path_opt, file_name, line, col)) = jump_target {
             if let Some(doc_id) = self
@@ -258,15 +117,13 @@ impl BlackHoleApp {
                 })
                 .map(|d| d.id)
             {
-                self.editor.activate(doc_id);
-                self.editor.line = line;
-                self.editor.column = col;
+                self.editor.jump_to(doc_id, line, col);
             } else if let Some(path) = path_opt
                 && path.is_file()
+                && self.open_path(path)
             {
-                self.open_path(path);
-                self.editor.line = line;
-                self.editor.column = col;
+                let id = self.editor.active;
+                self.editor.jump_to(id, line, col);
             }
         }
     }
