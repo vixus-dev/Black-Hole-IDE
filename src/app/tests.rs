@@ -3669,6 +3669,25 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
             .iter()
             .any(|t| t.contains("NOVA VERSÃO"))
     );
+    let initial_size = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("settings-window")))
+        .expect("settings-window inicial deve registrar area_rect")
+        .size();
+    for frame_idx in 0..15 {
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.settings_ui(&ctx);
+        });
+        out.textures_delta.clear();
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("settings-window")))
+            .unwrap();
+        assert!(
+            (rect.size() - initial_size).length() < 0.01,
+            "janela expandiu com banner visível no quadro {frame_idx}: inicial={initial_size:?}, atual={:?}",
+            rect.size()
+        );
+    }
 
     app.dismiss_changelog_banner();
     assert!(!app.has_unseen_changelog());
@@ -3732,7 +3751,7 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
     assert!(max_rect.width() > 1200.0 && max_rect.height() > 750.0);
 
     app.ui.settings_maximized = false;
-    let mut norm_out = ctx.run_ui(raw, |ui| {
+    let mut norm_out = ctx.run_ui(raw.clone(), |ui| {
         let ctx = ui.ctx().clone();
         app.settings_ui(&ctx);
     });
@@ -3741,4 +3760,39 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
         .memory(|m| m.area_rect(egui::Id::unique("settings-window")))
         .expect("janela normal deve registrar area_rect");
     assert!(norm_rect.width() < 900.0 && norm_rect.height() < 600.0);
+
+    // 4. Regressão do bug recorrente: janela redimensionável não pode expandir ao longo de múltiplos quadros
+    let settings_win_id = egui::Id::unique("settings-window");
+    for tab in super::state::SettingsTab::ALL {
+        app.ui.settings_tab = tab;
+        for collapsed in [false, true] {
+            app.ui.settings_sidebar_collapsed = collapsed;
+            let mut prev_size = None;
+            for frame_idx in 0..25 {
+                let mut out = ctx.run_ui(raw.clone(), |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.settings_ui(&ctx);
+                });
+                out.textures_delta.clear();
+                let rect = ctx
+                    .memory(|m| m.area_rect(settings_win_id))
+                    .expect("settings-window deve manter area_rect");
+                assert!(
+                    rect.width() < 800.0 && rect.height() < 560.0,
+                    "janela expandiu indevidamente na aba {tab:?} (collapsed={collapsed}, frame={frame_idx}): {rect:?}"
+                );
+                if frame_idx >= 2 {
+                    if let Some(expected) = prev_size {
+                        assert!(
+                            (rect.size() - expected).length() < 0.01,
+                            "tamanho deve ficar estático entre quadros na aba {tab:?} (collapsed={collapsed}, frame={frame_idx}): esperado={expected:?}, atual={:?}",
+                            rect.size()
+                        );
+                    } else {
+                        prev_size = Some(rect.size());
+                    }
+                }
+            }
+        }
+    }
 }

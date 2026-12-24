@@ -1,5 +1,16 @@
 # Conhecimento do projeto
 
+## Bug recorrente: expansão contínua de janelas redimensionáveis e seções expansíveis (egui) — 2026-12-24
+
+- **Sintoma recorrente**: ao adicionar seções expansíveis/retráteis ou janelas `egui::Window` com `.resizable(true)`, o painel ou a janela cresce continuamente quadro a quadro até preencher toda a tela (ou estourar a largura), em vez de manter tamanho estático.
+- **Ocorrências**:
+  1. Explorador crescendo após redimensionar cluster (`2026-11-25`, ver registro abaixo em [panel_ui.rs](../../../src/app/explorer/panel_ui.rs)).
+  2. Janela de Configurações (`v0.6.10`, `2026-12-24`) expandindo ao abrir até encher a tela ([settings_ui.rs](../../../src/app/settings_ui.rs)).
+- **Causa raiz**: em `egui::Resize` (usado por `Window::resizable(true)`), todo quadro sem arraste executa `desired_size = desired_size.max(last_content_size)`. Quando um layout interno calcula tamanhos com `ui.available_width()` / `ui.available_height()` e soma `item_spacing`, `interact_size` (ex.: `30.0` em `ui.horizontal_centered`), `add_space`, `ui.separator()`, bordas/margens de `Frame` ou barra de rolagem sem descontar exatamente esses pixels, o conteúdo devolve `last_content_size > desired_size`. No quadro seguinte `desired_size` incorpora a sobra e amplia `available_size()`, criando um loop positivo até `max_size`.
+- **Regra obrigatória de prevenção e teste**:
+  - Particionar a área útil da janela/seção em sub-retângulos exatos (`Rect` com `ui.scope_builder(UiBuilder::new().max_rect(...))` e `item_spacing = Vec2::ZERO` no contêiner estrutural) e limitar larguras internas de `ScrollArea` para que nenhum filho ultrapasse seu sub-retângulo.
+  - Em testes de regressão para janelas redimensionáveis ou seções expansíveis/retráteis, executar **20+ quadros consecutivos** sem interação e validar que `area_rect` permanece idêntico (`width` e `height` constantes após estabilização). [Teste de estabilidade das Configurações](../../../src/app/tests.rs)
+
 ## Menu Novo do Explorador — 2026-11-25
 
 O menu mantém as opções Java e remove as demais linguagens de exemplo. “Nova pasta” aciona a simulação diretamente. “Novo arquivo” oferece Dockerfile, .dockerignore, .sql, .txt, .md e “Outra extensão...”. Nexus conferiu o diff e executou `./scripts/cargo-local.ps1 test --locked explorer`: os 13 testes selecionados passaram. [Menu do Explorador](../../../src/app/explorer/context_menu.rs)

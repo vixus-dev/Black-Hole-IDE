@@ -193,91 +193,100 @@ impl BlackHoleApp {
         };
 
         window.show(ctx, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-            ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+            let avail = ui.available_size();
+            let (root_rect, _) = ui.allocate_exact_size(avail, Sense::hover());
+
+            let header_h = 30.0;
+            let footer_h = 38.0;
+            let body_h = (root_rect.height() - header_h - footer_h).max(120.0);
+
+            let header_rect =
+                Rect::from_min_size(root_rect.min, Vec2::new(root_rect.width(), header_h));
+            let body_rect = Rect::from_min_size(
+                Pos2::new(root_rect.left(), header_rect.bottom()),
+                Vec2::new(root_rect.width(), body_h),
+            );
+            let footer_rect = Rect::from_min_size(
+                Pos2::new(root_rect.left(), body_rect.bottom()),
+                Vec2::new(root_rect.width(), footer_h),
+            );
 
             // Cabeçalho compacto com título, maximizar/restaurar e fechar
-            let header_w = ui.available_width();
-            let (header_rect, header_resp) =
-                ui.allocate_exact_size(Vec2::new(header_w, 26.0), Sense::click());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let (bar_rect, header_resp) =
+                    ui.allocate_exact_size(Vec2::new(header_rect.width(), 26.0), Sense::click());
 
-            let close_rect = Rect::from_min_size(
-                Pos2::new(header_rect.right() - 24.0, header_rect.center().y - 11.0),
-                Vec2::new(24.0, 22.0),
-            );
-            let max_rect = Rect::from_min_size(
-                Pos2::new(close_rect.left() - 28.0, header_rect.center().y - 11.0),
-                Vec2::new(24.0, 22.0),
-            );
+                let close_rect = Rect::from_min_size(
+                    Pos2::new(bar_rect.right() - 24.0, bar_rect.center().y - 11.0),
+                    Vec2::new(24.0, 22.0),
+                );
+                let max_rect = Rect::from_min_size(
+                    Pos2::new(close_rect.left() - 28.0, bar_rect.center().y - 11.0),
+                    Vec2::new(24.0, 22.0),
+                );
 
-            let max_resp = ui
-                .interact(
-                    max_rect,
-                    ui.scope_id().with("settings-header-maximize"),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(if maximized {
-                    "Restaurar tamanho da janela"
-                } else {
-                    "Maximizar janela"
+                let max_resp = ui
+                    .interact(
+                        max_rect,
+                        ui.scope_id().with("settings-header-maximize"),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(if maximized {
+                        "Restaurar tamanho da janela"
+                    } else {
+                        "Maximizar janela"
+                    });
+                let close_resp = ui
+                    .interact(
+                        close_rect,
+                        ui.scope_id().with("settings-header-close"),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Fechar (Esc)");
+
+                if max_resp.clicked() {
+                    toggle_maximize = true;
+                } else if close_resp.clicked() {
+                    action_cancel = true;
+                } else if header_resp.double_clicked()
+                    && !max_resp.hovered()
+                    && !close_resp.hovered()
+                {
+                    toggle_maximize = true;
+                }
+
+                let icon_rect = Rect::from_center_size(
+                    Pos2::new(bar_rect.left() + 10.0, bar_rect.center().y),
+                    Vec2::splat(13.0),
+                );
+                icons::draw(ui.painter(), icon_rect, Icon::Settings, ACCENT);
+                ui.painter().text(
+                    Pos2::new(icon_rect.right() + 7.0, bar_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "Configurações",
+                    FontId::proportional(13.5),
+                    TEXT,
+                );
+
+                draw_header_icon_button(ui.painter(), max_rect, &max_resp, false, |p, r, fg| {
+                    draw_window_maximize_icon(p, r, maximized, fg);
                 });
-            let close_resp = ui
-                .interact(
-                    close_rect,
-                    ui.scope_id().with("settings-header-close"),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Fechar (Esc)");
+                draw_header_icon_button(ui.painter(), close_rect, &close_resp, true, |p, r, fg| {
+                    icons::draw(p, r.shrink(4.0), Icon::Close, fg);
+                });
 
-            if max_resp.clicked() {
-                toggle_maximize = true;
-            } else if close_resp.clicked() {
-                action_cancel = true;
-            } else if header_resp.double_clicked() && !max_resp.hovered() && !close_resp.hovered()
-            {
-                toggle_maximize = true;
-            }
-
-            let icon_rect = Rect::from_center_size(
-                Pos2::new(header_rect.left() + 10.0, header_rect.center().y),
-                Vec2::splat(13.0),
-            );
-            icons::draw(ui.painter(), icon_rect, Icon::Settings, ACCENT);
-            ui.painter().text(
-                Pos2::new(icon_rect.right() + 7.0, header_rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                "Configurações",
-                FontId::proportional(13.5),
-                TEXT,
-            );
-
-            draw_header_icon_button(ui.painter(), max_rect, &max_resp, false, |painter, r, fg| {
-                draw_window_maximize_icon(painter, r, maximized, fg);
+                ui.painter().hline(
+                    header_rect.x_range(),
+                    header_rect.bottom() - 2.0,
+                    Stroke::new(1.0, BORDER),
+                );
             });
-            draw_header_icon_button(
-                ui.painter(),
-                close_rect,
-                &close_resp,
-                true,
-                |painter, r, fg| {
-                    icons::draw(painter, r.shrink(4.0), Icon::Close, fg);
-                },
-            );
 
-            ui.add_space(3.0);
-            let sep_rect = ui.available_rect_before_wrap();
-            ui.painter().hline(
-                sep_rect.x_range(),
-                sep_rect.top(),
-                Stroke::new(1.0, BORDER),
-            );
-            ui.add_space(5.0);
-
-            let footer_height = 36.0;
-            let body_height = (ui.available_height() - footer_height).max(120.0);
-            let total_body_w = ui.available_width();
+            let total_body_w = body_rect.width();
+            let splitter_w = 8.0;
             let max_sidebar_w = (total_body_w * 0.42).clamp(132.0, 260.0);
             let collapsed = self.ui.settings_sidebar_collapsed;
             let sidebar_w = if collapsed {
@@ -285,413 +294,412 @@ impl BlackHoleApp {
             } else {
                 self.ui.settings_sidebar_width.clamp(116.0, max_sidebar_w)
             };
-            let splitter_w = 8.0;
             let right_w = (total_body_w - sidebar_w - splitter_w).max(160.0);
 
-            ui.allocate_ui_with_layout(
-                Vec2::new(total_body_w, body_height),
-                Layout::left_to_right(Align::Min),
-                |ui| {
-                    // Coluna esquerda: categorias ajustável e retrátil
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(sidebar_w, body_height),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            if collapsed {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(5.0);
-                                    let (btn_rect, btn_resp) = ui.allocate_exact_size(
-                                        Vec2::new(30.0, 22.0),
-                                        Sense::click(),
-                                    );
-                                    let btn_resp = btn_resp
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text("Expandir categorias");
-                                    ui.painter().rect(
-                                        btn_rect,
-                                        CornerRadius::same(5),
-                                        if btn_resp.hovered() {
-                                            RAISED
-                                        } else {
-                                            Color32::from_rgb(20, 30, 40)
-                                        },
-                                        Stroke::new(
-                                            1.0,
-                                            if btn_resp.hovered() {
-                                                ACCENT.gamma_multiply(0.6)
-                                            } else {
-                                                BORDER
-                                            },
-                                        ),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    draw_double_chevron(
-                                        ui.painter(),
-                                        btn_rect,
-                                        false,
-                                        if btn_resp.hovered() { ACCENT } else { SECONDARY },
-                                    );
-                                    if btn_resp.clicked() {
-                                        self.ui.settings_sidebar_collapsed = false;
-                                    }
-                                });
-                                ui.add_space(4.0);
-                            } else {
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(sidebar_w, 20.0),
-                                    Layout::left_to_right(Align::Center),
-                                    |ui| {
-                                        label(ui, "CATEGORIAS", MUTED, 10.0);
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                let (btn_rect, btn_resp) = ui.allocate_exact_size(
-                                                    Vec2::new(20.0, 20.0),
-                                                    Sense::click(),
-                                                );
-                                                let btn_resp = btn_resp
-                                                    .on_hover_cursor(
-                                                        egui::CursorIcon::PointingHand,
-                                                    )
-                                                    .on_hover_text("Retrair categorias");
-                                                ui.painter().rect(
-                                                    btn_rect,
-                                                    CornerRadius::same(4),
-                                                    if btn_resp.hovered() {
-                                                        RAISED
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    },
-                                                    Stroke::new(
-                                                        1.0,
-                                                        if btn_resp.hovered() {
-                                                            ACCENT.gamma_multiply(0.55)
-                                                        } else {
-                                                            Color32::TRANSPARENT
-                                                        },
-                                                    ),
-                                                    egui::StrokeKind::Inside,
-                                                );
-                                                draw_double_chevron(
-                                                    ui.painter(),
-                                                    btn_rect,
-                                                    true,
-                                                    if btn_resp.hovered() {
-                                                        ACCENT
-                                                    } else {
-                                                        MUTED
-                                                    },
-                                                );
-                                                if btn_resp.clicked() {
-                                                    self.ui.settings_sidebar_collapsed = true;
-                                                }
-                                            },
-                                        );
-                                    },
-                                );
-                                ui.add_space(4.0);
-                            }
+            let sidebar_rect = Rect::from_min_size(body_rect.min, Vec2::new(sidebar_w, body_h));
+            let split_rect_area = Rect::from_min_size(
+                Pos2::new(sidebar_rect.right(), body_rect.top()),
+                Vec2::new(splitter_w, body_h),
+            );
+            let right_rect = Rect::from_min_size(
+                Pos2::new(split_rect_area.right(), body_rect.top()),
+                Vec2::new(right_w, body_h),
+            );
 
-                            for tab in SettingsTab::ALL {
-                                let selected = self.ui.settings_tab == tab;
-                                let item_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
-                                let (tab_rect, tab_resp) = ui.allocate_exact_size(
-                                    Vec2::new(item_w, 28.0),
-                                    Sense::click(),
-                                );
-                                let mut tab_resp =
-                                    tab_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                                if collapsed {
-                                    tab_resp = tab_resp.on_hover_text(tab.label());
-                                }
-                                let fill = if selected {
-                                    Color32::from_rgb(28, 54, 68)
-                                } else if tab_resp.hovered() {
-                                    RAISED
+            // Coluna esquerda: categorias ajustável e retrátil
+            ui.scope_builder(egui::UiBuilder::new().max_rect(sidebar_rect), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
+                ui.spacing_mut().button_padding = Vec2::new(6.0, 3.0);
+
+                if collapsed {
+                    ui.horizontal(|ui| {
+                        ui.add_space(5.0);
+                        let (btn_rect, btn_resp) =
+                            ui.allocate_exact_size(Vec2::new(30.0, 22.0), Sense::click());
+                        let btn_resp = btn_resp
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Expandir categorias");
+                        ui.painter().rect(
+                            btn_rect,
+                            CornerRadius::same(5),
+                            if btn_resp.hovered() {
+                                RAISED
+                            } else {
+                                Color32::from_rgb(20, 30, 40)
+                            },
+                            Stroke::new(
+                                1.0,
+                                if btn_resp.hovered() {
+                                    ACCENT.gamma_multiply(0.6)
                                 } else {
-                                    Color32::TRANSPARENT
-                                };
-                                let stroke = if selected {
-                                    Stroke::new(1.0, ACCENT.gamma_multiply(0.7))
-                                } else {
-                                    Stroke::NONE
-                                };
+                                    BORDER
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        draw_double_chevron(
+                            ui.painter(),
+                            btn_rect,
+                            false,
+                            if btn_resp.hovered() {
+                                ACCENT
+                            } else {
+                                SECONDARY
+                            },
+                        );
+                        if btn_resp.clicked() {
+                            self.ui.settings_sidebar_collapsed = false;
+                        }
+                    });
+                    ui.add_space(4.0);
+                } else {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(sidebar_w, 20.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            label(ui, "CATEGORIAS", MUTED, 10.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let (btn_rect, btn_resp) =
+                                    ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
+                                let btn_resp = btn_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text("Retrair categorias");
                                 ui.painter().rect(
-                                    tab_rect,
-                                    CornerRadius::same(6),
-                                    fill,
-                                    stroke,
+                                    btn_rect,
+                                    CornerRadius::same(4),
+                                    if btn_resp.hovered() {
+                                        RAISED
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    },
+                                    Stroke::new(
+                                        1.0,
+                                        if btn_resp.hovered() {
+                                            ACCENT.gamma_multiply(0.55)
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        },
+                                    ),
                                     egui::StrokeKind::Inside,
                                 );
-                                if selected {
-                                    let bar = Rect::from_min_size(
-                                        Pos2::new(tab_rect.left() + 2.5, tab_rect.top() + 6.0),
-                                        Vec2::new(2.5, tab_rect.height() - 12.0),
-                                    );
-                                    ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
-                                }
-                                let icon = match tab {
-                                    SettingsTab::General => Icon::Settings,
-                                    SettingsTab::Editor => Icon::Code,
-                                    SettingsTab::Themes => Icon::LayoutGrid,
-                                    SettingsTab::Shortcuts => Icon::SymbolMethod,
-                                };
-                                let icon_color = if selected { ACCENT } else { SECONDARY };
-                                if collapsed {
-                                    let icon_rect = Rect::from_center_size(
-                                        tab_rect.center(),
-                                        Vec2::splat(14.0),
-                                    );
-                                    icons::draw(ui.painter(), icon_rect, icon, icon_color);
-                                } else {
-                                    let icon_rect = Rect::from_center_size(
-                                        Pos2::new(tab_rect.left() + 18.0, tab_rect.center().y),
-                                        Vec2::splat(13.5),
-                                    );
-                                    let fg = if selected { TEXT } else { SECONDARY };
-                                    icons::draw(ui.painter(), icon_rect, icon, icon_color);
-                                    let text_x = tab_rect.left() + 32.0;
-                                    let max_text_w = (tab_rect.right() - text_x - 6.0).max(20.0);
-                                    let mut job = egui::text::LayoutJob::single_section(
-                                        tab.label().to_owned(),
-                                        egui::TextFormat {
-                                            font_id: FontId::proportional(12.5),
-                                            color: fg,
-                                            ..Default::default()
-                                        },
-                                    );
-                                    job.wrap = egui::text::TextWrapping {
-                                        max_width: max_text_w,
-                                        max_rows: 1,
-                                        break_anywhere: true,
-                                        overflow_character: Some('…'),
-                                    };
-                                    let galley = ui.fonts_mut(|f| f.layout_job(job));
-                                    ui.painter().galley(
-                                        Pos2::new(
-                                            text_x,
-                                            tab_rect.center().y - galley.size().y * 0.5,
-                                        ),
-                                        galley,
-                                        fg,
-                                    );
-                                }
-                                if tab_resp.clicked() {
-                                    self.ui.settings_tab = tab;
-                                    self.ui.recording_shortcut = None;
-                                }
-                                ui.add_space(2.0);
-                            }
-
-                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                ui.add_space(2.0);
-                                let card_text = if collapsed {
-                                    APP_VERSION.to_owned()
-                                } else if sidebar_w < 138.0 {
-                                    format!("v{APP_VERSION}")
-                                } else {
-                                    format!("Black Hole IDE v{APP_VERSION}")
-                                };
-                                let card_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
-                                let card_btn = egui::Button::new(
-                                    RichText::new(card_text)
-                                        .size(if collapsed { 9.5 } else { 11.0 })
-                                        .color(SECONDARY),
-                                )
-                                .fill(Color32::from_rgb(20, 30, 40))
-                                .stroke(Stroke::new(
-                                    1.0,
-                                    if unseen_changelog {
-                                        SUCCESS.gamma_multiply(0.55)
-                                    } else {
-                                        BORDER
-                                    },
-                                ))
-                                .corner_radius(6.0)
-                                .min_size(Vec2::new(card_w, 24.0));
-                                if ui
-                                    .add(card_btn)
-                                    .on_hover_text(format!(
-                                        "Black Hole IDE v{APP_VERSION} — Abrir histórico de versões (Changelog)"
-                                    ))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    open_changelog = true;
+                                draw_double_chevron(
+                                    ui.painter(),
+                                    btn_rect,
+                                    true,
+                                    if btn_resp.hovered() { ACCENT } else { MUTED },
+                                );
+                                if btn_resp.clicked() {
+                                    self.ui.settings_sidebar_collapsed = true;
                                 }
                             });
                         },
                     );
-
-                    // Divisor arrastável para retrair ou aumentar categorias
-                    let (split_rect, split_resp) = ui.allocate_exact_size(
-                        Vec2::new(splitter_w, body_height),
-                        Sense::click_and_drag(),
-                    );
-                    let split_resp = split_resp
-                        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-                        .on_hover_text(
-                            "Arrastar para ajustar categorias · Duplo clique para retrair/expandir",
-                        );
-                    let split_color = if split_resp.dragged() {
-                        ACCENT
-                    } else if split_resp.hovered() {
-                        ACCENT.gamma_multiply(0.7)
-                    } else {
-                        BORDER
-                    };
-                    let split_stroke_w = if split_resp.hovered() || split_resp.dragged() {
-                        2.0
-                    } else {
-                        1.0
-                    };
-                    ui.painter().vline(
-                        split_rect.center().x,
-                        split_rect.y_range(),
-                        Stroke::new(split_stroke_w, split_color),
-                    );
-                    if split_resp.dragged() {
-                        let dx = split_resp.drag_delta().x;
-                        if collapsed {
-                            if dx > 3.0 {
-                                self.ui.settings_sidebar_collapsed = false;
-                                self.ui.settings_sidebar_width = 132.0_f32.min(max_sidebar_w);
-                            }
-                        } else if dx.abs() > 0.0 {
-                            let next_w = self.ui.settings_sidebar_width + dx;
-                            if next_w < 84.0 {
-                                self.ui.settings_sidebar_collapsed = true;
-                            } else {
-                                self.ui.settings_sidebar_width =
-                                    next_w.clamp(116.0, max_sidebar_w);
-                            }
-                        }
-                    } else if split_resp.double_clicked() {
-                        if collapsed {
-                            self.ui.settings_sidebar_collapsed = false;
-                            self.ui.settings_sidebar_width = 152.0_f32.min(max_sidebar_w);
-                        } else {
-                            self.ui.settings_sidebar_collapsed = true;
-                        }
-                    }
-
-                    // Coluna direita: aviso de nova versão (quando não dispensado/visto) + conteúdo da aba
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(right_w, body_height),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            if unseen_changelog {
-                                match draw_changelog_banner(ui, right_w) {
-                                    ChangelogBannerAction::OpenChangelog => open_changelog = true,
-                                    ChangelogBannerAction::Dismiss => dismiss_changelog = true,
-                                    ChangelogBannerAction::None => {}
-                                }
-                                ui.add_space(6.0);
-                            }
-
-                            let content_h = ui.available_height();
-                            let inner_w = (right_w - 22.0).max(140.0);
-                            let inner_h = (content_h - 22.0).max(100.0);
-                            egui::Frame::new()
-                                .fill(Color32::from_rgb(17, 25, 34))
-                                .stroke(Stroke::new(1.0, BORDER))
-                                .corner_radius(CornerRadius::same(7))
-                                .inner_margin(egui::Margin::same(10))
-                                .show(ui, |ui| {
-                                    ui.set_width(inner_w);
-                                    ui.set_min_height(inner_h);
-                                    egui::ScrollArea::vertical()
-                                        .id_salt(("settings-tab-scroll", self.ui.settings_tab))
-                                        .max_height(inner_h)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| match self.ui.settings_tab {
-                                            SettingsTab::General => {
-                                                self.settings_tab_general(
-                                                    ui,
-                                                    &mut draft,
-                                                    &mut pick_jdk_folder,
-                                                );
-                                            }
-                                            SettingsTab::Editor => {
-                                                settings_tab_editor(ui, &mut draft);
-                                            }
-                                            SettingsTab::Themes => {
-                                                settings_tab_themes(ui, &mut draft);
-                                            }
-                                            SettingsTab::Shortcuts => {
-                                                self.settings_tab_shortcuts(ui, &mut draft);
-                                            }
-                                        });
-                                });
-                        },
-                    );
-                },
-            );
-
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(4.0);
-
-            // Rodapé com status e botões "Salvar" e "Salvar e aplicar"
-            ui.horizontal(|ui| {
-                if is_dirty {
-                    label(ui, "● Alterações não salvas", WARNING, 11.5);
-                } else if saved_recently {
-                    label(ui, "✓ Configurações salvas", SUCCESS, 11.5);
-                } else {
-                    label(ui, format!("Versão {APP_VERSION}"), MUTED, 11.0);
+                    ui.add_space(4.0);
                 }
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let apply_btn = egui::Button::new(
-                        RichText::new("Salvar e aplicar")
-                            .size(12.0)
-                            .strong()
-                            .color(CANVAS),
+                for tab in SettingsTab::ALL {
+                    let selected = self.ui.settings_tab == tab;
+                    let item_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
+                    let (tab_rect, tab_resp) =
+                        ui.allocate_exact_size(Vec2::new(item_w, 28.0), Sense::click());
+                    let mut tab_resp = tab_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if collapsed {
+                        tab_resp = tab_resp.on_hover_text(tab.label());
+                    }
+                    let fill = if selected {
+                        Color32::from_rgb(28, 54, 68)
+                    } else if tab_resp.hovered() {
+                        RAISED
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let stroke = if selected {
+                        Stroke::new(1.0, ACCENT.gamma_multiply(0.7))
+                    } else {
+                        Stroke::NONE
+                    };
+                    ui.painter().rect(
+                        tab_rect,
+                        CornerRadius::same(6),
+                        fill,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                    if selected {
+                        let bar = Rect::from_min_size(
+                            Pos2::new(tab_rect.left() + 2.5, tab_rect.top() + 6.0),
+                            Vec2::new(2.5, tab_rect.height() - 12.0),
+                        );
+                        ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
+                    }
+                    let icon = match tab {
+                        SettingsTab::General => Icon::Settings,
+                        SettingsTab::Editor => Icon::Code,
+                        SettingsTab::Themes => Icon::LayoutGrid,
+                        SettingsTab::Shortcuts => Icon::SymbolMethod,
+                    };
+                    let icon_color = if selected { ACCENT } else { SECONDARY };
+                    if collapsed {
+                        let icon_rect =
+                            Rect::from_center_size(tab_rect.center(), Vec2::splat(14.0));
+                        icons::draw(ui.painter(), icon_rect, icon, icon_color);
+                    } else {
+                        let icon_rect = Rect::from_center_size(
+                            Pos2::new(tab_rect.left() + 18.0, tab_rect.center().y),
+                            Vec2::splat(13.5),
+                        );
+                        let fg = if selected { TEXT } else { SECONDARY };
+                        icons::draw(ui.painter(), icon_rect, icon, icon_color);
+                        let text_x = tab_rect.left() + 32.0;
+                        let max_text_w = (tab_rect.right() - text_x - 6.0).max(20.0);
+                        let mut job = egui::text::LayoutJob::single_section(
+                            tab.label().to_owned(),
+                            egui::TextFormat {
+                                font_id: FontId::proportional(12.5),
+                                color: fg,
+                                ..Default::default()
+                            },
+                        );
+                        job.wrap = egui::text::TextWrapping {
+                            max_width: max_text_w,
+                            max_rows: 1,
+                            break_anywhere: true,
+                            overflow_character: Some('…'),
+                        };
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
+                        ui.painter().galley(
+                            Pos2::new(text_x, tab_rect.center().y - galley.size().y * 0.5),
+                            galley,
+                            fg,
+                        );
+                    }
+                    if tab_resp.clicked() {
+                        self.ui.settings_tab = tab;
+                        self.ui.recording_shortcut = None;
+                    }
+                }
+
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    ui.add_space(2.0);
+                    let card_text = if collapsed {
+                        APP_VERSION.to_owned()
+                    } else if sidebar_w < 138.0 {
+                        format!("v{APP_VERSION}")
+                    } else {
+                        format!("Black Hole IDE v{APP_VERSION}")
+                    };
+                    let card_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
+                    let card_btn = egui::Button::new(
+                        RichText::new(card_text)
+                            .size(if collapsed { 9.5 } else { 11.0 })
+                            .color(SECONDARY),
                     )
-                    .fill(ACCENT)
-                    .stroke(Stroke::new(1.0, ACCENT))
+                    .fill(Color32::from_rgb(20, 30, 40))
+                    .stroke(Stroke::new(
+                        1.0,
+                        if unseen_changelog {
+                            SUCCESS.gamma_multiply(0.55)
+                        } else {
+                            BORDER
+                        },
+                    ))
                     .corner_radius(6.0)
-                    .min_size(Vec2::new(114.0, 26.0));
+                    .min_size(Vec2::new(card_w, 24.0));
                     if ui
-                        .add(apply_btn)
-                        .on_hover_text("Salva as alterações e fecha as Configurações")
+                        .add(card_btn)
+                        .on_hover_text(format!(
+                            "Black Hole IDE v{APP_VERSION} — Abrir histórico de versões (Changelog)"
+                        ))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
-                        action_save_and_apply = true;
+                        open_changelog = true;
+                    }
+                });
+            });
+
+            // Divisor arrastável para retrair ou aumentar categorias
+            ui.scope_builder(egui::UiBuilder::new().max_rect(split_rect_area), |ui| {
+                let (split_rect, split_resp) =
+                    ui.allocate_exact_size(Vec2::new(splitter_w, body_h), Sense::click_and_drag());
+                let split_resp = split_resp
+                    .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                    .on_hover_text(
+                        "Arrastar para ajustar categorias · Duplo clique para retrair/expandir",
+                    );
+                let split_color = if split_resp.dragged() {
+                    ACCENT
+                } else if split_resp.hovered() {
+                    ACCENT.gamma_multiply(0.7)
+                } else {
+                    BORDER
+                };
+                let split_stroke_w = if split_resp.hovered() || split_resp.dragged() {
+                    2.0
+                } else {
+                    1.0
+                };
+                ui.painter().vline(
+                    split_rect.center().x,
+                    split_rect.y_range(),
+                    Stroke::new(split_stroke_w, split_color),
+                );
+                if split_resp.dragged() {
+                    let dx = split_resp.drag_delta().x;
+                    if collapsed {
+                        if dx > 3.0 {
+                            self.ui.settings_sidebar_collapsed = false;
+                            self.ui.settings_sidebar_width = 132.0_f32.min(max_sidebar_w);
+                        }
+                    } else if dx.abs() > 0.0 {
+                        let next_w = self.ui.settings_sidebar_width + dx;
+                        if next_w < 84.0 {
+                            self.ui.settings_sidebar_collapsed = true;
+                        } else {
+                            self.ui.settings_sidebar_width = next_w.clamp(116.0, max_sidebar_w);
+                        }
+                    }
+                } else if split_resp.double_clicked() {
+                    if collapsed {
+                        self.ui.settings_sidebar_collapsed = false;
+                        self.ui.settings_sidebar_width = 152.0_f32.min(max_sidebar_w);
+                    } else {
+                        self.ui.settings_sidebar_collapsed = true;
+                    }
+                }
+            });
+
+            // Coluna direita: aviso de nova versão (quando não dispensado/visto) + conteúdo da aba
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+
+                let content_top = if unseen_changelog {
+                    let banner_rect = Rect::from_min_size(right_rect.min, Vec2::new(right_w, 54.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(banner_rect), |ui| {
+                        match draw_changelog_banner(ui, right_w) {
+                            ChangelogBannerAction::OpenChangelog => open_changelog = true,
+                            ChangelogBannerAction::Dismiss => dismiss_changelog = true,
+                            ChangelogBannerAction::None => {}
+                        }
+                    });
+                    banner_rect.bottom() + 6.0
+                } else {
+                    right_rect.top()
+                };
+
+                let content_rect =
+                    Rect::from_min_max(Pos2::new(right_rect.left(), content_top), right_rect.max);
+                ui.painter().rect(
+                    content_rect,
+                    CornerRadius::same(7),
+                    Color32::from_rgb(17, 25, 34),
+                    Stroke::new(1.0, BORDER),
+                    egui::StrokeKind::Inside,
+                );
+
+                let inner_rect = content_rect.shrink(10.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
+                    ui.set_clip_rect(inner_rect.intersect(ui.clip_rect()));
+                    egui::ScrollArea::vertical()
+                        .id_salt(("settings-tab-scroll", self.ui.settings_tab))
+                        .max_width(inner_rect.width())
+                        .max_height(inner_rect.height())
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_max_width((inner_rect.width() - 14.0).max(120.0));
+                            match self.ui.settings_tab {
+                                SettingsTab::General => {
+                                    self.settings_tab_general(ui, &mut draft, &mut pick_jdk_folder);
+                                }
+                                SettingsTab::Editor => {
+                                    settings_tab_editor(ui, &mut draft);
+                                }
+                                SettingsTab::Themes => {
+                                    settings_tab_themes(ui, &mut draft);
+                                }
+                                SettingsTab::Shortcuts => {
+                                    self.settings_tab_shortcuts(ui, &mut draft);
+                                }
+                            }
+                        });
+                });
+            });
+
+            // Rodapé com status e botões "Salvar" e "Salvar e aplicar"
+            ui.painter().hline(
+                footer_rect.x_range(),
+                footer_rect.top() + 3.0,
+                Stroke::new(1.0, BORDER),
+            );
+            let footer_inner = Rect::from_min_max(
+                Pos2::new(footer_rect.left(), footer_rect.top() + 7.0),
+                footer_rect.max,
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(footer_inner), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+                ui.spacing_mut().interact_size.y = 26.0;
+                ui.horizontal_centered(|ui| {
+                    if is_dirty {
+                        label(ui, "● Alterações não salvas", WARNING, 11.5);
+                    } else if saved_recently {
+                        label(ui, "✓ Configurações salvas", SUCCESS, 11.5);
+                    } else {
+                        label(ui, format!("Versão {APP_VERSION}"), MUTED, 11.0);
                     }
 
-                    let save_btn = egui::Button::new(
-                        RichText::new("Salvar").size(12.0).strong().color(TEXT),
-                    )
-                    .fill(RAISED)
-                    .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.65)))
-                    .corner_radius(6.0)
-                    .min_size(Vec2::new(76.0, 26.0));
-                    if ui
-                        .add(save_btn)
-                        .on_hover_text("Salva as alterações e mantém esta janela aberta")
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        action_save = true;
-                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let apply_btn = egui::Button::new(
+                            RichText::new("Salvar e aplicar")
+                                .size(12.0)
+                                .strong()
+                                .color(CANVAS),
+                        )
+                        .fill(ACCENT)
+                        .stroke(Stroke::new(1.0, ACCENT))
+                        .corner_radius(6.0)
+                        .min_size(Vec2::new(114.0, 26.0));
+                        if ui
+                            .add(apply_btn)
+                            .on_hover_text("Salva as alterações e fecha as Configurações")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            action_save_and_apply = true;
+                        }
 
-                    let cancel_btn = egui::Button::new(
-                        RichText::new("Cancelar").size(11.5).color(SECONDARY),
-                    )
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(6.0)
-                    .min_size(Vec2::new(76.0, 26.0));
-                    if ui
-                        .add(cancel_btn)
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        action_cancel = true;
-                    }
+                        let save_btn = egui::Button::new(
+                            RichText::new("Salvar").size(12.0).strong().color(TEXT),
+                        )
+                        .fill(RAISED)
+                        .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.65)))
+                        .corner_radius(6.0)
+                        .min_size(Vec2::new(76.0, 26.0));
+                        if ui
+                            .add(save_btn)
+                            .on_hover_text("Salva as alterações e mantém esta janela aberta")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            action_save = true;
+                        }
+
+                        let cancel_btn = egui::Button::new(
+                            RichText::new("Cancelar").size(11.5).color(SECONDARY),
+                        )
+                        .fill(SURFACE)
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(6.0)
+                        .min_size(Vec2::new(76.0, 26.0));
+                        if ui
+                            .add(cancel_btn)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            action_cancel = true;
+                        }
+                    });
                 });
             });
         });
