@@ -580,22 +580,50 @@ pub fn button(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response 
     response.on_hover_text(label)
 }
 
+pub fn window_icon() -> egui::IconData {
+    let (width, height, rgba) = decode_logo_rgba();
+    egui::IconData {
+        rgba,
+        width,
+        height,
+    }
+}
+
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
+#[cfg(test)]
+const LOGO_SVG: &str = include_str!("../assets/logo.svg");
+
+fn decode_logo_rgba() -> (u32, u32, Vec<u8>) {
+    let image = image::load_from_memory_with_format(LOGO_PNG, image::ImageFormat::Png)
+        .expect("assets/logo.png deve ser um PNG válido")
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    (width, height, image.into_raw())
+}
+
+fn logo_color_image() -> egui::ColorImage {
+    static CACHE: std::sync::OnceLock<(u32, u32, Vec<u8>)> = std::sync::OnceLock::new();
+    let (width, height, rgba) = CACHE.get_or_init(decode_logo_rgba);
+    egui::ColorImage::from_rgba_unmultiplied([*width as usize, *height as usize], rgba)
+}
+
 pub fn logo(ui: &mut Ui, size: f32) -> Response {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    let c = r.center();
-    let pts: Vec<_> = (0..=48)
-        .map(|i| {
-            let a = i as f32 / 48. * std::f32::consts::TAU;
-            let x = a.cos() * size * 0.42;
-            let y = a.sin() * size * 0.17;
-            Pos2::new(c.x + x * 0.9 - y * 0.44, c.y + x * 0.44 + y * 0.9)
-        })
-        .collect();
-    ui.painter()
-        .add(egui::Shape::line(pts, Stroke::new(1.5, theme::ACCENT)));
-    ui.painter().circle_filled(c, size * 0.22, theme::EDITOR);
-    ui.painter()
-        .circle_stroke(c, size * 0.22, Stroke::new(1.5, theme::TEXT));
+    let key = egui::Id::unique("black_hole_logo_texture");
+    let texture = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::TextureHandle>(key))
+        .unwrap_or_else(|| {
+            let tex = ui.ctx().load_texture(
+                "black-hole-logo",
+                logo_color_image(),
+                egui::TextureOptions::LINEAR,
+            );
+            ui.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
+            tex
+        });
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    ui.painter().image(texture.id(), r, uv, Color32::WHITE);
     response
 }
 
@@ -709,5 +737,16 @@ mod tests {
             assert_eq!(logo_resp.rect.size(), Vec2::splat(32.0));
         });
         assert!(!shapes.is_empty());
+    }
+
+    #[test]
+    fn logo_assets_are_valid_and_decode_to_square_rgba_icon() {
+        let trimmed = LOGO_SVG.trim();
+        assert!(trimmed.starts_with("<svg"), "LOGO_SVG deve começar com <svg");
+        assert!(trimmed.ends_with("</svg>"), "LOGO_SVG deve terminar com </svg>");
+        let icon = window_icon();
+        assert_eq!(icon.width, 256);
+        assert_eq!(icon.height, 256);
+        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
     }
 }

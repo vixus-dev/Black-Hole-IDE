@@ -45,7 +45,8 @@ fn main() -> eframe::Result {
         }
     }
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("Black Hole — Protótipo 06")
+        .with_title("Black Hole IDE")
+        .with_icon(icons::window_icon())
         .with_inner_size(window_size)
         .with_min_inner_size([960.0, 640.0]);
     if is_capture {
