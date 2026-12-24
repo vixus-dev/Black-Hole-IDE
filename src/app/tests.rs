@@ -2928,3 +2928,58 @@ fn toolbar_has_no_split_button_and_split_renders_cleanly() {
         "botão superior 'Split' não deve mais aparecer na toolbar: {rendered_texts:?}"
     );
 }
+
+#[test]
+fn explorer_never_shows_vertical_scrollbar() {
+    let store_dir = temp_project_dir("explorer-no-scrollbar-store");
+    let mut app = new_headless_app_with_store(WorkspaceStore::new(store_dir));
+    let proj_short = temp_project_dir("explorer-no-scrollbar-short");
+    fs::write(proj_short.join("Main.java"), "class Main {}").unwrap();
+    app.add_project_path(&proj_short);
+
+    let assert_no_scrollbar = |app: &mut BlackHoleApp, viewport_h: f32| {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::setup(&ctx);
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280., viewport_h));
+        let hover_right_edge = egui::pos2(248.0, viewport_h * 0.5);
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events: vec![egui::Event::PointerMoved(hover_right_edge)],
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Panel::left("explorer")
+                        .exact_size(255.)
+                        .show(ui, |ui| app.explorer_ui(ui));
+                },
+            );
+            out.textures_delta.clear();
+            let update = out
+                .platform_output
+                .accesskit_update
+                .expect("accesskit tree update expected");
+            let has_scrollbar = update
+                .nodes
+                .iter()
+                .any(|(_, node)| node.role() == egui::accesskit::Role::ScrollBar);
+            assert!(
+                !has_scrollbar,
+                "explorador não deve exibir barra de rolagem (viewport_h={viewport_h})"
+            );
+        }
+    };
+
+    // Caso 1: conteúdo curto (cabe com folga no painel)
+    assert_no_scrollbar(&mut app, 800.0);
+
+    // Caso 2: conteúdo excedendo a altura do painel
+    for idx in 0..24 {
+        let proj = temp_project_dir(&format!("explorer-no-scrollbar-many-{idx}"));
+        fs::write(proj.join("Main.java"), "class Main {}").unwrap();
+        app.add_project_path(&proj);
+    }
+    assert_no_scrollbar(&mut app, 260.0);
+}

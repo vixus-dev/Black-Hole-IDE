@@ -148,6 +148,7 @@ impl BlackHoleApp {
         let scroll_out = egui::ScrollArea::vertical()
             .id_salt("explorer-scroll")
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 if sections.is_empty() {
