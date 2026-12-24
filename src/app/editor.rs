@@ -1,16 +1,18 @@
 use super::BlackHoleApp;
 use super::explorer::tree::{expand_ancestors_for_file, file_icon_for_name};
 use super::samples::sample_text;
+#[cfg(test)]
+use super::split::LayoutPreset;
 use super::split::{
     DropZone, MAX_EDITOR_PANES, SplitAxis, SplitDragPayload, compute_drop_zone, drop_preview_rect,
 };
-#[cfg(test)]
-use super::split::LayoutPreset;
 use super::state::PendingClose;
 use crate::{
     documents::{Document, same_file_path},
     icons::{self, Icon},
-    theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, label},
+    theme::{
+        ACCENT, BORDER, EDITOR, GLASS_POPUP_FILL, MUTED, RAISED, SECONDARY, SURFACE, TEXT, label,
+    },
 };
 use eframe::egui::{
     self, Align, Color32, FontId, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Vec2,
@@ -398,7 +400,7 @@ impl BlackHoleApp {
             .ctx()
             .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
-            self.editor.layout.drag = None;
+            self.editor.layout.clear_drag();
             return;
         }
 
@@ -407,66 +409,137 @@ impl BlackHoleApp {
             .ctx()
             .input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()));
 
-        let mut drop_target: Option<(u64, DropZone, Rect)> = None;
+        let mut drop_target: Option<(u64, DropZone, Rect, bool)> = None;
         if let Some(pos) = pointer_pos {
-            if let Some(target) = pane_rects.iter().find(|pr| pr.rect.contains(pos)) {
-                let zone = resolve_drag_drop_zone(&self.editor.layout, &payload, *target, pos);
-                if let Some(zone) = zone {
-                    drop_target = Some((target.pane_id, zone, target.rect));
-                }
+            if let Some(target) = pane_rects.iter().find(|pr| pr.rect.contains(pos))
+                && let Some(zone) =
+                    resolve_drag_drop_zone(&self.editor.layout, &payload, *target, pos)
+            {
+                let target_preview = compute_drop_preview_rect(*target, zone, pos);
+                let is_tab_bar_drop = target.is_editor
+                    && zone == DropZone::Center
+                    && pos.y <= target.rect.top() + pane_tab_bar_height(target.rect);
+                drop_target = Some((target.pane_id, zone, target_preview, is_tab_bar_drop));
             }
+
+            let animated_preview = if let Some((_, _, target_preview, _)) = drop_target {
+                let next = match self.editor.layout.preview_rect {
+                    Some(prev) => {
+                        let dt = ui.ctx().input(|i| i.stable_dt).clamp(0.0, 0.05);
+                        let t = (dt * 20.0).clamp(0.18, 1.0);
+                        let lerped = Rect::from_min_max(
+                            prev.min.lerp(target_preview.min, t),
+                            prev.max.lerp(target_preview.max, t),
+                        );
+                        if (lerped.min - target_preview.min).length() > 0.5
+                            || (lerped.max - target_preview.max).length() > 0.5
+                        {
+                            ui.ctx().request_repaint();
+                            lerped
+                        } else {
+                            target_preview
+                        }
+                    }
+                    None => target_preview,
+                };
+                self.editor.layout.preview_rect = Some(next);
+                Some(next)
+            } else {
+                self.editor.layout.preview_rect = None;
+                None
+            };
 
             let fg = ui.ctx().layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::unique("split-drag-overlay"),
             ));
 
-            if let Some((_, zone, target_rect)) = drop_target {
-                let preview = drop_preview_rect(target_rect, zone);
+            if let (Some(preview), Some((_, _, _, is_tab_bar_drop))) =
+                (animated_preview, drop_target)
+            {
+                let fill = if is_tab_bar_drop {
+                    ACCENT.gamma_multiply(0.16)
+                } else {
+                    ACCENT.gamma_multiply(0.13)
+                };
+                let stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.28));
                 fg.rect(
-                    preview.shrink(2.0),
-                    4.0,
-                    ACCENT.gamma_multiply(0.18),
-                    Stroke::new(2.0, ACCENT),
+                    preview.shrink(1.0),
+                    2.0,
+                    fill,
+                    stroke,
                     egui::StrokeKind::Inside,
                 );
-                let hint = zone.label(payload.is_pane());
-                let galley = ui.fonts_mut(|f| {
-                    f.layout_no_wrap(hint.to_owned(), FontId::proportional(12.0), TEXT)
-                });
-                let pill_size = galley.size() + Vec2::new(20.0, 10.0);
-                let pill_rect = Rect::from_center_size(preview.center(), pill_size);
-                fg.rect(
-                    pill_rect,
-                    6.0,
-                    Color32::from_rgba_unmultiplied(16, 25, 35, 235),
-                    Stroke::new(1.0, ACCENT),
-                    egui::StrokeKind::Inside,
-                );
-                fg.galley(pill_rect.center() - galley.size() * 0.5, galley, TEXT);
+                if is_tab_bar_drop {
+                    fg.hline(
+                        preview.x_range(),
+                        preview.bottom() - 1.0,
+                        Stroke::new(2.0, ACCENT.gamma_multiply(0.85)),
+                    );
+                }
             }
 
-            let badge_text = format!("Movendo: {}", payload.display_label());
-            let badge_galley =
-                ui.fonts_mut(|f| f.layout_no_wrap(badge_text, FontId::proportional(11.5), ACCENT));
-            let badge_pos = pos + Vec2::new(14.0, 14.0);
-            let badge_rect =
-                Rect::from_min_size(badge_pos, badge_galley.size() + Vec2::new(14.0, 8.0));
+            let (ghost_icon, ghost_icon_color) = match &payload {
+                SplitDragPayload::Pane { .. } => (Icon::Console, ACCENT),
+                SplitDragPayload::Tab { label, .. }
+                | SplitDragPayload::ExplorerFile { label, .. } => file_icon_for_name(label),
+            };
+            let ghost_galley = ui.fonts_mut(|f| {
+                f.layout_no_wrap(
+                    payload.display_label().to_owned(),
+                    FontId::proportional(12.5),
+                    TEXT,
+                )
+            });
+            let pad_x = 10.0;
+            let pad_y = 6.0;
+            let icon_w = 14.0;
+            let gap = 6.0;
+            let ghost_size = Vec2::new(
+                pad_x * 2.0 + icon_w + gap + ghost_galley.size().x,
+                ghost_galley.size().y.max(icon_w) + pad_y * 2.0,
+            );
+            let ghost_pos = pos + Vec2::new(12.0, 14.0);
+            let ghost_rect = Rect::from_min_size(ghost_pos, ghost_size);
+            fg.add(
+                egui::epaint::Shadow {
+                    offset: [0, 6],
+                    blur: 16,
+                    spread: 0,
+                    color: Color32::from_black_alpha(135),
+                }
+                .as_shape(ghost_rect, 6),
+            );
             fg.rect(
-                badge_rect,
-                5.0,
-                SURFACE,
-                Stroke::new(1.0, ACCENT),
+                ghost_rect,
+                6.0,
+                GLASS_POPUP_FILL,
+                Stroke::new(1.0, Color32::from_rgb(56, 78, 96)),
                 egui::StrokeKind::Inside,
             );
-            fg.galley(badge_pos + Vec2::new(7.0, 4.0), badge_galley, ACCENT);
+            let ghost_icon_rect = Rect::from_center_size(
+                egui::pos2(
+                    ghost_rect.left() + pad_x + icon_w * 0.5,
+                    ghost_rect.center().y,
+                ),
+                Vec2::splat(icon_w),
+            );
+            icons::draw(&fg, ghost_icon_rect, ghost_icon, ghost_icon_color);
+            fg.galley(
+                egui::pos2(
+                    ghost_icon_rect.right() + gap,
+                    ghost_rect.center().y - ghost_galley.size().y * 0.5,
+                ),
+                ghost_galley,
+                TEXT,
+            );
         }
 
         let released = ui
             .ctx()
             .input(|i| i.pointer.any_released() || !i.pointer.primary_down());
         if released {
-            if let Some((target_pane_id, zone, _)) = drop_target {
+            if let Some((target_pane_id, zone, _, _)) = drop_target {
                 let mutated = match payload {
                     SplitDragPayload::Pane { pane_id, .. } => {
                         self.editor.layout.move_pane(pane_id, target_pane_id, zone)
@@ -498,10 +571,8 @@ impl BlackHoleApp {
                     } => {
                         let doc_id = if let Some(path) = path {
                             self.ensure_doc_for_path(&path)
-                        } else if let Some(name) = sample_name {
-                            Some(self.ensure_doc_for_sample(name))
                         } else {
-                            None
+                            sample_name.map(|name| self.ensure_doc_for_sample(name))
                         };
                         if let Some(doc_id) = doc_id {
                             if zone == DropZone::Center {
@@ -536,7 +607,7 @@ impl BlackHoleApp {
                     self.persist_active_workspace();
                 }
             }
-            self.editor.layout.drag = None;
+            self.editor.layout.clear_drag();
         }
     }
 
@@ -617,8 +688,21 @@ impl BlackHoleApp {
                                             continue;
                                         };
                                         let active = id == pane_active;
+                                        let is_dragged_tab = matches!(
+                                            &self.editor.layout.drag,
+                                            Some(SplitDragPayload::Tab {
+                                                source_pane_id,
+                                                doc_id,
+                                                ..
+                                            }) if *source_pane_id == pane_id && *doc_id == id
+                                        );
                                         let (tab_icon, tab_icon_color) =
                                             file_icon_for_name(&d.name);
+                                        let tab_icon_color = if is_dragged_tab {
+                                            tab_icon_color.gamma_multiply(0.4)
+                                        } else {
+                                            tab_icon_color
+                                        };
                                         let name = format!(
                                             "{}{}",
                                             d.name,
@@ -630,7 +714,13 @@ impl BlackHoleApp {
                                             f.layout_no_wrap(
                                                 name.clone(),
                                                 font_id,
-                                                if active { TEXT } else { SECONDARY },
+                                                if is_dragged_tab {
+                                                    SECONDARY.gamma_multiply(0.45)
+                                                } else if active {
+                                                    TEXT
+                                                } else {
+                                                    SECONDARY
+                                                },
                                             )
                                         });
                                         let left_pad = if compact {
@@ -741,8 +831,13 @@ impl BlackHoleApp {
                                             icon_rect.right() + 6.0,
                                             rect.center().y - galley.size().y * 0.5,
                                         );
-                                        let text_color =
-                                            if active || hovered { TEXT } else { SECONDARY };
+                                        let text_color = if is_dragged_tab {
+                                            SECONDARY.gamma_multiply(0.45)
+                                        } else if active || hovered {
+                                            TEXT
+                                        } else {
+                                            SECONDARY
+                                        };
                                         ui.painter().galley(text_pos, galley, text_color);
 
                                         let close_rect = Rect::from_center_size(
@@ -1120,16 +1215,53 @@ pub(super) fn pane_tab_bar_height(pane_rect: Rect) -> f32 {
     }
 }
 
+pub(super) fn compute_drop_preview_rect(
+    target: super::split::PaneRect,
+    zone: DropZone,
+    pos: Pos2,
+) -> Rect {
+    if !target.is_editor {
+        return drop_preview_rect(target.rect, zone);
+    }
+    let tab_bar_bottom =
+        (target.rect.top() + pane_tab_bar_height(target.rect)).min(target.rect.bottom());
+    let tab_bar_rect = Rect::from_min_max(
+        target.rect.min,
+        Pos2::new(target.rect.right(), tab_bar_bottom),
+    );
+    let body_rect = if tab_bar_bottom < target.rect.bottom() {
+        Rect::from_min_max(
+            Pos2::new(target.rect.left(), tab_bar_bottom),
+            target.rect.max,
+        )
+    } else {
+        target.rect
+    };
+    if zone == DropZone::Center {
+        if pos.y <= tab_bar_bottom {
+            tab_bar_rect
+        } else {
+            body_rect
+        }
+    } else {
+        drop_preview_rect(body_rect, zone)
+    }
+}
+
 pub(super) fn resolve_drag_drop_zone(
     layout: &super::split::SplitLayout,
     payload: &SplitDragPayload,
     target: super::split::PaneRect,
     pos: Pos2,
 ) -> Option<DropZone> {
-    let tab_bar_bottom = (target.rect.top() + pane_tab_bar_height(target.rect)).min(target.rect.bottom());
+    let tab_bar_bottom =
+        (target.rect.top() + pane_tab_bar_height(target.rect)).min(target.rect.bottom());
     let in_tab_bar = target.is_editor && pos.y <= tab_bar_bottom;
     let body_rect = if target.is_editor && tab_bar_bottom < target.rect.bottom() {
-        Rect::from_min_max(Pos2::new(target.rect.left(), tab_bar_bottom), target.rect.max)
+        Rect::from_min_max(
+            Pos2::new(target.rect.left(), tab_bar_bottom),
+            target.rect.max,
+        )
     } else {
         target.rect
     };

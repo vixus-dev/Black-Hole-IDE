@@ -2816,7 +2816,12 @@ fn split_drop_zone_uses_20_percent_edge_margin_and_tab_bar_adds_to_split() {
     let left_pane = editors[0];
     let right_pane = editors[1];
 
-    let doc_to_move = app.editor.layout.editor_pane(left_pane.pane_id).unwrap().tabs[0];
+    let doc_to_move = app
+        .editor
+        .layout
+        .editor_pane(left_pane.pane_id)
+        .unwrap()
+        .tabs[0];
     let tab_drag = SplitDragPayload::Tab {
         source_pane_id: left_pane.pane_id,
         doc_id: doc_to_move,
@@ -2930,6 +2935,326 @@ fn toolbar_has_no_split_button_and_split_renders_cleanly() {
 }
 
 #[test]
+fn vscode_drag_overlay_highlights_tab_bar_and_renders_clean_ghost_without_movendo_pill() {
+    use super::editor::{compute_drop_preview_rect, pane_tab_bar_height};
+    use super::split::{DropZone, PaneRect, SplitDragPayload};
+
+    let pane = PaneRect {
+        pane_id: 2,
+        is_editor: true,
+        rect: egui::Rect::from_min_size(egui::pos2(500.0, 0.0), egui::vec2(500.0, 600.0)),
+    };
+    let bar_h = pane_tab_bar_height(pane.rect);
+    let tab_bar_preview =
+        compute_drop_preview_rect(pane, DropZone::Center, egui::pos2(650.0, bar_h * 0.5));
+    assert!((tab_bar_preview.height() - bar_h).abs() <= 0.5);
+    assert!((tab_bar_preview.top() - 0.0).abs() <= 0.5);
+
+    let body_preview = compute_drop_preview_rect(pane, DropZone::Center, egui::pos2(650.0, 300.0));
+    assert!((body_preview.top() - bar_h).abs() <= 0.5);
+    assert!((body_preview.bottom() - 600.0).abs() <= 0.5);
+
+    let mut app = new_headless_app();
+    app.apply_split_preset(super::split::LayoutPreset::Split2Horizontal);
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1000.0, 600.0));
+    let (panes, _) = app.editor.layout.compute_geometry(bounds);
+    let editors: Vec<_> = panes.into_iter().filter(|p| p.is_editor).collect();
+    let src_pane = editors[0].pane_id;
+    let dst_pane = editors[1];
+    let doc_id = app.editor.layout.editor_pane(src_pane).unwrap().tabs[0];
+    app.editor.layout.drag = Some(SplitDragPayload::Tab {
+        source_pane_id: src_pane,
+        doc_id,
+        label: "Main.java".to_owned(),
+    });
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let raw_input = egui::RawInput {
+        screen_rect: Some(bounds),
+        events: vec![
+            egui::Event::PointerMoved(dst_pane.rect.center()),
+            egui::Event::PointerButton {
+                pos: dst_pane.rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw_input, |ui| {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| app.workspace_area_ui(ui));
+    });
+    out.textures_delta.clear();
+
+    let mut rendered_texts = Vec::new();
+    for clipped in &out.shapes {
+        if let egui::Shape::Text(text_shape) = &clipped.shape {
+            rendered_texts.push(text_shape.galley.text().to_owned());
+        }
+    }
+    assert!(
+        rendered_texts.iter().any(|t| t == "Main.java"),
+        "ghost limpo deve exibir apenas o nome do arquivo: {rendered_texts:?}"
+    );
+    assert!(
+        !rendered_texts
+            .iter()
+            .any(|t| t.contains("Movendo:") || t.contains("Adicionar às abas")),
+        "overlay clean estilo VS Code não deve exibir prefixo 'Movendo:' nem pill central: {rendered_texts:?}"
+    );
+}
+
+#[test]
+fn explorer_refresh_reloads_workspace_and_prunes_missing_folders() {
+    let store = temp_workspace_store("ws-refresh-prune");
+    let proj_keep = temp_project_dir("ws-refresh-keep");
+    let proj_deleted = temp_project_dir("ws-refresh-del");
+    let keep_file = proj_keep.join("Keep.java");
+    let clean_file = proj_deleted.join("Clean.java");
+    let dirty_file = proj_deleted.join("Dirty.java");
+    fs::write(&keep_file, "class Keep {}\n").unwrap();
+    fs::write(&clean_file, "class Clean {}\n").unwrap();
+    fs::write(&dirty_file, "class Dirty {}\n").unwrap();
+
+    let mut app = new_headless_app_with_store(store.clone());
+    app.add_project_path(&proj_keep);
+    app.add_project_path(&proj_deleted);
+    let ws_id = app.workspace.active.as_ref().unwrap().id.clone();
+    let deleted_stored_path = app.workspace.active.as_ref().unwrap().projects[1]
+        .path
+        .clone();
+
+    assert!(app.open_path(clean_file.clone()));
+    assert!(app.open_path(dirty_file.clone()));
+    let dirty_doc = app
+        .editor
+        .documents
+        .iter_mut()
+        .find(|d| {
+            d.path
+                .as_deref()
+                .is_some_and(|p| same_file_path(p, &dirty_file))
+        })
+        .expect("dirty doc must be open");
+    dirty_doc.text = "class Dirty { int x; }\n".to_owned();
+
+    app.explorer.selected = Some(ExplorerSelection {
+        key: disk_node_key(&deleted_stored_path),
+        name: "ws-refresh-del".to_owned(),
+        kind: ExplorerNodeKind::Project,
+        disk_path: Some(deleted_stored_path.clone()),
+        sample_file: None,
+    });
+    app.explorer.clipboard = Some(super::state::ExplorerClipboard {
+        name: "Clean.java".to_owned(),
+        kind: ExplorerNodeKind::File,
+        path: clean_file.clone(),
+    });
+
+    // Atualiza o projeto válido e apaga o outro fora da IDE
+    let added_file = proj_keep.join("Added.java");
+    fs::write(&added_file, "class Added {}\n").unwrap();
+    fs::remove_dir_all(&proj_deleted).unwrap();
+
+    app.refresh_workspace_and_prune_missing();
+
+    assert_eq!(app.explorer.projects.len(), 1);
+    assert!(app.workspace.missing_projects.is_empty());
+    assert!(
+        app.explorer.projects[0]
+            .children
+            .iter()
+            .any(|child| child.name == "Added.java"),
+        "projeto existente deve ser recarregado do disco"
+    );
+    assert_eq!(app.workspace.active.as_ref().unwrap().projects.len(), 1);
+    let reloaded_manifest = store.load_workspace(&ws_id).unwrap();
+    assert_eq!(
+        reloaded_manifest.projects.len(),
+        1,
+        "remoção da pasta ausente deve ser persistida no manifesto"
+    );
+
+    assert!(
+        !app.editor.documents.iter().any(|d| d
+            .path
+            .as_deref()
+            .is_some_and(|p| same_file_path(p, &clean_file))),
+        "aba limpa da pasta removida deve ser fechada"
+    );
+    assert!(
+        app.editor.documents.iter().any(|d| d
+            .path
+            .as_deref()
+            .is_some_and(|p| same_file_path(p, &dirty_file))
+            && d.is_dirty()),
+        "aba com alterações não salvas deve ser preservada"
+    );
+    assert!(app.explorer.selected.is_none());
+    assert!(app.explorer.clipboard.is_none());
+
+    let (msg, is_err) = app.ui.notification.as_ref().expect("notification expected");
+    assert!(!is_err);
+    assert!(
+        msg.contains("1 pasta(s) ausente(s) removida(s)"),
+        "msg={msg}"
+    );
+    assert!(
+        msg.contains("1 aba(s) não salva(s) mantida(s)"),
+        "msg={msg}"
+    );
+}
+
+#[test]
+fn explorer_refresh_prunes_missing_folders_in_temporary_session() {
+    let store = temp_workspace_store("tmp-refresh-store");
+    let mut app = new_headless_app_with_store(store);
+    app.workspace.active = None;
+    app.explorer.projects.clear();
+    assert!(app.workspace.active.is_none());
+
+    let proj_keep = temp_project_dir("tmp-refresh-keep");
+    let proj_deleted = temp_project_dir("tmp-refresh-del");
+    fs::write(proj_keep.join("Keep.java"), "class Keep {}\n").unwrap();
+    fs::write(proj_deleted.join("Gone.java"), "class Gone {}\n").unwrap();
+
+    app.explorer
+        .projects
+        .push(crate::documents::read_project_tree(&proj_keep).unwrap());
+    app.explorer
+        .projects
+        .push(crate::documents::read_project_tree(&proj_deleted).unwrap());
+    app.explorer.invalidate_tree_cache();
+
+    fs::write(proj_keep.join("Fresh.java"), "class Fresh {}\n").unwrap();
+    fs::remove_dir_all(&proj_deleted).unwrap();
+
+    app.refresh_workspace_and_prune_missing();
+
+    assert_eq!(app.explorer.projects.len(), 1);
+    assert!(app.workspace.missing_projects.is_empty());
+    assert!(
+        app.explorer.projects[0]
+            .children
+            .iter()
+            .any(|child| child.name == "Fresh.java"),
+        "árvore do projeto existente deve refletir novos arquivos em sessão temporária"
+    );
+    let (msg, is_err) = app.ui.notification.as_ref().expect("notification expected");
+    assert!(!is_err);
+    assert!(msg.contains("Explorador atualizado"), "msg={msg}");
+    assert!(
+        msg.contains("1 pasta(s) ausente(s) removida(s)"),
+        "msg={msg}"
+    );
+}
+
+#[test]
+fn explorer_header_button_refreshes_and_replaces_import_button() {
+    let store = temp_workspace_store("ws-refresh-ui-btn");
+    let proj_keep = temp_project_dir("ws-refresh-ui-keep");
+    let proj_deleted = temp_project_dir("ws-refresh-ui-del");
+    fs::write(proj_keep.join("Main.java"), "class Main {}\n").unwrap();
+    fs::write(proj_deleted.join("Old.java"), "class Old {}\n").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    app.add_project_path(&proj_keep);
+    app.add_project_path(&proj_deleted);
+    fs::remove_dir_all(&proj_deleted).unwrap();
+
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    theme::setup(&ctx);
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280., 800.));
+
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(bounds),
+            ..Default::default()
+        },
+        |ui| {
+            egui::Panel::left("explorer")
+                .exact_size(255.)
+                .show(ui, |ui| app.explorer_ui(ui));
+        },
+    );
+    out.textures_delta.clear();
+
+    let update = out
+        .platform_output
+        .accesskit_update
+        .expect("accesskit tree update expected");
+    let mut refresh_center = None;
+    let mut found_old_import = false;
+    for (_, node) in &update.nodes {
+        if node.label() == Some("Atualizar workspace e remover pastas ausentes") {
+            let b = node.bounds().expect("refresh button bounds");
+            refresh_center = Some(egui::pos2(
+                ((b.x0 + b.x1) * 0.5) as f32,
+                ((b.y0 + b.y1) * 0.5) as f32,
+            ));
+        }
+        if node.label() == Some("Importar projeto / Adicionar pasta") {
+            found_old_import = true;
+        }
+    }
+    assert!(
+        !found_old_import,
+        "botão antigo de importar não deve permanecer no cabeçalho do explorador"
+    );
+    let click_pos = refresh_center.expect("botão de atualizar deve existir no cabeçalho");
+
+    let mut press = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(bounds),
+            events: vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| {
+            egui::Panel::left("explorer")
+                .exact_size(255.)
+                .show(ui, |ui| app.explorer_ui(ui));
+        },
+    );
+    press.textures_delta.clear();
+
+    let mut release = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(bounds),
+            events: vec![egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        },
+        |ui| {
+            egui::Panel::left("explorer")
+                .exact_size(255.)
+                .show(ui, |ui| app.explorer_ui(ui));
+        },
+    );
+    release.textures_delta.clear();
+
+    assert_eq!(app.explorer.projects.len(), 1);
+    assert!(app.workspace.missing_projects.is_empty());
+    assert_eq!(app.workspace.active.as_ref().unwrap().projects.len(), 1);
+}
+
+#[test]
 fn explorer_never_shows_vertical_scrollbar() {
     let store_dir = temp_project_dir("explorer-no-scrollbar-store");
     let mut app = new_headless_app_with_store(WorkspaceStore::new(store_dir));
@@ -2941,7 +3266,8 @@ fn explorer_never_shows_vertical_scrollbar() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         theme::setup(&ctx);
-        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280., viewport_h));
+        let bounds =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280., viewport_h));
         let hover_right_edge = egui::pos2(248.0, viewport_h * 0.5);
         for _ in 0..4 {
             let mut out = ctx.run_ui(

@@ -149,7 +149,7 @@ impl BlackHoleApp {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.ui.palette_open = false;
             self.ui.settings_open = false;
-            self.editor.layout.drag = None;
+            self.editor.layout.clear_drag();
             self.close_workspace_dropdown();
             self.close_workspace_manager();
             self.explorer.context_menu = None;

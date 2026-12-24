@@ -39,14 +39,14 @@ impl BlackHoleApp {
                 ui.spacing_mut().item_spacing.x = 4.;
                 if icons::small_button(
                     ui,
-                    Icon::Import,
-                    "Importar projeto / Adicionar pasta",
+                    Icon::Refresh,
+                    "Atualizar workspace e remover pastas ausentes",
                     24.,
                     ACCENT,
                 )
                 .clicked()
                 {
-                    self.folder_dialog();
+                    self.refresh_workspace_and_prune_missing();
                 }
             });
         });
@@ -161,7 +161,7 @@ impl BlackHoleApp {
                     ui.add_space(4.);
                     ui.label(
                         RichText::new(
-                            "Use o botão de importar acima ou clique com o botão direito para adicionar pastas ou criar um cluster.",
+                            "Clique com o botão direito para importar pastas ou criar um cluster.",
                         )
                         .size(11.5)
                         .color(MUTED),

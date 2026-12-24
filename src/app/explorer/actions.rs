@@ -6,7 +6,7 @@ use super::tree::{ExplorerNodeKind, disk_node_key, expand_ancestors_for_file};
 use crate::{
     documents::{read_project_tree, same_file_path},
     explorer_ops::{self, ExportFormat, ExportSource},
-    workspace::{self, Cluster},
+    workspace::{self, Cluster, MountedProject},
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -361,6 +361,110 @@ impl BlackHoleApp {
         self.explorer.invalidate_tree_cache();
     }
 
+    fn prune_explorer_refs_under_path(&mut self, root_path: &Path) -> usize {
+        let (_, kept_dirty) = self.close_clean_tabs_under_path(root_path);
+        if self
+            .explorer
+            .clipboard
+            .as_ref()
+            .is_some_and(|c| explorer_ops::is_same_or_descendant(root_path, &c.path))
+        {
+            self.explorer.clipboard = None;
+        }
+        if self
+            .explorer
+            .selected
+            .as_ref()
+            .and_then(|s| s.disk_path.as_ref())
+            .is_some_and(|p| explorer_ops::is_same_or_descendant(root_path, p))
+        {
+            self.explorer.selected = None;
+        }
+        kept_dirty
+    }
+
+    pub(in crate::app) fn refresh_workspace_and_prune_missing(&mut self) {
+        let (removed_count, kept_dirty_tabs, subject) = if self.workspace.active.is_some() {
+            self.workspace.refresh_clusters();
+            let Some(manifest_snapshot) = self.workspace.active.clone() else {
+                return;
+            };
+            let mounted = workspace::mount_workspace(&manifest_snapshot);
+            let mut loaded = Vec::new();
+            let mut removed_paths = Vec::new();
+            for project in mounted.projects {
+                match project {
+                    MountedProject::Loaded {
+                        reference,
+                        mut root,
+                    } => {
+                        root.name = reference.display_name();
+                        loaded.push(root);
+                    }
+                    MountedProject::Missing { reference, .. } => {
+                        removed_paths.push(reference.path);
+                    }
+                }
+            }
+
+            let mut removed_count = 0usize;
+            let mut kept_dirty_tabs = 0usize;
+            if !removed_paths.is_empty() {
+                if let Some(manifest) = self.workspace.active.as_mut() {
+                    for path in &removed_paths {
+                        if workspace::remove_project(manifest, path) {
+                            removed_count += 1;
+                        }
+                    }
+                }
+                for path in &removed_paths {
+                    kept_dirty_tabs += self.prune_explorer_refs_under_path(path);
+                }
+                self.persist_active_workspace();
+            }
+
+            self.explorer.projects = loaded;
+            self.workspace.missing_projects.clear();
+            self.explorer.invalidate_tree_cache();
+            self.ui.palette.invalidate();
+            self.refresh_workspace_summaries();
+            (removed_count, kept_dirty_tabs, "Workspace")
+        } else {
+            let existing = std::mem::take(&mut self.explorer.projects);
+            let mut kept = Vec::with_capacity(existing.len());
+            let mut removed_paths = Vec::new();
+            for project in existing {
+                match read_project_tree(&project.path) {
+                    Ok(fresh) => kept.push(fresh),
+                    Err(_) => removed_paths.push(project.path),
+                }
+            }
+            let removed_count = removed_paths.len();
+            let mut kept_dirty_tabs = 0usize;
+            for path in &removed_paths {
+                kept_dirty_tabs += self.prune_explorer_refs_under_path(path);
+            }
+            self.explorer.projects = kept;
+            self.workspace.missing_projects.clear();
+            self.explorer.invalidate_tree_cache();
+            self.ui.palette.invalidate();
+            (removed_count, kept_dirty_tabs, "Explorador")
+        };
+
+        let message = if removed_count > 0 {
+            if kept_dirty_tabs > 0 {
+                format!(
+                    "{subject} atualizado ({removed_count} pasta(s) ausente(s) removida(s) · {kept_dirty_tabs} aba(s) não salva(s) mantida(s))"
+                )
+            } else {
+                format!("{subject} atualizado ({removed_count} pasta(s) ausente(s) removida(s))")
+            }
+        } else {
+            format!("{subject} atualizado")
+        };
+        self.ui.notification = Some((message, false));
+    }
+
     pub(in crate::app) fn copy_explorer_target(&mut self, target: Option<ExplorerSelection>) {
         let Some(item) = target.or_else(|| self.explorer.selected.clone()) else {
             self.ui.notification = Some((
@@ -632,6 +736,36 @@ impl BlackHoleApp {
             self.editor.close_tab(id);
         }
         closed
+    }
+
+    pub(in crate::app) fn close_clean_tabs_under_path(
+        &mut self,
+        root_path: &Path,
+    ) -> (usize, usize) {
+        let mut to_close = Vec::new();
+        let mut kept_dirty = 0usize;
+        for doc in &self.editor.documents {
+            if doc
+                .path
+                .as_ref()
+                .is_some_and(|p| explorer_ops::is_same_or_descendant(root_path, p))
+            {
+                if doc.is_dirty() {
+                    kept_dirty += 1;
+                } else {
+                    to_close.push(doc.id);
+                }
+            }
+        }
+        let closed = to_close.len();
+        for id in to_close {
+            if matches!(self.ui.pending_close, Some(PendingClose::Tab(pending_id)) if pending_id == id)
+            {
+                self.ui.pending_close = None;
+            }
+            self.editor.close_tab(id);
+        }
+        (closed, kept_dirty)
     }
 
     pub(in crate::app) fn remove_from_workspace(&mut self, target: Option<ExplorerSelection>) {

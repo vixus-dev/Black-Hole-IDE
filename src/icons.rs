@@ -30,6 +30,7 @@ pub enum Icon {
     Copy,
     Paste,
     Import,
+    Refresh,
     Export,
     Archive,
     ChevronRight,
@@ -296,6 +297,21 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-7.0, 1.5), (-7.0, 6.5), (7.0, 6.5), (7.0, 1.5)]);
             line(&[(0.0, -7.0), (0.0, 2.5)]);
             line(&[(-3.5, -0.8), (0.0, 2.7), (3.5, -0.8)]);
+        }
+        Icon::Refresh => {
+            let r = 6.2_f32;
+            let start_deg = 25.0_f32;
+            let end_deg = 320.0_f32;
+            let steps = 18;
+            let arc: Vec<Pos2> = (0..=steps)
+                .map(|i| {
+                    let deg = start_deg + (end_deg - start_deg) * (i as f32 / steps as f32);
+                    let a = deg.to_radians();
+                    p(a.cos() * r, a.sin() * r)
+                })
+                .collect();
+            painter.add(egui::Shape::line(arc, stroke));
+            line(&[(1.8, -4.0), (4.9, -3.7), (4.6, -6.8)]);
         }
         Icon::Export => {
             line(&[(-7.0, 1.5), (-7.0, 6.5), (7.0, 6.5), (7.0, 1.5)]);
@@ -587,7 +603,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> Response {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 42] = [
+    const ALL_ICONS: [Icon; 43] = [
         Icon::Files,
         Icon::Search,
         Icon::Console,
@@ -610,6 +626,7 @@ mod tests {
         Icon::Copy,
         Icon::Paste,
         Icon::Import,
+        Icon::Refresh,
         Icon::Export,
         Icon::Archive,
         Icon::ChevronRight,

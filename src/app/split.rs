@@ -20,20 +20,8 @@ pub(super) enum DropZone {
     Center,
 }
 
-impl DropZone {
-    pub(super) fn label(self, is_pane_drag: bool) -> &'static str {
-        match (self, is_pane_drag) {
-            (Self::Left, _) => "Dividir à esquerda",
-            (Self::Right, _) => "Dividir à direita",
-            (Self::Top, _) => "Dividir acima",
-            (Self::Bottom, _) => "Dividir abaixo",
-            (Self::Center, true) => "Trocar posição",
-            (Self::Center, false) => "Adicionar às abas",
-        }
-    }
-}
-
 #[cfg(test)]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LayoutPreset {
     Single,
@@ -139,10 +127,6 @@ impl SplitDragPayload {
             | Self::ExplorerFile { label, .. } => label,
         }
     }
-
-    pub(super) fn is_pane(&self) -> bool {
-        matches!(self, Self::Pane { .. })
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -165,6 +149,7 @@ pub(super) struct SplitLayout {
     pub(super) next_id: u64,
     pub(super) focused_editor: u64,
     pub(super) drag: Option<SplitDragPayload>,
+    pub(super) preview_rect: Option<Rect>,
 }
 
 impl SplitLayout {
@@ -179,11 +164,17 @@ impl SplitLayout {
             next_id: 2,
             focused_editor: editor_id,
             drag: None,
+            preview_rect: None,
         };
         if console_open {
             layout.ensure_console(true);
         }
         layout
+    }
+
+    pub(super) fn clear_drag(&mut self) {
+        self.drag = None;
+        self.preview_rect = None;
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -749,7 +740,7 @@ impl SplitLayout {
         self.root = root;
         self.next_id = next_id;
         self.focused_editor = focused_editor;
-        self.drag = None;
+        self.clear_drag();
         want_console
     }
 
@@ -801,6 +792,7 @@ impl SplitLayout {
             next_id: parser.next_id,
             focused_editor: focused,
             drag: None,
+            preview_rect: None,
         };
         layout.ensure_console(console_open);
         Ok(layout)
