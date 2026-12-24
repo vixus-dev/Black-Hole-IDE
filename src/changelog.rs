@@ -27,6 +27,30 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.10",
+        date: "2026-12-24",
+        title: "Configurações ajustáveis, compactas e aviso dispensável",
+        summary: "Janela de Configurações redimensionável e maximizável, espaçamento mais compacto, barra de categorias retrátil e aviso de versão dispensável.",
+        banner_teaser: "Janela ajustável e maximizável, categorias retráteis e aviso de versão com fechar.",
+        sections: &[
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Janela de Configurações agora pode ser redimensionada livremente, maximizada e restaurada.",
+                    "Painel lateral de Categorias ajustável por arraste no divisor e retrátil/expansível por botão.",
+                    "Aviso de nova versão nas Configurações conta com botão 'X' para dispensar e some automaticamente após ser fechado ou visualizado.",
+                ],
+            },
+            ChangelogSection {
+                title: "Melhorias",
+                items: &[
+                    "Espaçamento interno, margens e cabeçalho das Configurações reduzidos para maior aproveitamento de tela.",
+                    "Histórico completo de versões permanece acessível pelo card da versão na barra lateral.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
         version: "0.6.9",
         date: "2026-12-24",
         title: "Configurações em abas, Atalhos personalizáveis e Changelog",

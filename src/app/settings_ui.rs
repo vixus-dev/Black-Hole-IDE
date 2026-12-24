@@ -51,8 +51,7 @@ impl BlackHoleApp {
             && self.ui.preferences.last_seen_changelog_version.as_deref() != Some(APP_VERSION)
     }
 
-    pub(super) fn open_changelog_modal(&mut self) {
-        self.ui.changelog_open = true;
+    pub(super) fn mark_changelog_seen(&mut self) {
         if self.ui.preferences.last_seen_changelog_version.as_deref() != Some(APP_VERSION) {
             self.ui.preferences.last_seen_changelog_version = Some(APP_VERSION.to_owned());
             if let Some(draft) = self.ui.settings_draft.as_mut() {
@@ -60,6 +59,15 @@ impl BlackHoleApp {
             }
             self.persist_preferences();
         }
+    }
+
+    pub(super) fn dismiss_changelog_banner(&mut self) {
+        self.mark_changelog_seen();
+    }
+
+    pub(super) fn open_changelog_modal(&mut self) {
+        self.ui.changelog_open = true;
+        self.mark_changelog_seen();
     }
 
     pub(super) fn apply_settings_draft(&mut self, draft: SettingsDraft, close_after: bool) {
@@ -121,11 +129,20 @@ impl BlackHoleApp {
         }
 
         let screen_rect = ctx.content_rect();
-        let win_w = 790.0_f32.min((screen_rect.width() - 36.0).max(520.0));
-        let win_h = 560.0_f32.min((screen_rect.height() - 36.0).max(400.0));
+        let min_w = 460.0_f32.min((screen_rect.width() - 16.0).max(320.0));
+        let min_h = 340.0_f32.min((screen_rect.height() - 16.0).max(260.0));
+        let min_size = Vec2::new(min_w, min_h);
+        let max_size = (screen_rect.size() - Vec2::splat(8.0)).max(min_size);
+        let default_size = Vec2::new(740.0, 500.0).min(max_size).max(min_size);
+        let default_pos = Pos2::new(
+            (screen_rect.center().x - default_size.x * 0.5).max(screen_rect.left() + 4.0),
+            (screen_rect.center().y - default_size.y * 0.5).max(screen_rect.top() + 4.0),
+        );
 
         let mut open = self.ui.settings_open;
         let mut open_changelog = false;
+        let mut dismiss_changelog = false;
+        let mut toggle_maximize = false;
         let mut action_save = false;
         let mut action_save_and_apply = false;
         let mut action_cancel = false;
@@ -137,257 +154,551 @@ impl BlackHoleApp {
             .ui
             .settings_saved_feedback
             .is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+        let maximized = self.ui.settings_maximized;
 
-        egui::Window::new("Configurações")
-            .id(egui::Id::unique("settings-window"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size(Vec2::new(win_w, win_h))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .frame(
-                egui::Frame::window(&ctx.global_style())
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(egui::Margin::same(14)),
-            )
-            .show(ctx, |ui| {
-                let footer_height = 46.0;
-                let body_height = (ui.available_height() - footer_height).max(220.0);
+        let window_frame = egui::Frame::window(&ctx.global_style())
+            .fill(SURFACE)
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(if maximized { 4 } else { 8 }))
+            .inner_margin(egui::Margin::same(10));
 
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), body_height),
-                    Layout::left_to_right(Align::Min),
-                    |ui| {
-                        // Coluna esquerda: navegação em abas (caixa laranja do conceito)
-                        let sidebar_w = 172.0;
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(sidebar_w, body_height),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                label(ui, "CATEGORIAS", MUTED, 10.5);
-                                ui.add_space(6.0);
-                                for tab in SettingsTab::ALL {
-                                    let selected = self.ui.settings_tab == tab;
-                                    let (tab_rect, tab_resp) = ui.allocate_exact_size(
-                                        Vec2::new(sidebar_w - 6.0, 34.0),
+        let window = if maximized {
+            let max_rect = screen_rect.shrink(6.0);
+            egui::Window::new("Configurações")
+                .id(egui::Id::unique("settings-window-max"))
+                .open(&mut open)
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .movable(false)
+                .fade_in(false)
+                .fade_out(false)
+                .fixed_rect(max_rect)
+                .frame(window_frame)
+        } else {
+            egui::Window::new("Configurações")
+                .id(egui::Id::unique("settings-window"))
+                .open(&mut open)
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(true)
+                .movable(true)
+                .fade_in(false)
+                .fade_out(false)
+                .constrain_to(screen_rect)
+                .default_rect(Rect::from_min_size(default_pos, default_size))
+                .min_size(min_size)
+                .max_size(max_size)
+                .frame(window_frame)
+        };
+
+        window.show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+
+            // Cabeçalho compacto com título, maximizar/restaurar e fechar
+            let header_w = ui.available_width();
+            let (header_rect, header_resp) =
+                ui.allocate_exact_size(Vec2::new(header_w, 26.0), Sense::click());
+
+            let close_rect = Rect::from_min_size(
+                Pos2::new(header_rect.right() - 24.0, header_rect.center().y - 11.0),
+                Vec2::new(24.0, 22.0),
+            );
+            let max_rect = Rect::from_min_size(
+                Pos2::new(close_rect.left() - 28.0, header_rect.center().y - 11.0),
+                Vec2::new(24.0, 22.0),
+            );
+
+            let max_resp = ui
+                .interact(
+                    max_rect,
+                    ui.scope_id().with("settings-header-maximize"),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(if maximized {
+                    "Restaurar tamanho da janela"
+                } else {
+                    "Maximizar janela"
+                });
+            let close_resp = ui
+                .interact(
+                    close_rect,
+                    ui.scope_id().with("settings-header-close"),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Fechar (Esc)");
+
+            if max_resp.clicked() {
+                toggle_maximize = true;
+            } else if close_resp.clicked() {
+                action_cancel = true;
+            } else if header_resp.double_clicked() && !max_resp.hovered() && !close_resp.hovered()
+            {
+                toggle_maximize = true;
+            }
+
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(header_rect.left() + 10.0, header_rect.center().y),
+                Vec2::splat(13.0),
+            );
+            icons::draw(ui.painter(), icon_rect, Icon::Settings, ACCENT);
+            ui.painter().text(
+                Pos2::new(icon_rect.right() + 7.0, header_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Configurações",
+                FontId::proportional(13.5),
+                TEXT,
+            );
+
+            draw_header_icon_button(ui.painter(), max_rect, &max_resp, false, |painter, r, fg| {
+                draw_window_maximize_icon(painter, r, maximized, fg);
+            });
+            draw_header_icon_button(
+                ui.painter(),
+                close_rect,
+                &close_resp,
+                true,
+                |painter, r, fg| {
+                    icons::draw(painter, r.shrink(4.0), Icon::Close, fg);
+                },
+            );
+
+            ui.add_space(3.0);
+            let sep_rect = ui.available_rect_before_wrap();
+            ui.painter().hline(
+                sep_rect.x_range(),
+                sep_rect.top(),
+                Stroke::new(1.0, BORDER),
+            );
+            ui.add_space(5.0);
+
+            let footer_height = 36.0;
+            let body_height = (ui.available_height() - footer_height).max(120.0);
+            let total_body_w = ui.available_width();
+            let max_sidebar_w = (total_body_w * 0.42).clamp(132.0, 260.0);
+            let collapsed = self.ui.settings_sidebar_collapsed;
+            let sidebar_w = if collapsed {
+                40.0
+            } else {
+                self.ui.settings_sidebar_width.clamp(116.0, max_sidebar_w)
+            };
+            let splitter_w = 8.0;
+            let right_w = (total_body_w - sidebar_w - splitter_w).max(160.0);
+
+            ui.allocate_ui_with_layout(
+                Vec2::new(total_body_w, body_height),
+                Layout::left_to_right(Align::Min),
+                |ui| {
+                    // Coluna esquerda: categorias ajustável e retrátil
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(sidebar_w, body_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            if collapsed {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(5.0);
+                                    let (btn_rect, btn_resp) = ui.allocate_exact_size(
+                                        Vec2::new(30.0, 22.0),
                                         Sense::click(),
                                     );
-                                    let tab_resp =
-                                        tab_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    let fill = if selected {
-                                        Color32::from_rgb(28, 54, 68)
-                                    } else if tab_resp.hovered() {
-                                        RAISED
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    };
-                                    let stroke = if selected {
-                                        Stroke::new(1.0, ACCENT.gamma_multiply(0.7))
-                                    } else {
-                                        Stroke::NONE
-                                    };
+                                    let btn_resp = btn_resp
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text("Expandir categorias");
                                     ui.painter().rect(
-                                        tab_rect,
-                                        CornerRadius::same(7),
-                                        fill,
-                                        stroke,
+                                        btn_rect,
+                                        CornerRadius::same(5),
+                                        if btn_resp.hovered() {
+                                            RAISED
+                                        } else {
+                                            Color32::from_rgb(20, 30, 40)
+                                        },
+                                        Stroke::new(
+                                            1.0,
+                                            if btn_resp.hovered() {
+                                                ACCENT.gamma_multiply(0.6)
+                                            } else {
+                                                BORDER
+                                            },
+                                        ),
                                         egui::StrokeKind::Inside,
                                     );
-                                    if selected {
-                                        let bar = Rect::from_min_size(
-                                            Pos2::new(tab_rect.left() + 3.0, tab_rect.top() + 7.0),
-                                            Vec2::new(3.0, tab_rect.height() - 14.0),
-                                        );
-                                        ui.painter().rect_filled(
-                                            bar,
-                                            CornerRadius::same(2),
-                                            ACCENT,
-                                        );
-                                    }
-                                    let icon = match tab {
-                                        SettingsTab::General => Icon::Settings,
-                                        SettingsTab::Editor => Icon::Code,
-                                        SettingsTab::Themes => Icon::LayoutGrid,
-                                        SettingsTab::Shortcuts => Icon::SymbolMethod,
-                                    };
-                                    let icon_rect = Rect::from_center_size(
-                                        Pos2::new(tab_rect.left() + 20.0, tab_rect.center().y),
-                                        Vec2::splat(14.0),
-                                    );
-                                    let fg = if selected { TEXT } else { SECONDARY };
-                                    icons::draw(
+                                    draw_double_chevron(
                                         ui.painter(),
-                                        icon_rect,
-                                        icon,
-                                        if selected { ACCENT } else { SECONDARY },
+                                        btn_rect,
+                                        false,
+                                        if btn_resp.hovered() { ACCENT } else { SECONDARY },
                                     );
-                                    ui.painter().text(
-                                        Pos2::new(tab_rect.left() + 36.0, tab_rect.center().y),
-                                        egui::Align2::LEFT_CENTER,
-                                        tab.label(),
-                                        FontId::proportional(13.0),
-                                        fg,
-                                    );
-                                    if tab_resp.clicked() {
-                                        self.ui.settings_tab = tab;
-                                        self.ui.recording_shortcut = None;
-                                    }
-                                    ui.add_space(3.0);
-                                }
-
-                                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                    ui.add_space(4.0);
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new(format!(
-                                                    "Black Hole IDE v{APP_VERSION}"
-                                                ))
-                                                .size(11.0)
-                                                .color(SECONDARY),
-                                            )
-                                            .fill(Color32::from_rgb(20, 30, 40))
-                                            .stroke(Stroke::new(1.0, BORDER))
-                                            .corner_radius(6.0)
-                                            .min_size(Vec2::new(sidebar_w - 6.0, 26.0)),
-                                        )
-                                        .on_hover_text("Abrir histórico de versões (Changelog)")
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        open_changelog = true;
+                                    if btn_resp.clicked() {
+                                        self.ui.settings_sidebar_collapsed = false;
                                     }
                                 });
-                            },
-                        );
+                                ui.add_space(4.0);
+                            } else {
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(sidebar_w, 20.0),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        label(ui, "CATEGORIAS", MUTED, 10.0);
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                let (btn_rect, btn_resp) = ui.allocate_exact_size(
+                                                    Vec2::new(20.0, 20.0),
+                                                    Sense::click(),
+                                                );
+                                                let btn_resp = btn_resp
+                                                    .on_hover_cursor(
+                                                        egui::CursorIcon::PointingHand,
+                                                    )
+                                                    .on_hover_text("Retrair categorias");
+                                                ui.painter().rect(
+                                                    btn_rect,
+                                                    CornerRadius::same(4),
+                                                    if btn_resp.hovered() {
+                                                        RAISED
+                                                    } else {
+                                                        Color32::TRANSPARENT
+                                                    },
+                                                    Stroke::new(
+                                                        1.0,
+                                                        if btn_resp.hovered() {
+                                                            ACCENT.gamma_multiply(0.55)
+                                                        } else {
+                                                            Color32::TRANSPARENT
+                                                        },
+                                                    ),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                                draw_double_chevron(
+                                                    ui.painter(),
+                                                    btn_rect,
+                                                    true,
+                                                    if btn_resp.hovered() {
+                                                        ACCENT
+                                                    } else {
+                                                        MUTED
+                                                    },
+                                                );
+                                                if btn_resp.clicked() {
+                                                    self.ui.settings_sidebar_collapsed = true;
+                                                }
+                                            },
+                                        );
+                                    },
+                                );
+                                ui.add_space(4.0);
+                            }
 
-                        ui.add_space(6.0);
-                        let sep_x = ui.cursor().left();
-                        let sep_rect = ui.available_rect_before_wrap();
-                        ui.painter().vline(
-                            sep_x,
-                            sep_rect.top()..=(sep_rect.top() + body_height),
-                            Stroke::new(1.0, BORDER),
-                        );
-                        ui.add_space(10.0);
+                            for tab in SettingsTab::ALL {
+                                let selected = self.ui.settings_tab == tab;
+                                let item_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
+                                let (tab_rect, tab_resp) = ui.allocate_exact_size(
+                                    Vec2::new(item_w, 28.0),
+                                    Sense::click(),
+                                );
+                                let mut tab_resp =
+                                    tab_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if collapsed {
+                                    tab_resp = tab_resp.on_hover_text(tab.label());
+                                }
+                                let fill = if selected {
+                                    Color32::from_rgb(28, 54, 68)
+                                } else if tab_resp.hovered() {
+                                    RAISED
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                let stroke = if selected {
+                                    Stroke::new(1.0, ACCENT.gamma_multiply(0.7))
+                                } else {
+                                    Stroke::NONE
+                                };
+                                ui.painter().rect(
+                                    tab_rect,
+                                    CornerRadius::same(6),
+                                    fill,
+                                    stroke,
+                                    egui::StrokeKind::Inside,
+                                );
+                                if selected {
+                                    let bar = Rect::from_min_size(
+                                        Pos2::new(tab_rect.left() + 2.5, tab_rect.top() + 6.0),
+                                        Vec2::new(2.5, tab_rect.height() - 12.0),
+                                    );
+                                    ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
+                                }
+                                let icon = match tab {
+                                    SettingsTab::General => Icon::Settings,
+                                    SettingsTab::Editor => Icon::Code,
+                                    SettingsTab::Themes => Icon::LayoutGrid,
+                                    SettingsTab::Shortcuts => Icon::SymbolMethod,
+                                };
+                                let icon_color = if selected { ACCENT } else { SECONDARY };
+                                if collapsed {
+                                    let icon_rect = Rect::from_center_size(
+                                        tab_rect.center(),
+                                        Vec2::splat(14.0),
+                                    );
+                                    icons::draw(ui.painter(), icon_rect, icon, icon_color);
+                                } else {
+                                    let icon_rect = Rect::from_center_size(
+                                        Pos2::new(tab_rect.left() + 18.0, tab_rect.center().y),
+                                        Vec2::splat(13.5),
+                                    );
+                                    let fg = if selected { TEXT } else { SECONDARY };
+                                    icons::draw(ui.painter(), icon_rect, icon, icon_color);
+                                    let text_x = tab_rect.left() + 32.0;
+                                    let max_text_w = (tab_rect.right() - text_x - 6.0).max(20.0);
+                                    let mut job = egui::text::LayoutJob::single_section(
+                                        tab.label().to_owned(),
+                                        egui::TextFormat {
+                                            font_id: FontId::proportional(12.5),
+                                            color: fg,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    job.wrap = egui::text::TextWrapping {
+                                        max_width: max_text_w,
+                                        max_rows: 1,
+                                        break_anywhere: true,
+                                        overflow_character: Some('…'),
+                                    };
+                                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                                    ui.painter().galley(
+                                        Pos2::new(
+                                            text_x,
+                                            tab_rect.center().y - galley.size().y * 0.5,
+                                        ),
+                                        galley,
+                                        fg,
+                                    );
+                                }
+                                if tab_resp.clicked() {
+                                    self.ui.settings_tab = tab;
+                                    self.ui.recording_shortcut = None;
+                                }
+                                ui.add_space(2.0);
+                            }
 
-                        // Coluna direita: caixa verde (aviso de nova versão) + caixa vermelha (conteúdo da aba)
-                        let right_w = ui.available_width();
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(right_w, body_height),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                if draw_changelog_banner(ui, right_w, unseen_changelog) {
+                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                                ui.add_space(2.0);
+                                let card_text = if collapsed {
+                                    APP_VERSION.to_owned()
+                                } else if sidebar_w < 138.0 {
+                                    format!("v{APP_VERSION}")
+                                } else {
+                                    format!("Black Hole IDE v{APP_VERSION}")
+                                };
+                                let card_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
+                                let card_btn = egui::Button::new(
+                                    RichText::new(card_text)
+                                        .size(if collapsed { 9.5 } else { 11.0 })
+                                        .color(SECONDARY),
+                                )
+                                .fill(Color32::from_rgb(20, 30, 40))
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    if unseen_changelog {
+                                        SUCCESS.gamma_multiply(0.55)
+                                    } else {
+                                        BORDER
+                                    },
+                                ))
+                                .corner_radius(6.0)
+                                .min_size(Vec2::new(card_w, 24.0));
+                                if ui
+                                    .add(card_btn)
+                                    .on_hover_text(format!(
+                                        "Black Hole IDE v{APP_VERSION} — Abrir histórico de versões (Changelog)"
+                                    ))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
                                     open_changelog = true;
                                 }
-                                ui.add_space(10.0);
+                            });
+                        },
+                    );
 
-                                let content_h = ui.available_height();
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgb(17, 25, 34))
-                                    .stroke(Stroke::new(1.0, BORDER))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .inner_margin(egui::Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.set_width((right_w - 30.0).max(200.0));
-                                        ui.set_min_height((content_h - 30.0).max(160.0));
-                                        egui::ScrollArea::vertical()
-                                            .id_salt(("settings-tab-scroll", self.ui.settings_tab))
-                                            .max_height((content_h - 30.0).max(160.0))
-                                            .auto_shrink([false, false])
-                                            .show(ui, |ui| match self.ui.settings_tab {
-                                                SettingsTab::General => {
-                                                    self.settings_tab_general(
-                                                        ui,
-                                                        &mut draft,
-                                                        &mut pick_jdk_folder,
-                                                    );
-                                                }
-                                                SettingsTab::Editor => {
-                                                    settings_tab_editor(ui, &mut draft);
-                                                }
-                                                SettingsTab::Themes => {
-                                                    settings_tab_themes(ui, &mut draft);
-                                                }
-                                                SettingsTab::Shortcuts => {
-                                                    self.settings_tab_shortcuts(ui, &mut draft);
-                                                }
-                                            });
-                                    });
-                            },
+                    // Divisor arrastável para retrair ou aumentar categorias
+                    let (split_rect, split_resp) = ui.allocate_exact_size(
+                        Vec2::new(splitter_w, body_height),
+                        Sense::click_and_drag(),
+                    );
+                    let split_resp = split_resp
+                        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                        .on_hover_text(
+                            "Arrastar para ajustar categorias · Duplo clique para retrair/expandir",
                         );
-                    },
-                );
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(6.0);
-
-                // Rodapé com status e botões "Salvar" e "Salvar e aplicar"
-                ui.horizontal(|ui| {
-                    if is_dirty {
-                        label(ui, "● Alterações não salvas", WARNING, 12.0);
-                    } else if saved_recently {
-                        label(ui, "✓ Configurações salvas", SUCCESS, 12.0);
+                    let split_color = if split_resp.dragged() {
+                        ACCENT
+                    } else if split_resp.hovered() {
+                        ACCENT.gamma_multiply(0.7)
                     } else {
-                        label(ui, format!("Versão {APP_VERSION}"), MUTED, 11.5);
+                        BORDER
+                    };
+                    let split_stroke_w = if split_resp.hovered() || split_resp.dragged() {
+                        2.0
+                    } else {
+                        1.0
+                    };
+                    ui.painter().vline(
+                        split_rect.center().x,
+                        split_rect.y_range(),
+                        Stroke::new(split_stroke_w, split_color),
+                    );
+                    if split_resp.dragged() {
+                        let dx = split_resp.drag_delta().x;
+                        if collapsed {
+                            if dx > 3.0 {
+                                self.ui.settings_sidebar_collapsed = false;
+                                self.ui.settings_sidebar_width = 132.0_f32.min(max_sidebar_w);
+                            }
+                        } else if dx.abs() > 0.0 {
+                            let next_w = self.ui.settings_sidebar_width + dx;
+                            if next_w < 84.0 {
+                                self.ui.settings_sidebar_collapsed = true;
+                            } else {
+                                self.ui.settings_sidebar_width =
+                                    next_w.clamp(116.0, max_sidebar_w);
+                            }
+                        }
+                    } else if split_resp.double_clicked() {
+                        if collapsed {
+                            self.ui.settings_sidebar_collapsed = false;
+                            self.ui.settings_sidebar_width = 152.0_f32.min(max_sidebar_w);
+                        } else {
+                            self.ui.settings_sidebar_collapsed = true;
+                        }
                     }
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let apply_btn = egui::Button::new(
-                            RichText::new("Salvar e aplicar")
-                                .size(12.5)
-                                .strong()
-                                .color(CANVAS),
-                        )
-                        .fill(ACCENT)
-                        .stroke(Stroke::new(1.0, ACCENT))
-                        .corner_radius(6.0)
-                        .min_size(Vec2::new(124.0, 30.0));
-                        if ui
-                            .add(apply_btn)
-                            .on_hover_text("Salva as alterações e fecha as Configurações")
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            action_save_and_apply = true;
-                        }
+                    // Coluna direita: aviso de nova versão (quando não dispensado/visto) + conteúdo da aba
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(right_w, body_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            if unseen_changelog {
+                                match draw_changelog_banner(ui, right_w) {
+                                    ChangelogBannerAction::OpenChangelog => open_changelog = true,
+                                    ChangelogBannerAction::Dismiss => dismiss_changelog = true,
+                                    ChangelogBannerAction::None => {}
+                                }
+                                ui.add_space(6.0);
+                            }
 
-                        let save_btn = egui::Button::new(
-                            RichText::new("Salvar").size(12.5).strong().color(TEXT),
-                        )
-                        .fill(RAISED)
-                        .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.65)))
-                        .corner_radius(6.0)
-                        .min_size(Vec2::new(82.0, 30.0));
-                        if ui
-                            .add(save_btn)
-                            .on_hover_text("Salva as alterações e mantém esta janela aberta")
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            action_save = true;
-                        }
+                            let content_h = ui.available_height();
+                            let inner_w = (right_w - 22.0).max(140.0);
+                            let inner_h = (content_h - 22.0).max(100.0);
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(17, 25, 34))
+                                .stroke(Stroke::new(1.0, BORDER))
+                                .corner_radius(CornerRadius::same(7))
+                                .inner_margin(egui::Margin::same(10))
+                                .show(ui, |ui| {
+                                    ui.set_width(inner_w);
+                                    ui.set_min_height(inner_h);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt(("settings-tab-scroll", self.ui.settings_tab))
+                                        .max_height(inner_h)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| match self.ui.settings_tab {
+                                            SettingsTab::General => {
+                                                self.settings_tab_general(
+                                                    ui,
+                                                    &mut draft,
+                                                    &mut pick_jdk_folder,
+                                                );
+                                            }
+                                            SettingsTab::Editor => {
+                                                settings_tab_editor(ui, &mut draft);
+                                            }
+                                            SettingsTab::Themes => {
+                                                settings_tab_themes(ui, &mut draft);
+                                            }
+                                            SettingsTab::Shortcuts => {
+                                                self.settings_tab_shortcuts(ui, &mut draft);
+                                            }
+                                        });
+                                });
+                        },
+                    );
+                },
+            );
 
-                        let cancel_btn = egui::Button::new(
-                            RichText::new("Cancelar").size(12.0).color(SECONDARY),
-                        )
-                        .fill(SURFACE)
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(6.0)
-                        .min_size(Vec2::new(82.0, 30.0));
-                        if ui
-                            .add(cancel_btn)
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            action_cancel = true;
-                        }
-                    });
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(4.0);
+
+            // Rodapé com status e botões "Salvar" e "Salvar e aplicar"
+            ui.horizontal(|ui| {
+                if is_dirty {
+                    label(ui, "● Alterações não salvas", WARNING, 11.5);
+                } else if saved_recently {
+                    label(ui, "✓ Configurações salvas", SUCCESS, 11.5);
+                } else {
+                    label(ui, format!("Versão {APP_VERSION}"), MUTED, 11.0);
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let apply_btn = egui::Button::new(
+                        RichText::new("Salvar e aplicar")
+                            .size(12.0)
+                            .strong()
+                            .color(CANVAS),
+                    )
+                    .fill(ACCENT)
+                    .stroke(Stroke::new(1.0, ACCENT))
+                    .corner_radius(6.0)
+                    .min_size(Vec2::new(114.0, 26.0));
+                    if ui
+                        .add(apply_btn)
+                        .on_hover_text("Salva as alterações e fecha as Configurações")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        action_save_and_apply = true;
+                    }
+
+                    let save_btn = egui::Button::new(
+                        RichText::new("Salvar").size(12.0).strong().color(TEXT),
+                    )
+                    .fill(RAISED)
+                    .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.65)))
+                    .corner_radius(6.0)
+                    .min_size(Vec2::new(76.0, 26.0));
+                    if ui
+                        .add(save_btn)
+                        .on_hover_text("Salva as alterações e mantém esta janela aberta")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        action_save = true;
+                    }
+
+                    let cancel_btn = egui::Button::new(
+                        RichText::new("Cancelar").size(11.5).color(SECONDARY),
+                    )
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(6.0)
+                    .min_size(Vec2::new(76.0, 26.0));
+                    if ui
+                        .add(cancel_btn)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        action_cancel = true;
+                    }
                 });
             });
+        });
+
+        if toggle_maximize {
+            self.ui.settings_maximized = !self.ui.settings_maximized;
+        }
 
         if pick_jdk_folder
             && let Some(folder) = rfd::FileDialog::new()
@@ -399,6 +710,8 @@ impl BlackHoleApp {
 
         if open_changelog {
             self.open_changelog_modal();
+        } else if dismiss_changelog {
+            self.dismiss_changelog_banner();
         }
 
         if action_save_and_apply {
@@ -526,15 +839,15 @@ impl BlackHoleApp {
             11.0,
         );
 
-        ui.add_space(14.0);
+        ui.add_space(8.0);
         ui.separator();
-        ui.add_space(10.0);
-        label(ui, "PAINÉIS E BUSCA RÁPIDA", MUTED, 11.0);
         ui.add_space(6.0);
+        label(ui, "PAINÉIS E BUSCA RÁPIDA", MUTED, 11.0);
+        ui.add_space(4.0);
         ui.checkbox(&mut draft.explorer_open, "Mostrar painel do Explorador");
         ui.checkbox(&mut draft.console_open, "Mostrar painel de Console");
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
             ui.label("Escopo padrão da busca:");
             for mode in SearchScopeMode::ALL {
                 let selected = draft.search_scope_mode == mode;
@@ -561,11 +874,11 @@ impl BlackHoleApp {
             }
         });
 
-        ui.add_space(14.0);
+        ui.add_space(8.0);
         ui.separator();
-        ui.add_space(10.0);
-        section_header_with_tag(ui, "COMPORTAMENTO DA IDE", "Preferências extras");
         ui.add_space(6.0);
+        section_header_with_tag(ui, "COMPORTAMENTO DA IDE", "Preferências extras");
+        ui.add_space(4.0);
         ui.checkbox(
             &mut draft.preferences.restore_last_workspace,
             "Restaurar último workspace automaticamente ao iniciar",
@@ -609,22 +922,22 @@ impl BlackHoleApp {
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         ui.add(
             TextEdit::singleline(&mut self.ui.shortcut_filter)
                 .hint_text("Filtrar ação ou atalho (ex: salvar, executar, F11, Ctrl+S)…")
                 .desired_width(f32::INFINITY),
         );
-        ui.add_space(8.0);
+        ui.add_space(6.0);
 
         if let Some(recording_action) = self.ui.recording_shortcut {
             egui::Frame::new()
                 .fill(Color32::from_rgb(24, 52, 66))
                 .stroke(Stroke::new(1.0, ACCENT))
                 .corner_radius(6)
-                .inner_margin(egui::Margin::symmetric(10, 7))
+                .inner_margin(egui::Margin::symmetric(9, 6))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         label(
                             ui,
                             format!(
@@ -636,7 +949,7 @@ impl BlackHoleApp {
                         );
                     });
                 });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
         }
 
         let needle = self.ui.shortcut_filter.trim().to_ascii_lowercase();
@@ -671,15 +984,17 @@ impl BlackHoleApp {
                         BORDER
                     },
                 ))
-                .corner_radius(7)
-                .inner_margin(egui::Margin::symmetric(10, 8))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(9, 6))
                 .show(ui, |ui| {
+                    let row_w = ui.available_width();
+                    let reserve_w = if is_default { 114.0 } else { 184.0 };
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_max_width(330.0);
+                            ui.set_max_width((row_w - reserve_w).max(120.0));
                             ui.label(
                                 RichText::new(action.title())
-                                    .size(13.0)
+                                    .size(12.5)
                                     .strong()
                                     .color(TEXT),
                             );
@@ -706,7 +1021,7 @@ impl BlackHoleApp {
                             let key_btn = egui::Button::new(
                                 RichText::new(pill_text)
                                     .monospace()
-                                    .size(12.0)
+                                    .size(11.5)
                                     .strong()
                                     .color(if is_recording { CANVAS } else { ACCENT }),
                             )
@@ -723,8 +1038,8 @@ impl BlackHoleApp {
                                     ACCENT.gamma_multiply(0.55)
                                 },
                             ))
-                            .corner_radius(6.0)
-                            .min_size(Vec2::new(112.0, 26.0));
+                            .corner_radius(5.0)
+                            .min_size(Vec2::new(98.0, 24.0));
                             if ui
                                 .add(key_btn)
                                 .on_hover_text("Clique para alterar este atalho")
@@ -744,7 +1059,7 @@ impl BlackHoleApp {
                                         .fill(RAISED)
                                         .stroke(Stroke::new(1.0, BORDER))
                                         .corner_radius(5.0)
-                                        .min_size(Vec2::new(66.0, 26.0)),
+                                        .min_size(Vec2::new(62.0, 24.0)),
                                     )
                                     .on_hover_text(format!(
                                         "Voltar para {}",
@@ -761,7 +1076,7 @@ impl BlackHoleApp {
                         });
                     });
                 });
-            ui.add_space(5.0);
+            ui.add_space(3.0);
         }
     }
 
@@ -770,8 +1085,9 @@ impl BlackHoleApp {
             return;
         }
         let mut close_modal = false;
+        let modal_w = (ctx.content_rect().width() - 40.0).clamp(360.0, 560.0);
         egui::Modal::new(egui::Id::unique("changelog-modal")).show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(modal_w);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.heading("Changelog — Black Hole IDE");
@@ -783,23 +1099,35 @@ impl BlackHoleApp {
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (x_rect, x_resp) =
+                        ui.allocate_exact_size(Vec2::new(24.0, 24.0), Sense::click());
+                    let x_resp = x_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Fechar (Esc)");
+                    draw_header_icon_button(ui.painter(), x_rect, &x_resp, true, |p, r, fg| {
+                        icons::draw(p, r.shrink(4.0), Icon::Close, fg);
+                    });
+                    if x_resp.clicked() {
+                        close_modal = true;
+                    }
+
                     egui::Frame::new()
                         .fill(Color32::from_rgb(24, 58, 52))
                         .stroke(Stroke::new(1.0, SUCCESS.gamma_multiply(0.7)))
                         .corner_radius(6)
-                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
                             label(ui, format!("v{APP_VERSION}"), SUCCESS, 11.5);
                         });
                 });
             });
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             ui.separator();
-            ui.add_space(8.0);
+            ui.add_space(6.0);
 
             egui::ScrollArea::vertical()
                 .id_salt("changelog-scroll")
-                .max_height(360.0)
+                .max_height((ctx.content_rect().height() - 180.0).clamp(220.0, 420.0))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for (idx, release) in CHANGELOG_RELEASES.iter().enumerate() {
@@ -818,11 +1146,11 @@ impl BlackHoleApp {
                                     BORDER
                                 },
                             ))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::same(12))
+                            .corner_radius(7)
+                            .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     egui::Frame::new()
                                         .fill(if is_current {
                                             ACCENT.gamma_multiply(0.2)
@@ -854,7 +1182,7 @@ impl BlackHoleApp {
                                     }
                                     ui.label(
                                         RichText::new(release.title)
-                                            .size(13.5)
+                                            .size(13.0)
                                             .strong()
                                             .color(TEXT),
                                     );
@@ -865,9 +1193,9 @@ impl BlackHoleApp {
                                 ui.add_space(4.0);
                                 label(ui, release.summary, SECONDARY, 12.0);
                                 for section in release.sections {
-                                    ui.add_space(8.0);
+                                    ui.add_space(6.0);
                                     label(ui, section.title.to_uppercase(), ACCENT, 10.5);
-                                    ui.add_space(3.0);
+                                    ui.add_space(2.0);
                                     for item in section.items {
                                         ui.horizontal_top(|ui| {
                                             label(ui, "•", ACCENT, 12.0);
@@ -877,22 +1205,22 @@ impl BlackHoleApp {
                                 }
                             });
                         if idx + 1 < CHANGELOG_RELEASES.len() {
-                            ui.add_space(8.0);
+                            ui.add_space(6.0);
                         }
                     }
                 });
 
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Fechar").size(12.5).strong().color(CANVAS),
+                                RichText::new("Fechar").size(12.0).strong().color(CANVAS),
                             )
                             .fill(ACCENT)
                             .corner_radius(6.0)
-                            .min_size(Vec2::new(96.0, 28.0)),
+                            .min_size(Vec2::new(88.0, 26.0)),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
@@ -912,45 +1240,59 @@ impl BlackHoleApp {
     }
 }
 
-fn draw_changelog_banner(ui: &mut egui::Ui, width: f32, unseen: bool) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChangelogBannerAction {
+    None,
+    OpenChangelog,
+    Dismiss,
+}
+
+fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction {
     let latest = latest_release();
-    let banner_h = 68.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, banner_h), Sense::click());
-    let resp = resp
+    let banner_h = 54.0;
+    let (rect, banner_resp) = ui.allocate_exact_size(Vec2::new(width, banner_h), Sense::click());
+
+    let close_rect = Rect::from_min_size(
+        Pos2::new(rect.right() - 26.0, rect.top() + 7.0),
+        Vec2::new(18.0, 18.0),
+    );
+    let close_resp = ui
+        .interact(
+            close_rect,
+            ui.scope_id().with("changelog-banner-dismiss"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Dispensar aviso desta versão");
+
+    let banner_hovered = banner_resp.hovered() && !close_resp.hovered();
+    let banner_resp = banner_resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Clique para abrir o Changelog completo desta versão");
 
-    let fill = if resp.hovered() {
+    let fill = if banner_hovered {
         Color32::from_rgb(24, 62, 54)
-    } else if unseen {
+    } else {
         Color32::from_rgb(18, 50, 44)
-    } else {
-        Color32::from_rgb(18, 42, 39)
     };
-    let stroke_color = if resp.hovered() {
+    let stroke_color = if banner_hovered {
         SUCCESS
-    } else if unseen {
-        SUCCESS.gamma_multiply(0.75)
     } else {
-        SUCCESS.gamma_multiply(0.42)
+        SUCCESS.gamma_multiply(0.75)
     };
 
     ui.painter().rect(
         rect,
-        CornerRadius::same(8),
+        CornerRadius::same(7),
         fill,
         Stroke::new(1.0, stroke_color),
         egui::StrokeKind::Inside,
     );
 
-    let badge_text = if unseen {
-        format!("NOVA VERSÃO · v{}", latest.version)
-    } else {
-        format!("VERSÃO ATUAL · v{}", latest.version)
-    };
+    let badge_text = format!("NOVA VERSÃO · v{}", latest.version);
     let badge_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + 14.0, rect.top() + 11.0),
-        Vec2::new(142.0, 18.0),
+        Pos2::new(rect.left() + 10.0, rect.top() + 7.0),
+        Vec2::new(136.0, 17.0),
     );
     ui.painter().rect(
         badge_rect,
@@ -967,25 +1309,58 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32, unseen: bool) -> bool {
         SUCCESS,
     );
 
-    ui.painter().text(
-        Pos2::new(badge_rect.right() + 10.0, badge_rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        latest.title,
-        FontId::proportional(13.0),
+    let title_x = badge_rect.right() + 8.0;
+    let title_max_w = (close_rect.left() - title_x - 8.0).max(40.0);
+    let mut title_job = egui::text::LayoutJob::single_section(
+        latest.title.to_owned(),
+        egui::TextFormat {
+            font_id: FontId::proportional(12.5),
+            color: TEXT,
+            ..Default::default()
+        },
+    );
+    title_job.wrap = egui::text::TextWrapping {
+        max_width: title_max_w,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let title_galley = ui.fonts_mut(|f| f.layout_job(title_job));
+    ui.painter().galley(
+        Pos2::new(title_x, badge_rect.center().y - title_galley.size().y * 0.5),
+        title_galley,
         TEXT,
     );
 
-    ui.painter().text(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 18.0),
-        egui::Align2::LEFT_CENTER,
-        latest.banner_teaser,
-        FontId::proportional(11.5),
-        SECONDARY,
+    // Botão "X" para dispensar o aviso
+    ui.painter().rect(
+        close_rect,
+        CornerRadius::same(4),
+        if close_resp.hovered() {
+            Color32::from_rgb(38, 86, 75)
+        } else {
+            Color32::from_rgb(20, 60, 52)
+        },
+        Stroke::new(
+            1.0,
+            if close_resp.hovered() {
+                SUCCESS
+            } else {
+                SUCCESS.gamma_multiply(0.45)
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    icons::draw(
+        ui.painter(),
+        close_rect.shrink(3.5),
+        Icon::Close,
+        if close_resp.hovered() { TEXT } else { SUCCESS },
     );
 
     let cta_rect = Rect::from_min_size(
-        Pos2::new(rect.right() - 134.0, rect.bottom() - 32.0),
-        Vec2::new(120.0, 22.0),
+        Pos2::new(rect.right() - 118.0, rect.bottom() - 24.0),
+        Vec2::new(108.0, 19.0),
     );
     ui.painter().rect(
         cta_rect,
@@ -998,28 +1373,57 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32, unseen: bool) -> bool {
         cta_rect.center(),
         egui::Align2::CENTER_CENTER,
         "Ver changelog →",
-        FontId::proportional(11.0),
+        FontId::proportional(10.5),
         SUCCESS,
     );
 
-    resp.clicked()
+    let teaser_x = rect.left() + 10.0;
+    let teaser_max_w = (cta_rect.left() - teaser_x - 8.0).max(40.0);
+    let mut teaser_job = egui::text::LayoutJob::single_section(
+        latest.banner_teaser.to_owned(),
+        egui::TextFormat {
+            font_id: FontId::proportional(11.0),
+            color: SECONDARY,
+            ..Default::default()
+        },
+    );
+    teaser_job.wrap = egui::text::TextWrapping {
+        max_width: teaser_max_w,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let teaser_galley = ui.fonts_mut(|f| f.layout_job(teaser_job));
+    ui.painter().galley(
+        Pos2::new(teaser_x, cta_rect.center().y - teaser_galley.size().y * 0.5),
+        teaser_galley,
+        SECONDARY,
+    );
+
+    if close_resp.clicked() {
+        ChangelogBannerAction::Dismiss
+    } else if banner_resp.clicked() {
+        ChangelogBannerAction::OpenChangelog
+    } else {
+        ChangelogBannerAction::None
+    }
 }
 
 fn settings_tab_editor(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
     label(ui, "TIPOGRAFIA E LEITURA", MUTED, 11.0);
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Tamanho do código:");
         ui.add(egui::Slider::new(&mut draft.font_size, 12.0..=22.0).suffix(" px"));
     });
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 
     // Prévia ao vivo do tamanho da fonte
     egui::Frame::new()
         .fill(EDITOR)
         .stroke(Stroke::new(1.0, BORDER))
         .corner_radius(6)
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
@@ -1029,17 +1433,17 @@ fn settings_tab_editor(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
             );
         });
 
-    ui.add_space(14.0);
+    ui.add_space(8.0);
     ui.separator();
-    ui.add_space(10.0);
+    ui.add_space(6.0);
     section_header_with_tag(
         ui,
         "FORMATAÇÃO E COMPORTAMENTO DO EDITOR",
         "Preferências extras",
     );
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Tamanho da tabulação:");
         for size in [2_u8, 4, 8] {
             let selected = draft.preferences.tab_size == size;
@@ -1064,7 +1468,7 @@ fn settings_tab_editor(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
             }
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(3.0);
     ui.checkbox(
         &mut draft.preferences.insert_spaces,
         "Inserir espaços em vez de caractere Tab",
@@ -1097,14 +1501,14 @@ fn settings_tab_editor(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
 
 fn settings_tab_themes(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
     label(ui, "SELEÇÃO DE TEMA", MUTED, 11.0);
-    ui.add_space(4.0);
+    ui.add_space(3.0);
     label(
         ui,
         "Atualmente a IDE conta com o tema Obsidian / Glacier. Novos temas serão liberados em futuras atualizações.",
         SECONDARY,
-        12.0,
+        11.5,
     );
-    ui.add_space(10.0);
+    ui.add_space(6.0);
 
     for spec in THEME_CATALOG {
         let is_selected = spec.id == Some(draft.preferences.theme_id);
@@ -1113,14 +1517,14 @@ fn settings_tab_themes(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
         {
             draft.preferences.theme_id = id;
         }
-        ui.add_space(8.0);
+        ui.add_space(6.0);
     }
 
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     ui.separator();
-    ui.add_space(10.0);
-    section_header_with_tag(ui, "AJUSTES VISUAIS DA INTERFACE", "Preferências extras");
     ui.add_space(6.0);
+    section_header_with_tag(ui, "AJUSTES VISUAIS DA INTERFACE", "Preferências extras");
+    ui.add_space(4.0);
     ui.checkbox(
         &mut draft.preferences.glass_popups,
         "Efeito translúcido (glassmorphism) em menus e pop-ups",
@@ -1129,8 +1533,8 @@ fn settings_tab_themes(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
         &mut draft.preferences.accent_glow,
         "Realce ciano nos botões e bordas em foco",
     );
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.add_space(3.0);
+    ui.horizontal_wrapped(|ui| {
         ui.label("Densidade da interface:");
         for density in UiDensity::ALL {
             let selected = draft.preferences.ui_density == density;
@@ -1169,24 +1573,27 @@ fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bo
             if selected { 1.5 } else { 1.0 },
             if selected { ACCENT } else { BORDER },
         ))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::same(10));
+        .corner_radius(7)
+        .inner_margin(egui::Margin::same(8));
 
     let resp = card_frame
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            let avail_w = ui.available_width();
+            ui.set_width(avail_w);
             ui.horizontal(|ui| {
-                // Miniatura visual do tema
-                let preview_size = Vec2::new(166.0, 92.0);
-                let (preview_rect, _) = ui.allocate_exact_size(preview_size, Sense::hover());
+                // Miniatura visual responsiva do tema
+                let preview_w = (avail_w * 0.33).clamp(108.0, 158.0);
+                let preview_h = (preview_w * 0.56).round();
+                let (preview_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(preview_w, preview_h), Sense::hover());
                 paint_theme_mini_preview(ui.painter(), preview_rect, spec);
 
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(spec.name)
-                                .size(14.0)
+                                .size(13.5)
                                 .strong()
                                 .color(if spec.available { TEXT } else { SECONDARY }),
                         );
@@ -1212,9 +1619,9 @@ fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bo
                     });
                     ui.add_space(2.0);
                     label(ui, spec.subtitle, SECONDARY, 11.5);
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
                     // Paleta de cores do tema
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         label(ui, "Paleta:", MUTED, 11.0);
                         for color in [
                             spec.canvas,
@@ -1226,7 +1633,7 @@ fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bo
                             spec.error,
                         ] {
                             let (sw_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
                             ui.painter().rect(
                                 sw_rect,
                                 CornerRadius::same(4),
@@ -1263,8 +1670,12 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
         egui::StrokeKind::Inside,
     );
 
+    let scale_x = (rect.width() / 166.0).clamp(0.65, 1.0);
+    let scale_y = (rect.height() / 92.0).clamp(0.65, 1.0);
+
     // Barra superior mini
-    let top_rect = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 14.0));
+    let top_h = (14.0 * scale_y).round();
+    let top_rect = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + top_h));
     painter.rect_filled(
         top_rect,
         CornerRadius {
@@ -1281,27 +1692,29 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
     {
         painter.circle_filled(
             Pos2::new(
-                top_rect.left() + 10.0 + idx as f32 * 8.0,
+                top_rect.left() + 8.0 * scale_x + idx as f32 * 7.5 * scale_x,
                 top_rect.center().y,
             ),
-            2.3,
+            2.1 * scale_x,
             dot_color,
         );
     }
     // Pill executar na barra
     painter.rect_filled(
         Rect::from_min_size(
-            Pos2::new(top_rect.right() - 28.0, top_rect.top() + 3.0),
-            Vec2::new(22.0, 8.0),
+            Pos2::new(top_rect.right() - 25.0 * scale_x, top_rect.top() + 3.0),
+            Vec2::new(20.0 * scale_x, (top_h - 6.0).max(5.0)),
         ),
         CornerRadius::same(2),
         spec.accent,
     );
 
     // Sidebar esquerda mini
+    let status_h = (10.0 * scale_y).round();
+    let side_w = (38.0 * scale_x).round();
     let side_rect = Rect::from_min_max(
         Pos2::new(rect.left(), top_rect.bottom()),
-        Pos2::new(rect.left() + 38.0, rect.bottom() - 10.0),
+        Pos2::new(rect.left() + side_w, rect.bottom() - status_h),
     );
     painter.rect_filled(
         side_rect,
@@ -1309,10 +1722,13 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
         spec.surface.gamma_multiply(0.85),
     );
     for row in 0..4 {
-        let y = side_rect.top() + 9.0 + row as f32 * 11.0;
-        let w = if row == 1 { 22.0 } else { 16.0 };
+        let y = side_rect.top() + (8.0 + row as f32 * 10.5) * scale_y;
+        let w = (if row == 1 { 22.0 } else { 16.0 }) * scale_x;
         painter.rect_filled(
-            Rect::from_min_size(Pos2::new(side_rect.left() + 7.0, y), Vec2::new(w, 4.0)),
+            Rect::from_min_size(
+                Pos2::new(side_rect.left() + 6.0 * scale_x, y),
+                Vec2::new(w, 3.8),
+            ),
             CornerRadius::same(2),
             if row == 1 {
                 spec.accent
@@ -1325,7 +1741,7 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
     // Editor mini
     let ed_rect = Rect::from_min_max(
         Pos2::new(side_rect.right() + 1.0, top_rect.bottom()),
-        Pos2::new(rect.right(), rect.bottom() - 10.0),
+        Pos2::new(rect.right(), rect.bottom() - status_h),
     );
     painter.rect_filled(ed_rect, CornerRadius::ZERO, spec.editor);
 
@@ -1345,19 +1761,23 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
         (58.0, &[(14.0, spec.text)]),
     ];
     for (dy, segments) in code_lines {
-        let mut x = ed_rect.left() + 10.0;
+        let mut x = ed_rect.left() + 8.0 * scale_x;
         for (w, color) in segments {
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(x, ed_rect.top() + dy), Vec2::new(*w, 4.5)),
+                Rect::from_min_size(
+                    Pos2::new(x, ed_rect.top() + dy * scale_y),
+                    Vec2::new(*w * scale_x, 4.0 * scale_y),
+                ),
                 CornerRadius::same(2),
                 *color,
             );
-            x += *w + 5.0;
+            x += (*w + 4.5) * scale_x;
         }
     }
 
     // Barra de status mini
-    let status_rect = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 10.0), rect.max);
+    let status_rect =
+        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - status_h), rect.max);
     painter.rect_filled(
         status_rect,
         CornerRadius {
@@ -1371,7 +1791,7 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
 }
 
 fn section_header_with_tag(ui: &mut egui::Ui, title: &str, tag: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         label(ui, title, MUTED, 11.0);
         egui::Frame::new()
             .fill(RAISED)
@@ -1382,4 +1802,103 @@ fn section_header_with_tag(ui: &mut egui::Ui, title: &str, tag: &str) {
                 label(ui, tag, SECONDARY, 10.0);
             });
     });
+}
+
+fn draw_header_icon_button(
+    painter: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    is_close: bool,
+    draw_icon: impl FnOnce(&egui::Painter, Rect, Color32),
+) {
+    let hovered = resp.hovered();
+    let fill = if hovered {
+        if is_close {
+            Color32::from_rgb(82, 34, 44)
+        } else {
+            RAISED
+        }
+    } else {
+        Color32::TRANSPARENT
+    };
+    let stroke = if hovered {
+        Stroke::new(
+            1.0,
+            if is_close {
+                Color32::from_rgb(200, 92, 110)
+            } else {
+                ACCENT.gamma_multiply(0.55)
+            },
+        )
+    } else {
+        Stroke::NONE
+    };
+    painter.rect(
+        rect,
+        CornerRadius::same(4),
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    let fg = if hovered { TEXT } else { SECONDARY };
+    draw_icon(painter, rect, fg);
+}
+
+fn draw_window_maximize_icon(painter: &egui::Painter, rect: Rect, maximized: bool, color: Color32) {
+    let stroke = Stroke::new(1.25, color);
+    let c = rect.center();
+    if maximized {
+        // Ícone de restaurar (dois quadrados sobrepostos)
+        let front = Rect::from_min_size(Pos2::new(c.x - 4.5, c.y - 2.5), Vec2::new(7.0, 7.0));
+        let back_top = Pos2::new(c.x - 2.0, c.y - 4.5);
+        let back_rt = Pos2::new(c.x + 4.5, c.y - 4.5);
+        let back_rb = Pos2::new(c.x + 4.5, c.y + 2.0);
+        painter.add(egui::Shape::line(
+            vec![
+                Pos2::new(back_top.x, front.top()),
+                back_top,
+                back_rt,
+                back_rb,
+                Pos2::new(front.right(), back_rb.y),
+            ],
+            stroke,
+        ));
+        painter.rect_stroke(
+            front,
+            CornerRadius::same(1),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        // Ícone de maximizar (quadrado único)
+        let box_rect = Rect::from_center_size(c, Vec2::splat(9.0));
+        painter.rect_stroke(
+            box_rect,
+            CornerRadius::same(1),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        painter.hline(
+            box_rect.left()..=box_rect.right(),
+            box_rect.top() + 1.5,
+            Stroke::new(1.8, color),
+        );
+    }
+}
+
+fn draw_double_chevron(painter: &egui::Painter, rect: Rect, left: bool, color: Color32) {
+    let stroke = Stroke::new(1.3, color);
+    let c = rect.center();
+    let dir = if left { -1.0 } else { 1.0 };
+    for offset in [-2.5_f32, 2.0] {
+        let cx = c.x + offset;
+        painter.add(egui::Shape::line(
+            vec![
+                Pos2::new(cx - dir * 2.2, c.y - 3.2),
+                Pos2::new(cx + dir * 1.4, c.y),
+                Pos2::new(cx - dir * 2.2, c.y + 3.2),
+            ],
+            stroke,
+        ));
+    }
 }

@@ -3529,8 +3529,29 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     out_cl.textures_delta.clear();
     let cl_texts = collect_texts(&out_cl.shapes);
     assert!(cl_texts.iter().any(|t| t.contains("Changelog")));
+    assert!(cl_texts.iter().any(|t| t.contains("0.6.10")));
     assert!(cl_texts.iter().any(|t| t.contains("0.6.9")));
     app.ui.changelog_open = false;
+
+    // Após ver o changelog, o banner some da janela de Configurações e fica apenas o card de versão
+    let mut after_cl = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    after_cl.textures_delta.clear();
+    let after_texts = collect_texts(&after_cl.shapes);
+    assert!(
+        !after_texts
+            .iter()
+            .any(|t| t.contains("NOVA VERSÃO") || t.contains("VERSÃO ATUAL")),
+        "banner de changelog deve sumir após abrir o changelog: {after_texts:?}"
+    );
+    assert!(
+        after_texts
+            .iter()
+            .any(|t| t.contains("Black Hole IDE v0.6.10")),
+        "card da versão deve permanecer na barra lateral: {after_texts:?}"
+    );
 
     // 4. Alteração no draft + "Salvar" mantém janela aberta e persiste; "Cancelar" descarta
     {
@@ -3603,4 +3624,121 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     });
     out_key.textures_delta.clear();
     assert_eq!(reopened.ui.explorer_open, !was_explorer_open);
+}
+
+#[test]
+fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
+    let store = temp_workspace_store("settings-0610-controls");
+    let mut app = new_headless_app_with_store(store.clone());
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        ..Default::default()
+    };
+
+    let collect_texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> {
+        let mut texts = Vec::new();
+        for clipped in shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                texts.push(t.galley.text().to_owned());
+            }
+        }
+        texts
+    };
+
+    // 1. Aviso aparece na nova versão e desaparece ao dispensar pelo "X" sem sujar o rascunho
+    app.open_settings();
+    assert!(app.has_unseen_changelog());
+    let mut warm = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    warm.textures_delta.clear();
+    let mut first = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    first.textures_delta.clear();
+    assert!(
+        collect_texts(&first.shapes)
+            .iter()
+            .any(|t| t.contains("NOVA VERSÃO"))
+    );
+
+    app.dismiss_changelog_banner();
+    assert!(!app.has_unseen_changelog());
+    let mut after_dismiss = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    after_dismiss.textures_delta.clear();
+    let dismissed_texts = collect_texts(&after_dismiss.shapes);
+    assert!(
+        !dismissed_texts
+            .iter()
+            .any(|t| t.contains("NOVA VERSÃO") || t.contains("Ver changelog")),
+        "aviso dispensado pelo X deve sumir da janela: {dismissed_texts:?}"
+    );
+    assert!(
+        !dismissed_texts
+            .iter()
+            .any(|t| t.contains("Alterações não salvas")),
+        "dispensar o aviso não deve marcar alterações não salvas"
+    );
+
+    // Persistência: reabrir a IDE mantém o aviso oculto para a mesma versão
+    let reopened = new_headless_app_with_store(store);
+    assert!(!reopened.has_unseen_changelog());
+
+    // 2. Retrair e expandir categorias
+    app.ui.settings_sidebar_collapsed = true;
+    let mut collapsed_out = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    collapsed_out.textures_delta.clear();
+    let collapsed_texts = collect_texts(&collapsed_out.shapes);
+    assert!(
+        !collapsed_texts.iter().any(|t| t == "CATEGORIAS"),
+        "com categorias retraídas, título 'CATEGORIAS' deve ocultar-se: {collapsed_texts:?}"
+    );
+    assert!(collapsed_texts.iter().any(|t| t == "0.6.10"));
+
+    app.ui.settings_sidebar_collapsed = false;
+    let mut expanded_out = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    expanded_out.textures_delta.clear();
+    let expanded_texts = collect_texts(&expanded_out.shapes);
+    assert!(expanded_texts.iter().any(|t| t == "CATEGORIAS"));
+    assert!(expanded_texts.iter().any(|t| t == "Atalhos"));
+
+    // 3. Maximizar e restaurar a janela de Configurações
+    app.ui.settings_maximized = true;
+    let mut max_out = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    max_out.textures_delta.clear();
+    let max_rect = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("settings-window-max")))
+        .expect("janela maximizada deve registrar area_rect");
+    assert!(max_rect.width() > 1200.0 && max_rect.height() > 750.0);
+
+    app.ui.settings_maximized = false;
+    let mut norm_out = ctx.run_ui(raw, |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    norm_out.textures_delta.clear();
+    let norm_rect = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("settings-window")))
+        .expect("janela normal deve registrar area_rect");
+    assert!(norm_rect.width() < 900.0 && norm_rect.height() < 600.0);
 }
