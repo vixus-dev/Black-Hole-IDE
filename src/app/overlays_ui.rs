@@ -679,7 +679,9 @@ impl BlackHoleApp {
                                                             egui::CursorIcon::PointingHand,
                                                         )
                                                         .on_hover_text(
-                                                            proj_path.display().to_string(),
+                                                            crate::documents::clean_display_path(
+                                                                proj_path,
+                                                            ),
                                                         );
                                                     let row_fill = if checked {
                                                         preview_accent.gamma_multiply(0.14)
@@ -787,7 +789,9 @@ impl BlackHoleApp {
 
                                                     let mut path_job =
                                                         egui::text::LayoutJob::single_section(
-                                                            proj_path.display().to_string(),
+                                                            crate::documents::clean_display_path(
+                                                                proj_path,
+                                                            ),
                                                             egui::TextFormat {
                                                                 font_id: FontId::proportional(10.0),
                                                                 color: MUTED,
@@ -1243,13 +1247,20 @@ impl BlackHoleApp {
 
     pub(super) fn error_modal_ui(&mut self, ctx: &egui::Context) {
         if let Some(message) = self.ui.error.clone() {
+            let has_editable_doc = self
+                .editor
+                .active_index()
+                .and_then(|i| self.editor.documents.get(i))
+                .is_some_and(|d| d.is_text());
             egui::Modal::new(egui::Id::unique("error-modal")).show(ctx, |ui| {
                 ui.set_width(470.);
                 ui.heading("Não foi possível concluir");
                 ui.add_space(8.);
                 ui.label(RichText::new(message).color(ERROR));
-                ui.add_space(8.);
-                ui.label("Seu texto continua preservado no editor.");
+                if has_editable_doc {
+                    ui.add_space(8.);
+                    ui.label("Seu texto continua preservado no editor.");
+                }
                 ui.add_space(12.);
                 if ui.button("Entendi").clicked() {
                     self.ui.error = None;

@@ -1,8 +1,8 @@
 use super::super::state::{ExplorerSelection, MissingProjectEntry};
 use crate::{
     documents::{
-        Document, FileNode, normalized_key_is_same_or_descendant, normalized_path_key,
-        same_file_path,
+        Document, FileNode, clean_display_path, format_relative_under_root,
+        normalized_key_is_same_or_descendant, normalized_path_key, same_file_path,
     },
     icons::Icon,
     theme::{ACCENT, SECONDARY, TEXT, WARNING},
@@ -36,7 +36,7 @@ pub(in crate::app) struct ExplorerNode {
     pub(in crate::app) is_java_file: bool,
     pub(in crate::app) disk_path: Option<PathBuf>,
     pub(super) normalized_path_key: Option<String>,
-    pub(super) hover: Option<String>,
+    pub(in crate::app) hover: Option<String>,
     pub(super) action: Option<ExplorerAction>,
     pub(in crate::app) children: Vec<ExplorerNode>,
     pub(super) truncated: bool,
@@ -283,12 +283,28 @@ pub(in crate::app) fn build_disk_tree(
     depth: usize,
     under_java_source_root: bool,
 ) -> ExplorerNode {
+    let root_info = (node.path.as_path(), node.name.as_str());
+    build_disk_tree_inner(node, depth, under_java_source_root, Some(root_info))
+}
+
+fn build_disk_tree_inner(
+    node: &FileNode,
+    depth: usize,
+    under_java_source_root: bool,
+    root_info: Option<(&Path, &str)>,
+) -> ExplorerNode {
+    let hover = Some(match root_info {
+        Some((root_path, root_name)) => {
+            format_relative_under_root(root_path, root_name, &node.path)
+        }
+        None => clean_display_path(&node.path),
+    });
     if node.is_dir {
         let child_under_java_root = under_java_source_root || is_java_source_root_path(&node.path);
         let mut children: Vec<ExplorerNode> = node
             .children
             .iter()
-            .map(|child| build_disk_tree(child, depth + 1, child_under_java_root))
+            .map(|child| build_disk_tree_inner(child, depth + 1, child_under_java_root, root_info))
             .collect();
         let kind = classify_disk_dir(node, depth, under_java_source_root, &children);
         if kind == ExplorerNodeKind::Package
@@ -307,7 +323,7 @@ pub(in crate::app) fn build_disk_tree(
             is_java_file: false,
             disk_path: Some(node.path.clone()),
             normalized_path_key: Some(normalized_path_key(&node.path)),
-            hover: Some(node.path.display().to_string()),
+            hover,
             action: None,
             children,
             truncated: node.truncated,
@@ -325,7 +341,7 @@ pub(in crate::app) fn build_disk_tree(
             is_java_file,
             disk_path: Some(node.path.clone()),
             normalized_path_key: Some(normalized_path_key(&node.path)),
-            hover: Some(node.path.display().to_string()),
+            hover,
             action: Some(ExplorerAction::Path(node.path.clone())),
             children: Vec::new(),
             truncated: false,
@@ -344,7 +360,7 @@ pub(in crate::app) fn build_missing_project_node(entry: &MissingProjectEntry) ->
         normalized_path_key: Some(normalized_path_key(&entry.reference.path)),
         hover: Some(format!(
             "Pasta ausente ou inacessível\nCaminho salvo: {}\nMotivo: {}\nClique com o botão direito para realocar a pasta ou remover do workspace.",
-            entry.reference.path.display(),
+            clean_display_path(&entry.reference.path),
             entry.reason
         )),
         action: None,
@@ -365,7 +381,7 @@ fn build_isolated_file_node(path: &Path, name: &str) -> ExplorerNode {
         is_java_file,
         disk_path: Some(path.to_path_buf()),
         normalized_path_key: Some(normalized_path_key(path)),
-        hover: Some(path.display().to_string()),
+        hover: Some(clean_display_path(path)),
         action: Some(ExplorerAction::Path(path.to_path_buf())),
         children: Vec::new(),
         truncated: false,
@@ -376,11 +392,13 @@ fn build_disk_project_node(
     root: &FileNode,
     reference: Option<&WorkspaceProjectRef>,
 ) -> ExplorerNode {
-    let mut tree = build_disk_tree(root, 0, false);
-    if let Some(ref_entry) = reference
-        && root.is_dir
-    {
-        tree.name = ref_entry.display_name();
+    let display_name = reference
+        .filter(|_| root.is_dir)
+        .map(WorkspaceProjectRef::display_name)
+        .unwrap_or_else(|| root.name.clone());
+    let mut tree = build_disk_tree_inner(root, 0, false, Some((&root.path, &display_name)));
+    if root.is_dir {
+        tree.name = display_name;
     }
     tree
 }

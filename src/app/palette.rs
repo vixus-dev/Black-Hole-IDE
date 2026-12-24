@@ -3,8 +3,10 @@ use super::explorer::tree::{collect_paths, file_icon_for_name};
 use super::samples::sample_text;
 use crate::{
     documents::{
-        Document, FileNode, MAX_FILE_BYTES, normalized_key_is_same_or_descendant,
-        normalized_path_key as doc_normalized_path_key, same_normalized_path,
+        Document, DocumentKind, FileNode, MAX_FILE_BYTES, clean_display_path, decode_text_bytes,
+        format_project_display_path, is_image_extension, is_known_binary_extension,
+        normalized_key_is_same_or_descendant, normalized_path_key as doc_normalized_path_key,
+        same_normalized_path,
     },
     icons::{self, Icon},
     runtime::jvm_safe_path,
@@ -1029,9 +1031,33 @@ impl BlackHoleApp {
         match &file_entry.target {
             PaletteFileTarget::OpenDoc(doc_id) => {
                 if let Some(doc) = self.editor.documents.iter().find(|d| d.id == *doc_id) {
-                    let content = PreviewContent::Text {
-                        text: doc.text.clone(),
-                        language: doc.language(),
+                    let content = match &doc.kind {
+                        DocumentKind::Text => PreviewContent::Text {
+                            text: doc.text.clone(),
+                            language: doc.language(),
+                        },
+                        DocumentKind::Image {
+                            format,
+                            width,
+                            height,
+                            file_size,
+                        } => {
+                            let size_kb = (*file_size as f64 / 1024.0).max(0.1);
+                            PreviewContent::Binary {
+                                summary: format!(
+                                    "Imagem {format} ({width}×{height} px · {size_kb:.1} KiB)"
+                                ),
+                            }
+                        }
+                        DocumentKind::Binary {
+                            extension,
+                            file_size,
+                        } => {
+                            let size_kb = (*file_size as f64 / 1024.0).max(0.1);
+                            PreviewContent::Binary {
+                                summary: format!("Arquivo {extension} ({size_kb:.1} KiB)"),
+                            }
+                        }
                     };
                     push_preview_cache(
                         &mut self.ui.palette.preview_cache,
@@ -1470,54 +1496,28 @@ fn is_code_language_for_symbols(language: &str) -> bool {
     )
 }
 
-fn is_binary_extension(name: &str) -> bool {
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|v| v.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "png"
-            | "jpg"
-            | "jpeg"
-            | "gif"
-            | "bmp"
-            | "webp"
-            | "ico"
-            | "jar"
-            | "zip"
-            | "class"
-            | "exe"
-            | "dll"
-            | "so"
-            | "dylib"
-            | "pdf"
-            | "ttf"
-            | "otf"
-            | "woff"
-            | "woff2"
-            | "mp3"
-            | "wav"
-            | "ogg"
-    )
-}
-
 fn read_disk_preview(path: &Path, language: &'static str) -> PreviewContent {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let Ok(meta) = fs::metadata(path) else {
         return PreviewContent::Error("Não foi possível acessar o arquivo no disco.".to_owned());
     };
-    if is_binary_extension(&name) {
+    if is_image_extension(path) {
         let size_kb = (meta.len() as f64 / 1024.0).max(0.1);
         let dims = image::image_dimensions(path)
-            .map(|(w, h)| format!(" · {w}x{h} px"))
+            .map(|(w, h)| format!(" · {w}×{h} px"))
             .unwrap_or_default();
+        let format = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .unwrap_or_else(|| "IMG".to_owned());
         return PreviewContent::Binary {
-            summary: format!("Arquivo binário/mídia ({size_kb:.1} KiB{dims})"),
+            summary: format!("Imagem {format} ({size_kb:.1} KiB{dims})"),
+        };
+    }
+    if is_known_binary_extension(path) {
+        let size_kb = (meta.len() as f64 / 1024.0).max(0.1);
+        return PreviewContent::Binary {
+            summary: format!("Arquivo binário/mídia ({size_kb:.1} KiB)"),
         };
     }
     if meta.len() > MAX_FILE_BYTES {
@@ -1540,24 +1540,11 @@ fn read_disk_preview(path: &Path, language: &'static str) -> PreviewContent {
     {
         return PreviewContent::Error("Erro ao ler conteúdo para prévia.".to_owned());
     }
-    if bytes.contains(&0) {
-        return PreviewContent::Binary {
-            summary: "Arquivo binário — prévia textual indisponível.".to_owned(),
-        };
-    }
-    match String::from_utf8(bytes) {
-        Ok(text) => PreviewContent::Text { text, language },
-        Err(err) => {
-            let valid_up_to = err.utf8_error().valid_up_to();
-            if valid_up_to > 0 {
-                let text = String::from_utf8_lossy(&err.into_bytes()[..valid_up_to]).into_owned();
-                PreviewContent::Text { text, language }
-            } else {
-                PreviewContent::Binary {
-                    summary: "Arquivo não é UTF-8 válido.".to_owned(),
-                }
-            }
-        }
+    match decode_text_bytes(&bytes) {
+        Ok((text, _)) => PreviewContent::Text { text, language },
+        Err(()) => PreviewContent::Binary {
+            summary: "Arquivo binário — abra para visualizar informações.".to_owned(),
+        },
     }
 }
 
@@ -1647,11 +1634,7 @@ fn build_palette_index_for_scope(
         let display_path = match (scope, &doc.path) {
             (SearchScope::Project { root, .. }, Some(p)) => relative_project_path(root, p),
             (SearchScope::Global | SearchScope::Cluster { .. }, Some(p)) => {
-                if let Some(proj) = find_project_containing(projects, p) {
-                    format!("{}\\{}", proj.name, relative_project_path(&proj.path, p))
-                } else {
-                    jvm_safe_path(p).display().to_string()
-                }
+                format_project_display_path(p, projects)
             }
             (SearchScope::Global, None) => {
                 format!("orbit-demo\\{}", sample_relative_path(&doc.name))
@@ -1744,7 +1727,7 @@ fn build_palette_index_for_scope(
             let file_name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+                .unwrap_or_else(|| clean_display_path(&path));
             let rel = relative_project_path(&root.path, &path);
             let display_path = if multi_project_scope {
                 format!("{}\\{}", root.name, rel)

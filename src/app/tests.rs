@@ -3309,3 +3309,145 @@ fn explorer_never_shows_vertical_scrollbar() {
     }
     assert_no_scrollbar(&mut app, 260.0);
 }
+
+#[test]
+fn markdown_preview_media_viewer_and_clean_relative_paths_render_without_error() {
+    let proj_root = temp_project_dir("RPG_DANTES_MK5");
+    let effects_dir = proj_root.join("src/main/resources/effects");
+    fs::create_dir_all(&effects_dir).unwrap();
+
+    let png_path = effects_dir.join("armadura_quebrada.png");
+    let rgba = [
+        255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 128,
+    ];
+    image::save_buffer_with_format(
+        &png_path,
+        &rgba,
+        2,
+        2,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+
+    let md_path = proj_root.join("README.md");
+    fs::write(
+        &md_path,
+        "# RPG Dantes\n\nTexto com **negrito** e `código`.\n\n- [x] Pronto\n\n```java\nclass X {}\n```\n",
+    )
+    .unwrap();
+
+    let cp1252_path = proj_root.join("notas.txt");
+    fs::write(&cp1252_path, [b'o', b'p', 0xE7, 0xE3, b'o']).unwrap();
+
+    let mut app = BlackHoleApp::new_with_runtime(ExecutionCoordinator::new(Arc::new(|| {})));
+    app.add_project_path(&proj_root);
+    app.explorer.projects[0].name = "RPG_DANTES_MK5".to_owned();
+
+    // Opening PNG succeeds with no UTF-8 error modal
+    assert!(app.open_path(png_path.clone()));
+    assert!(app.ui.error.is_none());
+    let img_doc_id = app.editor.active;
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == img_doc_id)
+            .is_some_and(|d| d.is_image())
+    );
+
+    let ctx = egui::Context::default();
+    let collect_texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> {
+        let mut texts = Vec::new();
+        for clipped in shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                texts.push(t.galley.text().to_owned());
+            }
+        }
+        texts
+    };
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1024.0, 680.0),
+        )),
+        ..Default::default()
+    };
+    let mut out_img = ctx.run_ui(raw.clone(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+    });
+    out_img.textures_delta.clear();
+    let img_texts = collect_texts(&out_img.shapes);
+    assert!(
+        img_texts
+            .iter()
+            .any(|t| t.contains(r"RPG_DANTES_MK5\src\main\resources\effects\armadura_quebrada.png")),
+        "expected clean project-relative path in media viewer, got: {img_texts:?}"
+    );
+    assert!(
+        img_texts.iter().any(|t| t.contains("2×2 px")),
+        "expected image dimensions in media viewer toolbar, got: {img_texts:?}"
+    );
+    assert!(
+        !img_texts.iter().any(|t| t.contains(r"\\?\")),
+        "verbatim prefix must not leak in UI: {img_texts:?}"
+    );
+
+    // Opening Markdown defaults to Preview and renders cleanly in Preview, Split, and Source modes
+    assert!(app.open_path(md_path));
+    assert!(app.ui.error.is_none());
+    let md_doc_id = app.editor.active;
+    for mode in [
+        super::markdown::MarkdownViewMode::Preview,
+        super::markdown::MarkdownViewMode::Split,
+        super::markdown::MarkdownViewMode::Source,
+    ] {
+        app.editor.markdown_modes.insert(md_doc_id, mode);
+        let mut out_md = ctx.run_ui(raw.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+        });
+        out_md.textures_delta.clear();
+        let md_texts = collect_texts(&out_md.shapes);
+        assert!(
+            md_texts.iter().any(|t| t.contains("Markdown")),
+            "expected Markdown toolbar in mode {mode:?}"
+        );
+    }
+
+    // Opening Windows-1252 text file succeeds with decoded text and zero error
+    assert!(app.open_path(cp1252_path));
+    assert!(app.ui.error.is_none());
+    let txt_doc_id = app.editor.active;
+    let txt_doc = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == txt_doc_id)
+        .unwrap();
+    assert_eq!(txt_doc.text, "opção");
+    assert_eq!(txt_doc.encoding_label(), "Windows-1252");
+
+    // Explorer hover paths must be clean relative paths without verbatim prefixes
+    let sections = super::explorer::tree::build_explorer_sections(
+        &app.explorer.projects,
+        &[],
+        None,
+        &[],
+        &[],
+        false,
+    );
+    let mut stack = sections.standalone_projects;
+    let mut found_png_hover = None;
+    while let Some(node) = stack.pop() {
+        if node.name == "armadura_quebrada.png" {
+            found_png_hover = node.hover;
+            break;
+        }
+        stack.extend(node.children);
+    }
+    assert_eq!(
+        found_png_hover.as_deref(),
+        Some(r"RPG_DANTES_MK5\src\main\resources\effects\armadura_quebrada.png")
+    );
+}

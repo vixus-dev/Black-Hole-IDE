@@ -3,6 +3,8 @@ mod console;
 mod editor;
 mod execution;
 mod explorer;
+mod markdown;
+mod media;
 mod overlays_ui;
 mod palette;
 mod samples;
@@ -89,8 +91,9 @@ impl BlackHoleApp {
     }
 
     pub(super) fn failure(&mut self, message: String) {
+        let sanitized = crate::documents::sanitize_message_paths(&message, &self.explorer.projects);
         self.ui.notification = Some(("A operação não foi concluída".into(), true));
-        self.ui.error = Some(message);
+        self.ui.error = Some(sanitized);
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {

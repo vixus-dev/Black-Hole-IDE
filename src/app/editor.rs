@@ -1,5 +1,6 @@
 use super::BlackHoleApp;
 use super::explorer::tree::{expand_ancestors_for_file, file_icon_for_name};
+use super::markdown::{MarkdownViewMode, markdown_toolbar_ui, render_markdown_preview};
 use super::samples::sample_text;
 #[cfg(test)]
 use super::split::LayoutPreset;
@@ -8,7 +9,7 @@ use super::split::{
 };
 use super::state::PendingClose;
 use crate::{
-    documents::{Document, same_file_path},
+    documents::{Document, DocumentKind, format_project_display_path, same_file_path},
     icons::{self, Icon},
     theme::{
         ACCENT, BORDER, EDITOR, GLASS_POPUP_FILL, MUTED, RAISED, SECONDARY, SURFACE, TEXT, label,
@@ -120,6 +121,13 @@ impl BlackHoleApp {
         let Some(index) = self.editor.documents.iter().position(|d| d.id == id) else {
             return false;
         };
+        if !self.editor.documents[index].is_text() {
+            self.ui.notification = Some((
+                "Arquivos de mídia ou binários são somente leitura".into(),
+                false,
+            ));
+            return false;
+        }
         let result = if save_as || self.editor.documents[index].path.is_none() {
             let mut dialog = rfd::FileDialog::new()
                 .set_title("Salvar arquivo como")
@@ -1024,6 +1032,142 @@ impl BlackHoleApp {
         };
 
         let font_size = self.ui.font_size;
+        let doc_id = self.editor.documents[index].id;
+        let doc_path = self.editor.documents[index].path.clone();
+        let display_path = doc_path
+            .as_deref()
+            .map(|p| format_project_display_path(p, &self.explorer.projects))
+            .unwrap_or_else(|| self.editor.documents[index].name.clone());
+
+        match self.editor.documents[index].kind.clone() {
+            DocumentKind::Image {
+                format,
+                width,
+                height,
+                file_size,
+            } => {
+                if let Some(path) = doc_path.as_deref() {
+                    self.editor.media.render_image_pane(
+                        ui,
+                        pane_id,
+                        doc_id,
+                        path,
+                        &display_path,
+                        &format,
+                        width,
+                        height,
+                        file_size,
+                    );
+                }
+                return;
+            }
+            DocumentKind::Binary {
+                extension,
+                file_size,
+            } => {
+                if let Some(path) = doc_path.as_deref() {
+                    self.editor.media.render_binary_pane(
+                        ui,
+                        path,
+                        &display_path,
+                        &extension,
+                        file_size,
+                    );
+                }
+                return;
+            }
+            DocumentKind::Text => {}
+        }
+
+        let is_markdown = self.editor.documents[index].is_markdown();
+        if is_markdown {
+            let mut mode = self
+                .editor
+                .markdown_modes
+                .get(&doc_id)
+                .copied()
+                .unwrap_or(MarkdownViewMode::Preview);
+            markdown_toolbar_ui(ui, &mut mode, &self.editor.documents[index].text);
+            self.editor.markdown_modes.insert(doc_id, mode);
+
+            match mode {
+                MarkdownViewMode::Preview => {
+                    let text_clone = self.editor.documents[index].text.clone();
+                    render_markdown_preview(
+                        ui,
+                        pane_id,
+                        doc_id,
+                        &text_clone,
+                        doc_path.as_deref(),
+                        font_size,
+                        &mut self.editor.media,
+                    );
+                    return;
+                }
+                MarkdownViewMode::Split => {
+                    let avail = ui.available_rect_before_wrap();
+                    let divider_w = 1.0_f32;
+                    let half_w = ((avail.width() - divider_w) * 0.5).max(80.0);
+                    let left_rect = Rect::from_min_max(
+                        avail.min,
+                        Pos2::new(avail.left() + half_w, avail.bottom()),
+                    );
+                    let right_rect = Rect::from_min_max(
+                        Pos2::new(avail.left() + half_w + divider_w, avail.top()),
+                        avail.max,
+                    );
+                    ui.allocate_rect(avail, Sense::hover());
+                    ui.painter().vline(
+                        left_rect.right(),
+                        avail.y_range(),
+                        Stroke::new(1.0, BORDER),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(left_rect)
+                            .id_salt(("md-split-src", pane_id, doc_id))
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| {
+                            ui.set_clip_rect(left_rect);
+                            self.render_text_editor_area(ui, pane_id, index, left_rect, font_size);
+                        },
+                    );
+                    let text_clone = self.editor.documents[index].text.clone();
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(right_rect)
+                            .id_salt(("md-split-preview", pane_id, doc_id))
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| {
+                            ui.set_clip_rect(right_rect);
+                            render_markdown_preview(
+                                ui,
+                                pane_id,
+                                doc_id,
+                                &text_clone,
+                                doc_path.as_deref(),
+                                font_size,
+                                &mut self.editor.media,
+                            );
+                        },
+                    );
+                    return;
+                }
+                MarkdownViewMode::Source => {}
+            }
+        }
+
+        self.render_text_editor_area(ui, pane_id, index, pane_rect, font_size);
+    }
+
+    fn render_text_editor_area(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane_id: u64,
+        index: usize,
+        pane_rect: Rect,
+        font_size: f32,
+    ) {
         let lang = self.editor.documents[index].language();
         let theme = egui_extras::syntax_highlighting::CodeTheme::dark(font_size);
         let doc_id = self.editor.documents[index].id;

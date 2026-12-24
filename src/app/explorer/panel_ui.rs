@@ -347,10 +347,13 @@ impl BlackHoleApp {
             );
             ui.add_space(4.);
             ui.label(
-                RichText::new(pending.path.display().to_string())
-                    .monospace()
-                    .size(12.)
-                    .color(SECONDARY),
+                RichText::new(crate::documents::format_project_display_path(
+                    &pending.path,
+                    &self.explorer.projects,
+                ))
+                .monospace()
+                .size(12.)
+                .color(SECONDARY),
             );
             ui.add_space(10.);
             ui.label(

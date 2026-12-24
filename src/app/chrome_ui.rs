@@ -2,7 +2,9 @@ use super::BlackHoleApp;
 use crate::{
     icons::{self, Icon},
     runtime::RunState,
-    theme::{self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label},
+    theme::{
+        self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
+    },
 };
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
 
@@ -339,26 +341,65 @@ impl BlackHoleApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(13.);
-                label(
-                    ui,
-                    format!("Ln {}, Col {}", self.editor.line, self.editor.column),
-                    SECONDARY,
-                    11.,
-                );
-                ui.add_space(10.);
-                let lang = self
+                let active_doc = self
                     .editor
                     .active_index()
-                    .map(|i| self.editor.documents[i].language())
-                    .unwrap_or("—");
-                label(ui, lang.to_uppercase(), SECONDARY, 11.);
-                ui.add_space(10.);
+                    .map(|i| &self.editor.documents[i]);
+                match active_doc.map(|d| &d.kind) {
+                    Some(crate::documents::DocumentKind::Image {
+                        format,
+                        width,
+                        height,
+                        file_size,
+                    }) => {
+                        label(ui, "SOMENTE LEITURA", MUTED, 11.);
+                        ui.add_space(10.);
+                        label(
+                            ui,
+                            super::media::format_file_size(*file_size),
+                            SECONDARY,
+                            11.,
+                        );
+                        ui.add_space(10.);
+                        label(ui, format!("{width}×{height} px"), SECONDARY, 11.);
+                        ui.add_space(10.);
+                        label(ui, format.clone(), ACCENT, 11.);
+                    }
+                    Some(crate::documents::DocumentKind::Binary {
+                        extension,
+                        file_size,
+                    }) => {
+                        label(ui, "BINÁRIO", MUTED, 11.);
+                        ui.add_space(10.);
+                        label(
+                            ui,
+                            super::media::format_file_size(*file_size),
+                            SECONDARY,
+                            11.,
+                        );
+                        ui.add_space(10.);
+                        label(ui, extension.clone(), SECONDARY, 11.);
+                    }
+                    _ => {
+                        label(
+                            ui,
+                            format!("Ln {}, Col {}", self.editor.line, self.editor.column),
+                            SECONDARY,
+                            11.,
+                        );
+                        ui.add_space(10.);
+                        let lang = active_doc.map(|d| d.language()).unwrap_or("—");
+                        label(ui, lang.to_uppercase(), SECONDARY, 11.);
+                        ui.add_space(10.);
+                        let encoding = active_doc.map(|d| d.encoding_label()).unwrap_or("UTF-8");
+                        label(ui, encoding, SECONDARY, 11.);
+                    }
+                }
                 let pane_count = self.editor.layout.editor_pane_count();
                 if pane_count > 1 {
-                    label(ui, format!("Split {pane_count}/16"), ACCENT, 11.);
                     ui.add_space(10.);
+                    label(ui, format!("Split {pane_count}/16"), ACCENT, 11.);
                 }
-                label(ui, "UTF-8", SECONDARY, 11.);
             });
         });
     }

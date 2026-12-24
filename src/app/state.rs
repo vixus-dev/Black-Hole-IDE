@@ -1,4 +1,6 @@
 use super::explorer::tree::{ExplorerNodeKind, ExplorerSections, default_expanded_nodes};
+use super::markdown::MarkdownViewMode;
+use super::media::MediaViewerState;
 use super::palette::{PaletteState, SearchScopeMode};
 use super::samples::{GREETER, MAIN, POM, sample_text};
 use super::split::SplitLayout;
@@ -14,7 +16,7 @@ use crate::{
     },
 };
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -142,6 +144,8 @@ pub(super) struct EditorState {
     pub(super) pending_jump: Option<(u64, usize, usize)>,
     pub(super) pending_jump_pane: Option<u64>,
     pub(super) layout: SplitLayout,
+    pub(super) markdown_modes: HashMap<u64, MarkdownViewMode>,
+    pub(super) media: MediaViewerState,
 }
 
 impl EditorState {
@@ -162,6 +166,8 @@ impl EditorState {
             column: 1,
             pending_jump: None,
             pending_jump_pane: None,
+            markdown_modes: HashMap::new(),
+            media: MediaViewerState::default(),
         }
     }
 
@@ -224,6 +230,8 @@ impl EditorState {
 
     pub(super) fn close_tab(&mut self, id: u64) {
         self.documents.retain(|d| d.id != id);
+        self.markdown_modes.remove(&id);
+        self.media.evict_doc(id);
         self.layout.remove_doc_from_all_panes(id);
         self.sync_from_layout();
         if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
@@ -243,6 +251,8 @@ impl EditorState {
         }
         if !self.layout.doc_open_in_other_pane(id, 0) {
             self.documents.retain(|d| d.id != id);
+            self.markdown_modes.remove(&id);
+            self.media.evict_doc(id);
             if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
                 self.pending_jump = None;
                 self.pending_jump_pane = None;
@@ -259,8 +269,9 @@ impl EditorState {
     pub(super) fn target_document(&self) -> Option<&Document> {
         self.active_index()
             .and_then(|i| self.documents.get(i))
+            .filter(|d| d.is_text())
             .or_else(|| self.documents.iter().find(|d| d.language() == "java"))
-            .or_else(|| self.documents.first())
+            .or_else(|| self.documents.iter().find(|d| d.is_text()))
     }
 
     pub(super) fn sample_document_bytes(&self, name: &str) -> Vec<u8> {
