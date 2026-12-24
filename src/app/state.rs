@@ -10,6 +10,7 @@ use crate::{
         CompileDiagnostic, ExecutionCoordinator, InstanceOutputBuffer, InstanceTimingSnapshot,
         RunInstanceId, RunPreflight, RunState,
     },
+    settings::{IdePreferences, ShortcutAction},
     workspace::{
         Cluster, ClusterColorPreset, DiscoveredProject, WorkspaceManifest, WorkspaceProjectRef,
         WorkspaceStore, WorkspaceSummary, default_cluster_colors,
@@ -387,12 +388,52 @@ impl ExecutionState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(super) enum SettingsTab {
+    #[default]
+    General,
+    Editor,
+    Themes,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub(super) const ALL: [Self; 4] = [Self::General, Self::Editor, Self::Themes, Self::Shortcuts];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::General => "Geral",
+            Self::Editor => "Editor",
+            Self::Themes => "Temas",
+            Self::Shortcuts => "Atalhos",
+        }
+    }
+}
+
+/// Rascunho editável das configurações antes de confirmar via "Salvar" ou "Salvar e aplicar".
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SettingsDraft {
+    pub(super) font_size: f32,
+    pub(super) explorer_open: bool,
+    pub(super) console_open: bool,
+    pub(super) search_scope_mode: SearchScopeMode,
+    pub(super) auto_save_run: bool,
+    pub(super) jdk_path_input: String,
+    pub(super) preferences: IdePreferences,
+}
+
 /// Estado de painéis, overlays globais, preferências e notificações da UI.
 pub(super) struct UiState {
     pub(super) explorer_open: bool,
     pub(super) console_open: bool,
     pub(super) problems_open: bool,
     pub(super) settings_open: bool,
+    pub(super) settings_tab: SettingsTab,
+    pub(super) settings_draft: Option<SettingsDraft>,
+    pub(super) changelog_open: bool,
+    pub(super) recording_shortcut: Option<ShortcutAction>,
+    pub(super) shortcut_filter: String,
+    pub(super) settings_saved_feedback: Option<Instant>,
     pub(super) palette_open: bool,
     pub(super) palette_focus: bool,
     pub(super) query: String,
@@ -400,6 +441,7 @@ pub(super) struct UiState {
     pub(super) palette: PaletteState,
     pub(super) font_size: f32,
     pub(super) auto_save_run: bool,
+    pub(super) preferences: IdePreferences,
     pub(super) notification: Option<(String, bool)>,
     pub(super) error: Option<String>,
     pub(super) pending_close: Option<PendingClose>,
@@ -413,6 +455,12 @@ impl Default for UiState {
             console_open: true,
             problems_open: false,
             settings_open: false,
+            settings_tab: SettingsTab::General,
+            settings_draft: None,
+            changelog_open: false,
+            recording_shortcut: None,
+            shortcut_filter: String::new(),
+            settings_saved_feedback: None,
             palette_open: false,
             palette_focus: false,
             query: String::new(),
@@ -420,6 +468,7 @@ impl Default for UiState {
             palette: PaletteState::default(),
             font_size: 15.,
             auto_save_run: false,
+            preferences: IdePreferences::default(),
             notification: None,
             error: None,
             pending_close: None,

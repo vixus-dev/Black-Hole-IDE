@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod changelog;
 mod documents;
 mod explorer_ops;
 mod icons;
 mod runtime;
+mod settings;
 mod theme;
 mod workspace;
 

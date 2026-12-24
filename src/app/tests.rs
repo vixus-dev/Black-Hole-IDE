@@ -3451,3 +3451,156 @@ fn markdown_preview_media_viewer_and_clean_relative_paths_render_without_error()
         Some(r"RPG_DANTES_MK5\src\main\resources\effects\armadura_quebrada.png")
     );
 }
+
+#[test]
+fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
+    let store = temp_workspace_store("settings-069-store");
+    let mut app = new_headless_app_with_store(store.clone());
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        ..Default::default()
+    };
+
+    let collect_texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> {
+        let mut texts = Vec::new();
+        for clipped in shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                texts.push(t.galley.text().to_owned());
+            }
+        }
+        texts
+    };
+
+    // 1. Rail não exibe mais o marcador "06"
+    let mut out_rail = ctx.run_ui(raw.clone(), |ui| {
+        egui::Panel::left("test-rail").show(ui, |ui| app.rail(ui));
+    });
+    out_rail.textures_delta.clear();
+    let rail_texts = collect_texts(&out_rail.shapes);
+    assert!(
+        !rail_texts.iter().any(|t| t.trim() == "06"),
+        "marcador '06' deve ter sido removido da barra lateral: {rail_texts:?}"
+    );
+    assert!(app.has_unseen_changelog());
+
+    // 2. Abre Configurações e renderiza todas as abas + banner de changelog
+    app.open_settings();
+    for tab in super::state::SettingsTab::ALL {
+        app.ui.settings_tab = tab;
+        let mut warm = ctx.run_ui(raw.clone(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.settings_ui(&ctx);
+        });
+        warm.textures_delta.clear();
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.settings_ui(&ctx);
+        });
+        out.textures_delta.clear();
+        let texts = collect_texts(&out.shapes);
+        assert!(
+            texts.iter().any(|t| t.contains("NOVA VERSÃO")),
+            "banner verde de nova versão deve aparecer na aba {tab:?}: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t == "Salvar") && texts.iter().any(|t| t == "Salvar e aplicar"),
+            "botões Salvar e Salvar e aplicar devem estar visíveis na aba {tab:?}: {texts:?}"
+        );
+    }
+
+    // 3. Abrir pop-up de Changelog marca versão atual como vista e renderiza histórico
+    app.open_changelog_modal();
+    assert!(!app.has_unseen_changelog());
+    let mut warm_cl = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.changelog_modal_ui(&ctx);
+    });
+    warm_cl.textures_delta.clear();
+    let mut out_cl = ctx.run_ui(raw.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        app.changelog_modal_ui(&ctx);
+    });
+    out_cl.textures_delta.clear();
+    let cl_texts = collect_texts(&out_cl.shapes);
+    assert!(cl_texts.iter().any(|t| t.contains("Changelog")));
+    assert!(cl_texts.iter().any(|t| t.contains("0.6.9")));
+    app.ui.changelog_open = false;
+
+    // 4. Alteração no draft + "Salvar" mantém janela aberta e persiste; "Cancelar" descarta
+    {
+        let draft = app.ui.settings_draft.as_mut().unwrap();
+        draft.auto_save_run = true;
+        draft.font_size = 19.0;
+        draft.preferences.shortcuts.set(
+            crate::settings::ShortcutAction::Run,
+            crate::settings::ShortcutBinding::new(false, false, false, egui::Key::F11),
+        );
+    }
+    let draft_for_save = app.ui.settings_draft.clone().unwrap();
+    app.apply_settings_draft(draft_for_save, false);
+    assert!(app.ui.settings_open, "'Salvar' deve manter a janela aberta");
+    assert!(app.ui.auto_save_run);
+    assert!((app.ui.font_size - 19.0).abs() < f32::EPSILON);
+
+    // Edição descartada por cancelamento não altera estado salvo
+    app.ui.settings_draft.as_mut().unwrap().font_size = 13.0;
+    app.close_settings();
+    assert!(!app.ui.settings_open);
+    assert!((app.ui.font_size - 19.0).abs() < f32::EPSILON);
+
+    // 5. "Salvar e aplicar" salva e fecha a janela; reabrir restaura preferences.dat
+    app.open_settings();
+    app.ui.settings_draft.as_mut().unwrap().font_size = 17.5;
+    let draft_for_apply = app.ui.settings_draft.clone().unwrap();
+    app.apply_settings_draft(draft_for_apply, true);
+    assert!(
+        !app.ui.settings_open,
+        "'Salvar e aplicar' deve fechar a janela"
+    );
+
+    let mut reopened = new_headless_app_with_store(store);
+    assert!(!reopened.has_unseen_changelog());
+    assert_eq!(
+        reopened
+            .ui
+            .preferences
+            .shortcuts
+            .get(crate::settings::ShortcutAction::Run)
+            .format_label(),
+        "F11"
+    );
+    assert!((reopened.ui.font_size - 17.5).abs() < f32::EPSILON);
+
+    // 6. Atalho customizado (ex: ToggleExplorer alterado para F9) funciona na IDE
+    reopened.ui.preferences.shortcuts.set(
+        crate::settings::ShortcutAction::ToggleExplorer,
+        crate::settings::ShortcutBinding::new(false, false, false, egui::Key::F9),
+    );
+    let was_explorer_open = reopened.ui.explorer_open;
+    let f9_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        events: vec![egui::Event::Key {
+            key: egui::Key::F9,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    let mut out_key = ctx.run_ui(f9_input, |ui| {
+        let ctx = ui.ctx().clone();
+        reopened.shortcuts(&ctx);
+    });
+    out_key.textures_delta.clear();
+    assert_eq!(reopened.ui.explorer_open, !was_explorer_open);
+}

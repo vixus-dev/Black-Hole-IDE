@@ -5,9 +5,7 @@ use crate::{
     documents::same_normalized_path,
     icons::{self, Icon},
     runtime::ProjectKey,
-    theme::{
-        ACCENT, BORDER, CANVAS, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, TEXT, WARNING, label,
-    },
+    theme::{ACCENT, BORDER, CANVAS, ERROR, MUTED, RAISED, SECONDARY, TEXT, WARNING, label},
     workspace::CLUSTER_COLOR_PRESETS,
 };
 use eframe::egui::{
@@ -875,193 +873,6 @@ impl BlackHoleApp {
         }
     }
 
-    pub(super) fn settings_ui(&mut self, ctx: &egui::Context) {
-        if !self.ui.settings_open {
-            return;
-        }
-        let mut open = self.ui.settings_open;
-        let mut settings_dirty = false;
-        egui::Window::new("Seu espaço, seu ritmo")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(480.)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                label(ui, "APARÊNCIA", MUTED, 11.);
-                ui.add_space(8.);
-                label(ui, "Obsidian / Glacier", TEXT, 15.);
-                ui.label(
-                    RichText::new("Vidro frio, relevo sutil e leitura sem distrações.")
-                        .color(SECONDARY)
-                        .size(12.),
-                );
-                ui.add_space(14.);
-                ui.horizontal(|ui| {
-                    ui.label("Tamanho do código");
-                    let slider_resp = ui.add(
-                        egui::Slider::new(&mut self.ui.font_size, 12.0..=22.0).suffix(" px"),
-                    );
-                    if slider_resp.drag_stopped() || slider_resp.lost_focus() {
-                        settings_dirty = true;
-                    }
-                });
-                ui.add_space(8.);
-                if ui
-                    .checkbox(&mut self.ui.explorer_open, "Mostrar explorador")
-                    .changed()
-                {
-                    settings_dirty = true;
-                }
-                if ui
-                    .checkbox(&mut self.ui.console_open, "Mostrar painel de console")
-                    .changed()
-                {
-                    self.editor.layout.ensure_console(self.ui.console_open);
-                    settings_dirty = true;
-                }
-                ui.add_space(12.);
-                ui.separator();
-                ui.add_space(10.);
-                label(ui, "BUSCA (CTRL+P)", MUTED, 11.);
-                ui.add_space(6.);
-                ui.horizontal(|ui| {
-                    ui.label("Escopo padrão:");
-                    for mode in super::palette::SearchScopeMode::ALL {
-                        let selected = self.ui.search_scope_mode == mode;
-                        let btn = egui::Button::new(
-                            RichText::new(mode.label())
-                                .size(12.0)
-                                .strong()
-                                .color(if selected { ACCENT } else { SECONDARY }),
-                        )
-                        .fill(if selected {
-                            Color32::from_rgb(31, 61, 76)
-                        } else {
-                            RAISED
-                        })
-                        .stroke(Stroke::new(1.0, if selected { ACCENT } else { BORDER }))
-                        .corner_radius(5.0);
-                        if ui
-                            .add(btn)
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            self.ui.search_scope_mode = mode;
-                        }
-                    }
-                });
-                ui.label(
-                    RichText::new(
-                        "Você também pode alternar entre Projeto, Cluster e Global diretamente no pesquisador (clique no canto inferior esquerdo ou use Ctrl+ / Ctrl-).",
-                    )
-                    .size(12.)
-                    .color(SECONDARY),
-                );
-                ui.add_space(15.);
-                ui.separator();
-                ui.add_space(12.);
-                label(ui, "EXECUÇÃO JAVA (JDK 21)", MUTED, 11.);
-                ui.add_space(6.);
-                if ui
-                    .checkbox(
-                        &mut self.ui.auto_save_run,
-                        "Salvar arquivos do projeto antes de executar",
-                    )
-                    .changed()
-                {
-                    settings_dirty = true;
-                }
-                ui.label(
-                    RichText::new(
-                        "Quando desligado (padrão), a IDE pergunta se você deseja salvar ou executar a última compilação válida.",
-                    )
-                    .size(12.)
-                    .color(SECONDARY),
-                );
-                ui.add_space(10.);
-                label(ui, "Caminho do JDK 21 (JAVA_HOME)", TEXT, 13.);
-                match self.exec.runtime.jdk_status() {
-                    Ok(info) => {
-                        let mode = if self.exec.runtime.custom_jdk_home().is_some() {
-                            "customizado"
-                        } else {
-                            "automático"
-                        };
-                        ui.label(
-                            RichText::new(format!(
-                                "● Detectado ({mode}): JDK {} — {}",
-                                info.version,
-                                info.home.display()
-                            ))
-                            .size(11.5)
-                            .color(SUCCESS),
-                        );
-                    }
-                    Err(error) => {
-                        ui.label(RichText::new(format!("● {error}")).size(11.5).color(WARNING));
-                    }
-                }
-                ui.add_space(4.);
-                ui.add(
-                    TextEdit::singleline(&mut self.exec.jdk_path_input)
-                        .hint_text(
-                            "Detecção automática (C:\\Program Files\\Java\\jdk-21.0.10 / JAVA_HOME)",
-                        )
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(4.);
-                ui.horizontal(|ui| {
-                    if ui.button("Aplicar caminho").clicked() {
-                        let trimmed = self.exec.jdk_path_input.trim().to_owned();
-                        if trimmed.is_empty() {
-                            self.apply_jdk_path(None);
-                        } else {
-                            self.apply_jdk_path(Some(PathBuf::from(trimmed)));
-                        }
-                    }
-                    if ui.button("Selecionar pasta…").clicked()
-                        && let Some(folder) = rfd::FileDialog::new()
-                            .set_title("Selecionar pasta raiz do JDK 21")
-                            .pick_folder()
-                    {
-                        self.exec.jdk_path_input = folder.display().to_string();
-                        self.apply_jdk_path(Some(folder));
-                    }
-                    if ui.button("Automático").clicked() {
-                        self.exec.jdk_path_input.clear();
-                        self.apply_jdk_path(None);
-                    }
-                });
-                ui.add_space(6.);
-                label(
-                    ui,
-                    "Artefatos .class e o diretório oculto .black-hole permanecem isolados fora do Explorador e do Ctrl+P.",
-                    SECONDARY,
-                    11.,
-                );
-                ui.add_space(12.);
-                ui.separator();
-                ui.add_space(8.);
-                label(
-                    ui,
-                    "F5 executar  ·  Ctrl+O abrir  ·  Ctrl+S salvar  ·  Ctrl+P buscar",
-                    SECONDARY,
-                    12.,
-                );
-                label(
-                    ui,
-                    "Ctrl+B explorador  ·  Ctrl+J console  ·  Ctrl+W fechar aba  ·  Ctrl+\\ dividir",
-                    SECONDARY,
-                    12.,
-                );
-            });
-        if settings_dirty || !open {
-            self.persist_active_workspace();
-        }
-        self.ui.settings_open = open;
-    }
-
     pub(super) fn pre_run_modal_ui(&mut self, ctx: &egui::Context) {
         let Some(plan) = self.exec.pre_run_modal.clone() else {
             return;
@@ -1117,9 +928,17 @@ impl BlackHoleApp {
                 }
             });
             ui.add_space(10.);
+            let settings_key = self
+                .ui
+                .preferences
+                .shortcuts
+                .get(crate::settings::ShortcutAction::OpenSettings)
+                .format_label();
             label(
                 ui,
-                "Dica: você pode ativar 'Salvar arquivos do projeto antes de executar' em Configurações (Ctrl+,).",
+                format!(
+                    "Dica: você pode ativar 'Salvar arquivos do projeto antes de executar' em Configurações ({settings_key})."
+                ),
                 SECONDARY,
                 11.,
             );

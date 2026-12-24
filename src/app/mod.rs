@@ -8,6 +8,7 @@ mod media;
 mod overlays_ui;
 mod palette;
 mod samples;
+mod settings_ui;
 mod split;
 mod state;
 mod workspace_ui;
@@ -17,6 +18,7 @@ mod tests;
 
 use crate::{
     runtime::{ExecutionCoordinator, RunState, StreamKind},
+    settings::ShortcutAction,
     theme::{self, EDITOR},
     workspace::WorkspaceStore,
 };
@@ -97,47 +99,43 @@ impl BlackHoleApp {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F5)) {
+        let shortcuts = self.ui.preferences.shortcuts.clone();
+        if shortcuts.get(ShortcutAction::Run).consume(ctx) {
             self.trigger_run();
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::O)) {
+        if shortcuts.get(ShortcutAction::OpenFile).consume(ctx) {
             self.open_dialog();
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::S))
-            && self.editor.active != 0
-        {
+        if shortcuts.get(ShortcutAction::SaveAs).consume(ctx) && self.editor.active != 0 {
             self.save_document(self.editor.active, true);
-        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::S))
-            && self.editor.active != 0
-        {
+        } else if shortcuts.get(ShortcutAction::Save).consume(ctx) && self.editor.active != 0 {
             self.save_document(self.editor.active, false);
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::P)) {
+        if shortcuts.get(ShortcutAction::OpenPalette).consume(ctx) {
             self.open_palette();
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::B)) {
+        if shortcuts.get(ShortcutAction::ToggleExplorer).consume(ctx) {
             self.ui.explorer_open = !self.ui.explorer_open;
             self.persist_active_workspace();
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::J)) {
+        if shortcuts.get(ShortcutAction::ToggleConsole).consume(ctx) {
             self.ui.console_open = !self.ui.console_open;
             self.editor.layout.ensure_console(self.ui.console_open);
             self.persist_active_workspace();
         }
-        if ctx.input_mut(|i| {
-            i.consume_key(
-                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
-                Key::Backslash,
-            )
-        }) {
+        if shortcuts.get(ShortcutAction::SplitVertical).consume(ctx) {
             self.split_focused_pane(SplitAxis::Vertical);
-        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Backslash)) {
+        } else if shortcuts.get(ShortcutAction::SplitHorizontal).consume(ctx) {
             self.split_focused_pane(SplitAxis::Horizontal);
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Comma)) {
-            self.ui.settings_open = !self.ui.settings_open;
+        if shortcuts.get(ShortcutAction::OpenSettings).consume(ctx) {
+            if self.ui.settings_open {
+                self.close_settings();
+            } else {
+                self.open_settings();
+            }
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::W)) {
+        if shortcuts.get(ShortcutAction::CloseTab).consume(ctx) {
             self.request_focused_close();
         }
         if self.ui.explorer_open && self.explorer.focused && !ctx.egui_wants_keyboard_input() {
@@ -151,7 +149,7 @@ impl BlackHoleApp {
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.ui.palette_open = false;
-            self.ui.settings_open = false;
+            self.close_settings();
             self.editor.layout.clear_drag();
             self.close_workspace_dropdown();
             self.close_workspace_manager();
@@ -263,6 +261,15 @@ impl eframe::App for BlackHoleApp {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
                     self.close_workspace_dropdown();
                 }
+            } else if self.ui.changelog_open {
+                // Esc do changelog é tratado dentro de changelog_modal_ui
+            } else if self.ui.settings_open {
+                if self.ui.recording_shortcut.is_none()
+                    && !ctx.egui_wants_keyboard_input()
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+                {
+                    self.close_settings();
+                }
             } else {
                 self.shortcuts(&ctx);
             }
@@ -295,6 +302,7 @@ impl eframe::App for BlackHoleApp {
         self.export_toast_ui(&ctx);
         self.palette_ui(&ctx);
         self.settings_ui(&ctx);
+        self.changelog_modal_ui(&ctx);
         self.workspace_dropdown_ui(&ctx);
         self.workspace_manager_ui(&ctx);
         self.pending_workspace_switch_modal_ui(&ctx);

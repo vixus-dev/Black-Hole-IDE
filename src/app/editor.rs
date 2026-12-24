@@ -852,6 +852,12 @@ impl BlackHoleApp {
                                             egui::pos2(rect.right() - 14.0, rect.center().y),
                                             Vec2::splat(16.0),
                                         );
+                                        let close_key = self
+                                            .ui
+                                            .preferences
+                                            .shortcuts
+                                            .get(crate::settings::ShortcutAction::CloseTab)
+                                            .format_label();
                                         let close_resp = ui
                                             .interact(
                                                 close_rect,
@@ -862,7 +868,7 @@ impl BlackHoleApp {
                                                 )),
                                                 Sense::click(),
                                             )
-                                            .on_hover_text("Fechar aba · Ctrl+W")
+                                            .on_hover_text(format!("Fechar aba · {close_key}"))
                                             .on_hover_cursor(egui::CursorIcon::PointingHand);
                                         if close_resp.hovered() {
                                             ui.painter().rect_filled(close_rect, 4.0, RAISED);
@@ -934,6 +940,12 @@ impl BlackHoleApp {
 
         let Some(index) = index else {
             if editor_pane_count <= 1 && self.editor.documents.is_empty() {
+                let open_key = self
+                    .ui
+                    .preferences
+                    .shortcuts
+                    .get(crate::settings::ShortcutAction::OpenFile)
+                    .format_label();
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
                         icons::logo(ui, 56.);
@@ -941,7 +953,7 @@ impl BlackHoleApp {
                         ui.heading("Espaço para a próxima ideia");
                         label(
                             ui,
-                            "Abra um arquivo com Ctrl+O ou explore os exemplos.",
+                            format!("Abra um arquivo com {open_key} ou explore os exemplos."),
                             SECONDARY,
                             14.,
                         );
@@ -971,9 +983,15 @@ impl BlackHoleApp {
                             if compact_h { 12.0 } else { 13.5 },
                         );
                         if !compact_h {
+                            let palette_key = self
+                                .ui
+                                .preferences
+                                .shortcuts
+                                .get(crate::settings::ShortcutAction::OpenPalette)
+                                .format_label();
                             label(
                                 ui,
-                                "Clique no Explorador, Ctrl+P ou arraste uma aba",
+                                format!("Clique no Explorador, {palette_key} ou arraste uma aba"),
                                 SECONDARY,
                                 11.5,
                             );

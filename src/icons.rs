@@ -742,8 +742,14 @@ mod tests {
     #[test]
     fn logo_assets_are_valid_and_decode_to_square_rgba_icon() {
         let trimmed = LOGO_SVG.trim();
-        assert!(trimmed.starts_with("<svg"), "LOGO_SVG deve começar com <svg");
-        assert!(trimmed.ends_with("</svg>"), "LOGO_SVG deve terminar com </svg>");
+        assert!(
+            trimmed.starts_with("<svg"),
+            "LOGO_SVG deve começar com <svg"
+        );
+        assert!(
+            trimmed.ends_with("</svg>"),
+            "LOGO_SVG deve terminar com </svg>"
+        );
         let icon = window_icon();
         assert_eq!(icon.width, 256);
         assert_eq!(icon.height, 256);

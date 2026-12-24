@@ -147,6 +147,9 @@ fn ide_restore_button(ui: &mut egui::Ui, label_text: &str, min_size: Vec2) -> eg
 
 impl BlackHoleApp {
     pub(super) fn restore_last_workspace_on_startup(&mut self) {
+        if let Ok(prefs) = self.workspace.store.load_preferences() {
+            self.ui.preferences = prefs;
+        }
         self.workspace.refresh_clusters();
         self.refresh_workspace_summaries();
         match self.workspace.store.load_last_workspace() {
@@ -278,6 +281,15 @@ impl BlackHoleApp {
             .unwrap_or_default();
         self.workspace.libs = libs.clone();
         self.exec.runtime.set_workspace_libs(libs);
+    }
+
+    pub(super) fn persist_preferences(&mut self) {
+        if let Err(error) = self.workspace.store.save_preferences(&self.ui.preferences) {
+            self.ui.notification = Some((
+                format!("Não foi possível salvar preferências da IDE: {error}"),
+                true,
+            ));
+        }
     }
 
     pub(super) fn persist_active_workspace(&mut self) {

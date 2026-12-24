@@ -2,8 +2,10 @@ use super::BlackHoleApp;
 use crate::{
     icons::{self, Icon},
     runtime::RunState,
+    settings::ShortcutAction,
     theme::{
-        self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
+        self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING,
+        label,
     },
 };
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
@@ -157,11 +159,17 @@ impl BlackHoleApp {
             let max_lead = (ui.available_width() - search_width - right_controls_reserve).max(12.);
             let lead_space = (desired_left - ui.cursor().left()).clamp(12., max_lead);
             ui.add_space(lead_space);
+            let palette_key = self
+                .ui
+                .preferences
+                .shortcuts
+                .get(ShortcutAction::OpenPalette)
+                .format_label();
             let search_shadow = ui.painter().add(egui::Shape::Noop);
             let response = ui.add_sized(
                 [search_width, 34.],
                 egui::Button::new(
-                    RichText::new("Buscar arquivo ou comando      Ctrl P")
+                    RichText::new(format!("Buscar arquivo ou comando      {palette_key}"))
                         .color(SECONDARY)
                         .size(12.),
                 )
@@ -208,13 +216,29 @@ impl BlackHoleApp {
                 .stroke(Stroke::new(1., if can_run { ACCENT } else { BORDER }))
                 .corner_radius(7)
                 .min_size(Vec2::new(106., 34.));
+                let run_key = self
+                    .ui
+                    .preferences
+                    .shortcuts
+                    .get(ShortcutAction::Run)
+                    .format_label();
+                let settings_key = self
+                    .ui
+                    .preferences
+                    .shortcuts
+                    .get(ShortcutAction::OpenSettings)
+                    .format_label();
                 let run_resp = ui
                     .add_enabled(can_run, run_button)
-                    .on_hover_text("Executar código Java · F5\nInicia uma nova instância no Terminal")
+                    .on_hover_text(format!(
+                        "Executar código Java · {run_key}\nInicia uma nova instância no Terminal"
+                    ))
                     .on_disabled_hover_text(if !jdk_ok {
-                        "JDK 21 não encontrado. Configure o caminho do JDK em Configurações (Ctrl+,)."
+                        format!(
+                            "JDK 21 não encontrado. Configure o caminho do JDK em Configurações ({settings_key})."
+                        )
                     } else {
-                        "Abra ou selecione um arquivo/projeto Java para executar."
+                        "Abra ou selecione um arquivo/projeto Java para executar.".to_owned()
                     });
                 if can_run {
                     ui.painter().set(
@@ -243,12 +267,38 @@ impl BlackHoleApp {
     }
 
     pub(super) fn rail(&mut self, ui: &mut egui::Ui) {
+        let explorer_key = self
+            .ui
+            .preferences
+            .shortcuts
+            .get(ShortcutAction::ToggleExplorer)
+            .format_label();
+        let palette_key = self
+            .ui
+            .preferences
+            .shortcuts
+            .get(ShortcutAction::OpenPalette)
+            .format_label();
+        let console_key = self
+            .ui
+            .preferences
+            .shortcuts
+            .get(ShortcutAction::ToggleConsole)
+            .format_label();
+        let settings_key = self
+            .ui
+            .preferences
+            .shortcuts
+            .get(ShortcutAction::OpenSettings)
+            .format_label();
+        let unseen_changelog = self.has_unseen_changelog();
+
         ui.vertical_centered(|ui| {
             ui.add_space(12.);
             if icons::button(
                 ui,
                 Icon::Files,
-                "Explorador · Ctrl+B",
+                &format!("Explorador · {explorer_key}"),
                 self.ui.explorer_open,
             )
             .clicked()
@@ -260,7 +310,7 @@ impl BlackHoleApp {
             if icons::button(
                 ui,
                 Icon::Search,
-                "Buscar arquivos · Ctrl+P",
+                &format!("Buscar arquivos · {palette_key}"),
                 self.ui.palette_open,
             )
             .clicked()
@@ -268,7 +318,13 @@ impl BlackHoleApp {
                 self.open_palette();
             }
             ui.add_space(10.);
-            if icons::button(ui, Icon::Console, "Console · Ctrl+J", self.ui.console_open).clicked()
+            if icons::button(
+                ui,
+                Icon::Console,
+                &format!("Console · {console_key}"),
+                self.ui.console_open,
+            )
+            .clicked()
             {
                 self.ui.console_open = !self.ui.console_open;
                 self.editor.layout.ensure_console(self.ui.console_open);
@@ -276,26 +332,44 @@ impl BlackHoleApp {
             }
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                 ui.add_space(12.);
-                if icons::button(ui, Icon::Settings, "Configurações", self.ui.settings_open)
-                    .clicked()
-                {
-                    self.ui.settings_open = !self.ui.settings_open;
+                let tip = if unseen_changelog {
+                    format!("Configurações · {settings_key}\nNovidades da versão disponíveis")
+                } else {
+                    format!("Configurações · {settings_key}")
+                };
+                let settings_resp = icons::button(ui, Icon::Settings, &tip, self.ui.settings_open);
+                if unseen_changelog {
+                    let dot_center = egui::pos2(
+                        settings_resp.rect.right() - 5.0,
+                        settings_resp.rect.top() + 5.0,
+                    );
+                    ui.painter().circle_filled(dot_center, 3.2, SUCCESS);
                 }
-                ui.add_space(12.);
-                ui.label(RichText::new("06").monospace().size(11.).color(MUTED))
-                    .on_hover_text("Protótipo 06");
+                if settings_resp.clicked() {
+                    if self.ui.settings_open {
+                        self.close_settings();
+                    } else {
+                        self.open_settings();
+                    }
+                }
             });
         });
     }
 
     pub(super) fn status_ui(&mut self, ui: &mut egui::Ui) {
+        let settings_key = self
+            .ui
+            .preferences
+            .shortcuts
+            .get(ShortcutAction::OpenSettings)
+            .format_label();
         ui.horizontal_centered(|ui| {
             ui.add_space(12.);
             if let Err(error) = self.exec.runtime.jdk_status()
                 && ui
                     .add(
                         egui::Button::new(
-                            RichText::new("● JDK não configurado (Ctrl+,)")
+                            RichText::new(format!("● JDK não configurado ({settings_key})"))
                                 .size(11.)
                                 .color(WARNING),
                         )
@@ -305,7 +379,7 @@ impl BlackHoleApp {
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
             {
-                self.ui.settings_open = true;
+                self.open_settings();
             }
             let running_count = self
                 .exec

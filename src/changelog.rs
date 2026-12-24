@@ -1,0 +1,137 @@
+//! Registro estruturado do histórico de versões (Changelog) da Black Hole IDE.
+//!
+//! Novos lançamentos devem ser adicionados ao topo de [`CHANGELOG_RELEASES`]
+//! para aparecerem automaticamente no banner de novidades e no pop-up de Changelog.
+
+/// Versão atual da aplicação lida em tempo de compilação do `Cargo.toml`.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Categoria de alterações dentro de uma versão do changelog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangelogSection {
+    pub title: &'static str,
+    pub items: &'static [&'static str],
+}
+
+/// Entrada completa de uma versão lançada da IDE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangelogRelease {
+    pub version: &'static str,
+    pub date: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub banner_teaser: &'static str,
+    pub sections: &'static [ChangelogSection],
+}
+
+/// Histórico de versões ordenado da mais recente para a mais antiga.
+pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
+    ChangelogRelease {
+        version: "0.6.9",
+        date: "2026-12-24",
+        title: "Configurações em abas, Atalhos personalizáveis e Changelog",
+        summary: "Nova janela de Configurações organizada por abas, preview visual de tema, editor de atalhos e histórico integrado de versões.",
+        banner_teaser: "Configurações em abas, preview de tema, atalhos editáveis e histórico de versões.",
+        sections: &[
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Nova janela de Configurações dividida em abas laterais (Geral, Editor, Temas e Atalhos).",
+                    "Banner de nova versão no topo das Configurações com pop-up de Changelog para acompanhar cada atualização.",
+                    "Aba Temas com card de preview visual do tema Obsidian / Glacier, paleta e prévias futuras.",
+                    "Aba Atalhos permitindo gravar, personalizar, detectar conflitos e restaurar teclas (como Ctrl+S e F5/F11).",
+                    "Botões 'Salvar' (mantém a janela aberta) e 'Salvar e aplicar' (salva e fecha as Configurações).",
+                ],
+            },
+            ChangelogSection {
+                title: "Melhorias",
+                items: &[
+                    "Removido o marcador numérico '06' da barra lateral esquerda; versão e novidades agora ficam nas Configurações.",
+                    "Tooltips da barra superior, explorador, console e abas exibem dinamicamente os atalhos configurados.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.6.8",
+        date: "2026-12-24",
+        title: "Identidade visual Black Hole IDE e visualizador ampliado",
+        summary: "Nova identidade visual com logo oficial, suporte a Markdown, mídia/binários e múltiplos encodings.",
+        banner_teaser: "Logo oficial da IDE, visualizador Markdown e suporte multi-encoding.",
+        sections: &[ChangelogSection {
+            title: "Novidades",
+            items: &[
+                "Título oficial da janela atualizado para 'Black Hole IDE' com ícone e logo vetorial SVG.",
+                "Visualizador integrado de arquivos Markdown, imagens/mídia e inspeção segura de binários.",
+                "Detecção e preservação de múltiplos encodings de texto e caminhos relativos no explorador.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.7",
+        date: "2026-12-24",
+        title: "Arraste de abas estilo VS Code e atualização do Explorador",
+        summary: "Melhorias no fluxo de divisão de painéis por arraste e sincronização manual da árvore de arquivos.",
+        banner_teaser: "Overlay de drag-and-drop para splits e refresh do Explorador.",
+        sections: &[ChangelogSection {
+            title: "Novidades",
+            items: &[
+                "Overlay visual de arraste de abas no estilo VS Code para dividir ou mover painéis.",
+                "Ação de atualização (refresh) da árvore de projetos no Explorador.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.6",
+        date: "2026-12-23",
+        title: "Split em árvore (16 divisões), Workspaces e Clusters",
+        summary: "Gerenciamento completo de workspaces locais, clusters de projetos e divisão flexível do editor.",
+        banner_teaser: "Até 16 divisões no editor, Workspaces e Clusters.",
+        sections: &[ChangelogSection {
+            title: "Novidades",
+            items: &[
+                "Layout em árvore no editor com suporte a até 16 painéis divididos horizontal e verticalmente.",
+                "Workspaces locais com restauração automática de arquivos, preferências e clusters coloridos.",
+            ],
+        }],
+    },
+];
+
+/// Retorna a entrada do changelog correspondente à versão atual da IDE (ou a mais recente).
+pub fn latest_release() -> &'static ChangelogRelease {
+    CHANGELOG_RELEASES
+        .iter()
+        .find(|entry| entry.version == APP_VERSION)
+        .unwrap_or(&CHANGELOG_RELEASES[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_release_matches_cargo_version() {
+        let latest = latest_release();
+        assert_eq!(latest.version, APP_VERSION);
+        assert!(!latest.sections.is_empty());
+        assert!(
+            latest
+                .sections
+                .iter()
+                .all(|section| !section.items.is_empty())
+        );
+    }
+
+    #[test]
+    fn changelog_versions_are_unique_and_non_empty() {
+        let mut seen = std::collections::HashSet::new();
+        for release in CHANGELOG_RELEASES {
+            assert!(!release.version.trim().is_empty());
+            assert!(
+                seen.insert(release.version),
+                "versão duplicada no changelog: {}",
+                release.version
+            );
+        }
+    }
+}
