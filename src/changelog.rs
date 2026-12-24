@@ -27,6 +27,29 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.11",
+        date: "2026-12-24",
+        title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",
+        summary: "Configurações com comportamento de janela normal (arraste pela barra e snap no topo), opções para exibir/ocultar .class e .black-hole, atalhos com Ctrl+Enter/múltiplas teclas e ajuste visual no Changelog.",
+        banner_teaser: "Snap no topo para tela cheia, opções de .class/.black-hole e atalhos como Ctrl+Enter.",
+        sections: &[
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Janela de Configurações com comportamento completo de janela: arraste pela barra superior, snap ao bater no topo para tela cheia e arraste para baixo para restaurar.",
+                    "Novas opções em Geral para controlar se arquivos .class e a pasta .black-hole ficam ocultos no Explorador e na busca rápida.",
+                    "Gravador de atalhos agora suporta Ctrl+Enter, combinações com modificadores e acordes com múltiplas teclas.",
+                ],
+            },
+            ChangelogSection {
+                title: "Correções",
+                items: &[
+                    "Corrigido o recorte da borda direita dos cards dentro do modal de Changelog ao exibir a barra de rolagem.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
         version: "0.6.10",
         date: "2026-12-24",
         title: "Configurações ajustáveis, compactas e aviso dispensável",

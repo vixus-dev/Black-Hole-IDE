@@ -4,7 +4,7 @@ use super::super::state::{
 };
 use super::tree::{ExplorerNodeKind, disk_node_key, expand_ancestors_for_file};
 use crate::{
-    documents::{read_project_tree, same_file_path},
+    documents::{read_project_tree_with_options, same_file_path},
     explorer_ops::{self, ExportFormat, ExportSource},
     workspace::{self, Cluster, MountedProject},
 };
@@ -334,7 +334,8 @@ impl BlackHoleApp {
             self.ui.notification = Some(("Este projeto já está no explorador".into(), false));
             return;
         }
-        match read_project_tree(path) {
+        let filter = self.project_tree_filter();
+        match read_project_tree_with_options(path, filter) {
             Ok(root) => {
                 self.explorer.projects.push(root);
                 self.explorer.invalidate_tree_cache();
@@ -353,8 +354,9 @@ impl BlackHoleApp {
             self.remount_active_workspace();
             return;
         }
+        let filter = self.project_tree_filter();
         for project in &mut self.explorer.projects {
-            if let Ok(fresh) = read_project_tree(&project.path) {
+            if let Ok(fresh) = read_project_tree_with_options(&project.path, filter) {
                 *project = fresh;
             }
         }
@@ -389,7 +391,10 @@ impl BlackHoleApp {
             let Some(manifest_snapshot) = self.workspace.active.clone() else {
                 return;
             };
-            let mounted = workspace::mount_workspace(&manifest_snapshot);
+            let mounted = workspace::mount_workspace_with_filter(
+                &manifest_snapshot,
+                self.project_tree_filter(),
+            );
             let mut loaded = Vec::new();
             let mut removed_paths = Vec::new();
             for project in mounted.projects {
@@ -433,8 +438,9 @@ impl BlackHoleApp {
             let existing = std::mem::take(&mut self.explorer.projects);
             let mut kept = Vec::with_capacity(existing.len());
             let mut removed_paths = Vec::new();
+            let filter = self.project_tree_filter();
             for project in existing {
-                match read_project_tree(&project.path) {
+                match read_project_tree_with_options(&project.path, filter) {
                     Ok(fresh) => kept.push(fresh),
                     Err(_) => removed_paths.push(project.path),
                 }

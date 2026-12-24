@@ -6,7 +6,7 @@ use super::state::{
     PendingWorkspaceSwitch,
 };
 use crate::{
-    documents::{Document, normalized_path_key, read_project_tree, same_file_path},
+    documents::{Document, normalized_path_key, read_project_tree_with_options, same_file_path},
     icons::{self, Icon},
     theme::{
         self, ACCENT, BORDER, CANVAS, EDITOR, ERROR, GLASS_POPUP_HIGHLIGHT, GLASS_POPUP_HOVER,
@@ -371,6 +371,7 @@ impl BlackHoleApp {
                 .map(|root| (normalized_path_key(&root.path), root))
                 .collect();
 
+        let filter = self.project_tree_filter();
         let mut loaded = Vec::with_capacity(manifest.projects.len());
         let mut missing = Vec::new();
         for reference in &manifest.projects {
@@ -379,7 +380,7 @@ impl BlackHoleApp {
                 root.name = reference.display_name();
                 loaded.push(root);
             } else {
-                match read_project_tree(&reference.path) {
+                match read_project_tree_with_options(&reference.path, filter) {
                     Ok(mut root) => {
                         root.name = reference.display_name();
                         loaded.push(root);
@@ -403,7 +404,7 @@ impl BlackHoleApp {
         let Some(manifest) = self.workspace.active.clone() else {
             return;
         };
-        let mounted = workspace::mount_workspace(&manifest);
+        let mounted = workspace::mount_workspace_with_filter(&manifest, self.project_tree_filter());
         let mut loaded = Vec::new();
         let mut missing = Vec::new();
         for project in mounted.projects {
@@ -433,7 +434,7 @@ impl BlackHoleApp {
         update_last_state: bool,
     ) {
         self.workspace.refresh_clusters();
-        let mounted = workspace::mount_workspace(&manifest);
+        let mounted = workspace::mount_workspace_with_filter(&manifest, self.project_tree_filter());
         let mut loaded = Vec::new();
         let mut missing = Vec::new();
         let show_sample_demo = manifest.settings.show_sample_demo;

@@ -422,6 +422,15 @@ pub(super) struct SettingsDraft {
     pub(super) preferences: IdePreferences,
 }
 
+/// Estado de gravação de atalho multi-tecla nas Configurações.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ShortcutRecorder {
+    pub(super) ctrl: bool,
+    pub(super) shift: bool,
+    pub(super) alt: bool,
+    pub(super) keys: Vec<eframe::egui::Key>,
+}
+
 /// Estado de painéis, overlays globais, preferências e notificações da UI.
 pub(super) struct UiState {
     pub(super) explorer_open: bool,
@@ -429,12 +438,15 @@ pub(super) struct UiState {
     pub(super) problems_open: bool,
     pub(super) settings_open: bool,
     pub(super) settings_maximized: bool,
+    pub(super) settings_snap_top_preview: bool,
+    pub(super) settings_pending_pos: Option<eframe::egui::Pos2>,
     pub(super) settings_sidebar_width: f32,
     pub(super) settings_sidebar_collapsed: bool,
     pub(super) settings_tab: SettingsTab,
     pub(super) settings_draft: Option<SettingsDraft>,
     pub(super) changelog_open: bool,
     pub(super) recording_shortcut: Option<ShortcutAction>,
+    pub(super) shortcut_recorder: ShortcutRecorder,
     pub(super) shortcut_filter: String,
     pub(super) settings_saved_feedback: Option<Instant>,
     pub(super) palette_open: bool,
@@ -459,12 +471,15 @@ impl Default for UiState {
             problems_open: false,
             settings_open: false,
             settings_maximized: false,
+            settings_snap_top_preview: false,
+            settings_pending_pos: None,
             settings_sidebar_width: 152.0,
             settings_sidebar_collapsed: false,
             settings_tab: SettingsTab::General,
             settings_draft: None,
             changelog_open: false,
             recording_shortcut: None,
+            shortcut_recorder: ShortcutRecorder::default(),
             shortcut_filter: String::new(),
             settings_saved_feedback: None,
             palette_open: false,

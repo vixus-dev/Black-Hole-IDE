@@ -12,7 +12,9 @@
 
 #![allow(dead_code)]
 
-use crate::documents::{FileNode, read_project_tree, same_file_path};
+use crate::documents::{
+    FileNode, ProjectTreeFilter, read_project_tree_with_options, same_file_path,
+};
 use crate::settings::{IdePreferences, ShortcutAction, ShortcutBinding, ThemeId, UiDensity};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -2059,19 +2061,29 @@ pub fn relocate_project(
 /// Uma pasta ausente ou movida produz `MountedProject::Missing` sem impedir a montagem
 /// dos demais projetos válidos (`CA-EP-01`, `CA-EP-10`).
 pub fn mount_workspace(manifest: &WorkspaceManifest) -> MountedWorkspace {
+    mount_workspace_with_filter(manifest, ProjectTreeFilter::default())
+}
+
+/// Monta todos os projetos declarados no manifesto aplicando o filtro de visibilidade informado.
+pub fn mount_workspace_with_filter(
+    manifest: &WorkspaceManifest,
+    filter: ProjectTreeFilter,
+) -> MountedWorkspace {
     let projects = manifest
         .projects
         .iter()
-        .map(|reference| match read_project_tree(&reference.path) {
-            Ok(root) => MountedProject::Loaded {
-                reference: reference.clone(),
-                root,
+        .map(
+            |reference| match read_project_tree_with_options(&reference.path, filter) {
+                Ok(root) => MountedProject::Loaded {
+                    reference: reference.clone(),
+                    root,
+                },
+                Err(reason) => MountedProject::Missing {
+                    reference: reference.clone(),
+                    reason,
+                },
             },
-            Err(reason) => MountedProject::Missing {
-                reference: reference.clone(),
-                reason,
-            },
-        })
+        )
         .collect();
 
     MountedWorkspace {
@@ -2626,6 +2638,11 @@ fn serialize_preferences(prefs: &IdePreferences) -> String {
         "show_execution_notifications={}\n",
         prefs.show_execution_notifications
     ));
+    out.push_str(&format!("hide_class_files={}\n", prefs.hide_class_files));
+    out.push_str(&format!(
+        "hide_black_hole_dir={}\n",
+        prefs.hide_black_hole_dir
+    ));
     out.push_str(&format!("tab_size={}\n", prefs.tab_size));
     out.push_str(&format!("insert_spaces={}\n", prefs.insert_spaces));
     out.push_str(&format!("word_wrap={}\n", prefs.word_wrap));
@@ -2702,6 +2719,12 @@ fn deserialize_preferences(input: &str) -> Result<IdePreferences, String> {
             }
             "show_execution_notifications" => {
                 prefs.show_execution_notifications = parse_bool(value, key)?;
+            }
+            "hide_class_files" => {
+                prefs.hide_class_files = parse_bool(value, key)?;
+            }
+            "hide_black_hole_dir" => {
+                prefs.hide_black_hole_dir = parse_bool(value, key)?;
             }
             "tab_size" => {
                 if let Ok(parsed) = value.parse::<u8>()

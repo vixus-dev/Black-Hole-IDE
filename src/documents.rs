@@ -909,7 +909,31 @@ struct TreeBudget {
     entries: usize,
 }
 
+/// Opções de filtragem aplicadas na montagem da árvore de arquivos do projeto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectTreeFilter {
+    pub hide_class_files: bool,
+    pub hide_black_hole_dir: bool,
+}
+
+impl Default for ProjectTreeFilter {
+    fn default() -> Self {
+        Self {
+            hide_class_files: true,
+            hide_black_hole_dir: true,
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn read_project_tree(root: &Path) -> Result<FileNode, String> {
+    read_project_tree_with_options(root, ProjectTreeFilter::default())
+}
+
+pub fn read_project_tree_with_options(
+    root: &Path,
+    filter: ProjectTreeFilter,
+) -> Result<FileNode, String> {
     let metadata = fs::symlink_metadata(root)
         .map_err(|error| path_error("Não foi possível abrir a pasta", root, error))?;
     if is_link_or_reparse(&metadata) {
@@ -930,6 +954,7 @@ pub fn read_project_tree(root: &Path) -> Result<FileNode, String> {
         root,
         true,
         0,
+        filter,
         &mut TreeBudget {
             nodes: 0,
             entries: 0,
@@ -941,6 +966,7 @@ fn build_node(
     path: PathBuf,
     is_dir: bool,
     depth: usize,
+    filter: ProjectTreeFilter,
     budget: &mut TreeBudget,
 ) -> Result<FileNode, String> {
     budget.nodes += 1;
@@ -967,8 +993,16 @@ fn build_node(
             .map_err(|error| path_error("Não foi possível listar a pasta", &node.path, error))?;
         if matches!(
             entry.file_name().to_str(),
-            Some(".git" | ".tools" | ".black-hole" | "target" | "node_modules")
+            Some(".git" | ".tools" | "target" | "node_modules")
         ) {
+            continue;
+        }
+        if filter.hide_black_hole_dir
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case(".black-hole"))
+        {
             continue;
         }
         let metadata = fs::symlink_metadata(entry.path())
@@ -976,7 +1010,8 @@ fn build_node(
         if is_link_or_reparse(&metadata) || (!metadata.is_file() && !metadata.is_dir()) {
             continue;
         }
-        if metadata.is_file()
+        if filter.hide_class_files
+            && metadata.is_file()
             && entry
                 .path()
                 .extension()
@@ -1006,7 +1041,7 @@ fn build_node(
             node.truncated = true;
             break;
         }
-        let child = build_node(path, is_dir, depth + 1, budget)?;
+        let child = build_node(path, is_dir, depth + 1, filter, budget)?;
         node.truncated |= child.truncated;
         node.children.push(child);
     }
@@ -1325,5 +1360,22 @@ mod tests {
         let sub = tree.children.iter().find(|c| c.name == "sub").unwrap();
         let sub_names: Vec<&str> = sub.children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(sub_names, vec!["Helper.java"]);
+
+        let visible_tree = read_project_tree_with_options(
+            &root,
+            ProjectTreeFilter {
+                hide_class_files: false,
+                hide_black_hole_dir: false,
+            },
+        )
+        .unwrap();
+        let visible_names: Vec<&str> = visible_tree
+            .children
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert!(visible_names.contains(&".black-hole"));
+        assert!(visible_names.contains(&"Main.class"));
+        assert!(visible_names.contains(&"Greeter.CLASS"));
     }
 }

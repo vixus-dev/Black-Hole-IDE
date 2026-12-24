@@ -1,8 +1,9 @@
 use super::BlackHoleApp;
 use super::palette::SearchScopeMode;
-use super::state::{SettingsDraft, SettingsTab};
+use super::state::{SettingsDraft, SettingsTab, ShortcutRecorder};
 use crate::{
     changelog::{APP_VERSION, CHANGELOG_RELEASES, latest_release},
+    documents::ProjectTreeFilter,
     icons::{self, Icon},
     settings::{ShortcutAction, ShortcutBinding, THEME_CATALOG, ThemeCardSpec, UiDensity},
     theme::{
@@ -32,10 +33,19 @@ impl SettingsDraft {
 }
 
 impl BlackHoleApp {
+    pub(super) fn project_tree_filter(&self) -> ProjectTreeFilter {
+        ProjectTreeFilter {
+            hide_class_files: self.ui.preferences.hide_class_files,
+            hide_black_hole_dir: self.ui.preferences.hide_black_hole_dir,
+        }
+    }
+
     pub(super) fn open_settings(&mut self) {
         self.ui.settings_open = true;
         self.ui.settings_draft = Some(SettingsDraft::from_app(self));
         self.ui.recording_shortcut = None;
+        self.ui.shortcut_recorder = ShortcutRecorder::default();
+        self.ui.settings_snap_top_preview = false;
         self.ui.settings_saved_feedback = None;
     }
 
@@ -43,6 +53,8 @@ impl BlackHoleApp {
         self.ui.settings_open = false;
         self.ui.settings_draft = None;
         self.ui.recording_shortcut = None;
+        self.ui.shortcut_recorder = ShortcutRecorder::default();
+        self.ui.settings_snap_top_preview = false;
         self.ui.settings_saved_feedback = None;
     }
 
@@ -74,6 +86,9 @@ impl BlackHoleApp {
         let clamped_font = draft.font_size.clamp(12.0, 22.0);
         let console_changed = self.ui.console_open != draft.console_open;
         let jdk_changed = self.exec.jdk_path_input.trim() != draft.jdk_path_input.trim();
+        let tree_filter_changed = self.ui.preferences.hide_class_files
+            != draft.preferences.hide_class_files
+            || self.ui.preferences.hide_black_hole_dir != draft.preferences.hide_black_hole_dir;
 
         self.ui.font_size = clamped_font;
         self.ui.explorer_open = draft.explorer_open;
@@ -84,6 +99,11 @@ impl BlackHoleApp {
         self.ui.search_scope_mode = draft.search_scope_mode;
         self.ui.auto_save_run = draft.auto_save_run;
         self.ui.preferences = draft.preferences;
+
+        if tree_filter_changed {
+            self.refresh_projects();
+            self.ui.palette.invalidate();
+        }
 
         if jdk_changed {
             self.exec.jdk_path_input = draft.jdk_path_input.trim().to_owned();
@@ -154,47 +174,131 @@ impl BlackHoleApp {
             .ui
             .settings_saved_feedback
             .is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-        let maximized = self.ui.settings_maximized;
+        let win_id = egui::Id::unique("settings-window");
+        let max_win_id = egui::Id::unique("settings-window-max");
+        let header_id = win_id.with("__custom_header");
+        let max_header_id = max_win_id.with("__custom_header");
+
+        let mut maximized = self.ui.settings_maximized;
+        let mut pending_pos = self.ui.settings_pending_pos.take();
+
+        // Comportamento de janela normal: arraste pela barra superior, snap ao bater no topo
+        // para tela cheia e arraste para baixo quando maximizada para restaurar.
+        if maximized {
+            if let Some(resp) = ctx.read_response(max_header_id)
+                && resp.dragged()
+            {
+                let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
+                let delta = ctx.input(|i| i.pointer.delta());
+                if pointer_pos.is_some_and(|p| p.y > screen_rect.top() + 34.0) || delta.y > 4.0 {
+                    maximized = false;
+                    self.ui.settings_maximized = false;
+                    self.ui.settings_snap_top_preview = false;
+                    if let Some(p) = pointer_pos {
+                        let normal_w = ctx
+                            .memory(|m| m.area_rect(win_id))
+                            .map(|r| r.width())
+                            .unwrap_or(default_size.x);
+                        let new_x = (p.x - normal_w * 0.5).clamp(
+                            screen_rect.left(),
+                            (screen_rect.right() - normal_w).max(screen_rect.left()),
+                        );
+                        let new_y = (p.y - 18.0).max(screen_rect.top() + 2.0);
+                        pending_pos = Some(Pos2::new(new_x, new_y));
+                    }
+                }
+            }
+        } else if let Some(resp) = ctx.read_response(header_id) {
+            if resp.dragged() {
+                let delta = ctx.input(|i| i.pointer.delta());
+                if delta != Vec2::ZERO {
+                    let cur = ctx
+                        .memory(|m| m.area_rect(win_id))
+                        .map(|r| r.min)
+                        .unwrap_or(default_pos);
+                    pending_pos = Some(cur + delta);
+                }
+                let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
+                let current_top = ctx
+                    .memory(|m| m.area_rect(win_id))
+                    .map(|r| r.top())
+                    .unwrap_or(f32::INFINITY);
+                self.ui.settings_snap_top_preview = pointer_pos.is_some_and(|p| {
+                    p.y <= screen_rect.top() + 14.0
+                        || (current_top <= screen_rect.top() + 2.0
+                            && p.y <= screen_rect.top() + 36.0)
+                });
+            } else {
+                if self.ui.settings_snap_top_preview
+                    && (resp.drag_stopped() || !ctx.input(|i| i.pointer.primary_down()))
+                {
+                    maximized = true;
+                    self.ui.settings_maximized = true;
+                    if let Some(cur) = ctx.memory(|m| m.area_rect(win_id)).map(|r| r.min) {
+                        self.ui.settings_pending_pos =
+                            Some(Pos2::new(cur.x, cur.y.max(screen_rect.top() + 24.0)));
+                    }
+                }
+                self.ui.settings_snap_top_preview = false;
+            }
+        }
+
+        if !maximized && self.ui.settings_snap_top_preview {
+            let preview_painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Middle,
+                win_id.with("snap-top-preview"),
+            ));
+            preview_painter.rect(
+                screen_rect.shrink(3.0),
+                CornerRadius::same(6),
+                ACCENT.gamma_multiply(0.10),
+                Stroke::new(1.5, ACCENT.gamma_multiply(0.75)),
+                egui::StrokeKind::Inside,
+            );
+        }
 
         let window_frame = egui::Frame::window(&ctx.global_style())
             .fill(SURFACE)
             .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(CornerRadius::same(if maximized { 4 } else { 8 }))
+            .corner_radius(CornerRadius::same(if maximized { 0 } else { 8 }))
             .inner_margin(egui::Margin::same(10));
 
         let window = if maximized {
-            let max_rect = screen_rect.shrink(6.0);
             egui::Window::new("Configurações")
-                .id(egui::Id::unique("settings-window-max"))
+                .id(max_win_id)
                 .open(&mut open)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
-                .movable(false)
+                .drag_area(egui::containers::WindowDrag::Off)
                 .fade_in(false)
                 .fade_out(false)
-                .fixed_rect(max_rect)
+                .fixed_rect(screen_rect)
                 .frame(window_frame)
         } else {
-            egui::Window::new("Configurações")
-                .id(egui::Id::unique("settings-window"))
+            let mut win = egui::Window::new("Configurações")
+                .id(win_id)
                 .open(&mut open)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(true)
-                .movable(true)
+                .drag_area(egui::containers::WindowDrag::Off)
                 .fade_in(false)
                 .fade_out(false)
                 .constrain_to(screen_rect)
                 .default_rect(Rect::from_min_size(default_pos, default_size))
                 .min_size(min_size)
                 .max_size(max_size)
-                .frame(window_frame)
+                .frame(window_frame);
+            if let Some(pos) = pending_pos {
+                win = win.current_pos(pos);
+            }
+            win
         };
 
         window.show(ctx, |ui| {
             let avail = ui.available_size();
-            let (root_rect, _) = ui.allocate_exact_size(avail, Sense::hover());
+            let (root_rect, _) = ui.allocate_exact_size(avail, Sense::click_and_drag());
 
             let header_h = 30.0;
             let footer_h = 38.0;
@@ -214,8 +318,16 @@ impl BlackHoleApp {
             // Cabeçalho compacto com título, maximizar/restaurar e fechar
             ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let (bar_rect, header_resp) =
-                    ui.allocate_exact_size(Vec2::new(header_rect.width(), 26.0), Sense::click());
+                let bar_rect =
+                    Rect::from_min_size(header_rect.min, Vec2::new(header_rect.width(), 26.0));
+                let active_header_id = if maximized { max_header_id } else { header_id };
+                let header_resp = ui
+                    .interact(bar_rect, active_header_id, Sense::click_and_drag())
+                    .on_hover_cursor(if maximized {
+                        egui::CursorIcon::Default
+                    } else {
+                        egui::CursorIcon::Grab
+                    });
 
                 let close_rect = Rect::from_min_size(
                     Pos2::new(bar_rect.right() - 24.0, bar_rect.center().y - 11.0),
@@ -236,7 +348,7 @@ impl BlackHoleApp {
                     .on_hover_text(if maximized {
                         "Restaurar tamanho da janela"
                     } else {
-                        "Maximizar janela"
+                        "Maximizar janela (tela cheia)"
                     });
                 let close_resp = ui
                     .interact(
@@ -739,41 +851,136 @@ impl BlackHoleApp {
         draft: &mut SettingsDraft,
         recording_action: ShortcutAction,
     ) {
+        // Evita que Enter ou Espaço acionem botões em foco durante a gravação do atalho.
+        ctx.memory_mut(|m| {
+            if let Some(focused) = m.focused() {
+                m.surrender_focus(focused);
+            }
+        });
+
         let events = ctx.input(|i| i.events.clone());
-        let mut captured: Option<ShortcutBinding> = None;
+        let live_mods = ctx.input(|i| i.modifiers);
+        if self.ui.shortcut_recorder.keys.is_empty() {
+            self.ui.shortcut_recorder.ctrl = live_mods.ctrl || live_mods.command;
+            self.ui.shortcut_recorder.shift = live_mods.shift;
+            self.ui.shortcut_recorder.alt = live_mods.alt;
+        }
+
         let mut cancel_recording = false;
+        let mut any_recorded_released = false;
 
         for event in events {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } = event
-            {
-                let ctrl = modifiers.ctrl || modifiers.command;
-                if key == Key::Escape && !ctrl && !modifiers.shift && !modifiers.alt {
-                    cancel_recording = true;
-                    break;
-                }
-                captured = Some(ShortcutBinding::new(
-                    ctrl,
-                    modifiers.shift,
-                    modifiers.alt,
+            match event {
+                egui::Event::Key {
                     key,
-                ));
-                break;
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } => {
+                    let ctrl = modifiers.ctrl || modifiers.command;
+                    if key == Key::Escape
+                        && !ctrl
+                        && !modifiers.shift
+                        && !modifiers.alt
+                        && self.ui.shortcut_recorder.keys.is_empty()
+                    {
+                        cancel_recording = true;
+                        break;
+                    }
+                    if is_modifier_key(key) {
+                        self.ui.shortcut_recorder.ctrl |=
+                            ctrl || matches!(key, Key::ControlLeft | Key::ControlRight);
+                        self.ui.shortcut_recorder.shift |=
+                            modifiers.shift || matches!(key, Key::ShiftLeft | Key::ShiftRight);
+                        self.ui.shortcut_recorder.alt |=
+                            modifiers.alt || matches!(key, Key::AltLeft | Key::AltRight);
+                        continue;
+                    }
+                    self.ui.shortcut_recorder.ctrl |= ctrl;
+                    self.ui.shortcut_recorder.shift |= modifiers.shift;
+                    self.ui.shortcut_recorder.alt |= modifiers.alt;
+                    if !self.ui.shortcut_recorder.keys.contains(&key)
+                        && self.ui.shortcut_recorder.keys.len() < 3
+                    {
+                        self.ui.shortcut_recorder.keys.push(key);
+                    }
+                }
+                egui::Event::Key {
+                    key,
+                    pressed: false,
+                    ..
+                } => {
+                    if self.ui.shortcut_recorder.keys.contains(&key) {
+                        any_recorded_released = true;
+                    }
+                }
+                egui::Event::Cut => {
+                    self.ui.shortcut_recorder.ctrl = true;
+                    if !self.ui.shortcut_recorder.keys.contains(&Key::X)
+                        && self.ui.shortcut_recorder.keys.len() < 3
+                    {
+                        self.ui.shortcut_recorder.keys.push(Key::X);
+                    }
+                }
+                egui::Event::Copy => {
+                    self.ui.shortcut_recorder.ctrl = true;
+                    if !self.ui.shortcut_recorder.keys.contains(&Key::C)
+                        && self.ui.shortcut_recorder.keys.len() < 3
+                    {
+                        self.ui.shortcut_recorder.keys.push(Key::C);
+                    }
+                }
+                egui::Event::Paste(_) => {
+                    self.ui.shortcut_recorder.ctrl = true;
+                    if !self.ui.shortcut_recorder.keys.contains(&Key::V)
+                        && self.ui.shortcut_recorder.keys.len() < 3
+                    {
+                        self.ui.shortcut_recorder.keys.push(Key::V);
+                    }
+                }
+                _ => {}
             }
         }
 
         if cancel_recording {
             ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
             self.ui.recording_shortcut = None;
-        } else if let Some(binding) = captured {
-            ctx.input_mut(|i| i.consume_key(binding.modifiers(), binding.key));
-            draft.preferences.shortcuts.set(recording_action, binding);
-            self.ui.recording_shortcut = None;
+            self.ui.shortcut_recorder = ShortcutRecorder::default();
+            return;
+        }
+
+        if !self.ui.shortcut_recorder.keys.is_empty() {
+            let rec = &self.ui.shortcut_recorder;
+            let all_released = !ctx.input(|i| rec.keys.iter().any(|k| i.key_down(*k)));
+            if any_recorded_released || all_released {
+                if let Some(binding) =
+                    ShortcutBinding::from_keys(rec.ctrl, rec.shift, rec.alt, &rec.keys)
+                {
+                    let mods = binding.modifiers();
+                    ctx.input_mut(|i| {
+                        for k in binding.keys() {
+                            i.consume_key(mods, k);
+                        }
+                    });
+                    draft.preferences.shortcuts.set(recording_action, binding);
+                }
+                self.ui.recording_shortcut = None;
+                self.ui.shortcut_recorder = ShortcutRecorder::default();
+            } else {
+                let mods = egui::Modifiers {
+                    alt: rec.alt,
+                    ctrl: rec.ctrl,
+                    shift: rec.shift,
+                    mac_cmd: false,
+                    command: rec.ctrl,
+                };
+                ctx.input_mut(|i| {
+                    for &k in &rec.keys {
+                        i.consume_key(mods, k);
+                    }
+                });
+            }
         }
     }
 
@@ -840,11 +1047,13 @@ impl BlackHoleApp {
             }
         });
         ui.add_space(4.0);
-        label(
-            ui,
-            "Artefatos .class e o diretório oculto .black-hole permanecem isolados fora do Explorador e da busca rápida.",
-            SECONDARY,
-            11.0,
+        ui.checkbox(
+            &mut draft.preferences.hide_class_files,
+            "Esconder arquivos .class no Explorador e na busca rápida",
+        );
+        ui.checkbox(
+            &mut draft.preferences.hide_black_hole_dir,
+            "Esconder pasta .black-hole no Explorador e na busca rápida",
         );
 
         ui.add_space(8.0);
@@ -949,7 +1158,7 @@ impl BlackHoleApp {
                         label(
                             ui,
                             format!(
-                                "Gravando atalho para '{}': pressione a combinação desejada (ex: F11 ou Ctrl+S). Esc cancela.",
+                                "Gravando atalho para '{}': pressione uma ou mais teclas (ex: F11, Ctrl+Enter, Ctrl+K+S) e solte. Esc cancela.",
                                 recording_action.title()
                             ),
                             ACCENT,
@@ -1022,7 +1231,7 @@ impl BlackHoleApp {
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let pill_text = if is_recording {
-                                "Pressione teclas…".to_owned()
+                                format_live_recording_label(&self.ui.shortcut_recorder)
                             } else {
                                 label_text.clone()
                             };
@@ -1056,6 +1265,7 @@ impl BlackHoleApp {
                             {
                                 self.ui.recording_shortcut =
                                     if is_recording { None } else { Some(action) };
+                                self.ui.shortcut_recorder = ShortcutRecorder::default();
                             }
 
                             if !is_default
@@ -1093,7 +1303,7 @@ impl BlackHoleApp {
             return;
         }
         let mut close_modal = false;
-        let modal_w = (ctx.content_rect().width() - 40.0).clamp(360.0, 560.0);
+        let modal_w = (ctx.content_rect().width() - 48.0).clamp(380.0, 620.0);
         egui::Modal::new(egui::Id::unique("changelog-modal")).show(ctx, |ui| {
             ui.set_width(modal_w);
             ui.horizontal(|ui| {
@@ -1135,87 +1345,120 @@ impl BlackHoleApp {
 
             egui::ScrollArea::vertical()
                 .id_salt("changelog-scroll")
-                .max_height((ctx.content_rect().height() - 180.0).clamp(220.0, 420.0))
+                .max_width(modal_w)
+                .max_height((ctx.content_rect().height() - 160.0).clamp(240.0, 480.0))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    for (idx, release) in CHANGELOG_RELEASES.iter().enumerate() {
-                        let is_current = release.version == APP_VERSION;
-                        egui::Frame::new()
-                            .fill(if is_current {
-                                Color32::from_rgb(20, 32, 44)
-                            } else {
-                                Color32::from_rgb(17, 25, 34)
-                            })
-                            .stroke(Stroke::new(
-                                1.0,
-                                if is_current {
-                                    ACCENT.gamma_multiply(0.65)
-                                } else {
-                                    BORDER
-                                },
-                            ))
-                            .corner_radius(7)
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_wrapped(|ui| {
-                                    egui::Frame::new()
-                                        .fill(if is_current {
-                                            ACCENT.gamma_multiply(0.2)
+                    let cards_w = (ui.available_width() - 12.0).max(240.0);
+                    let card_inner_w = (cards_w - 22.0).max(200.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(cards_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            for (idx, release) in CHANGELOG_RELEASES.iter().enumerate() {
+                                let is_current = release.version == APP_VERSION;
+                                egui::Frame::new()
+                                    .fill(if is_current {
+                                        Color32::from_rgb(20, 32, 44)
+                                    } else {
+                                        Color32::from_rgb(17, 25, 34)
+                                    })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if is_current {
+                                            ACCENT.gamma_multiply(0.65)
                                         } else {
-                                            RAISED
-                                        })
-                                        .stroke(Stroke::new(
-                                            1.0,
-                                            if is_current { ACCENT } else { BORDER },
-                                        ))
-                                        .corner_radius(5)
-                                        .inner_margin(egui::Margin::symmetric(7, 2))
-                                        .show(ui, |ui| {
-                                            label(
-                                                ui,
-                                                format!("v{}", release.version),
-                                                if is_current { ACCENT } else { TEXT },
-                                                11.5,
-                                            );
-                                        });
-                                    if is_current {
-                                        egui::Frame::new()
-                                            .fill(Color32::from_rgb(24, 58, 52))
-                                            .corner_radius(5)
-                                            .inner_margin(egui::Margin::symmetric(6, 2))
-                                            .show(ui, |ui| {
-                                                label(ui, "ATUAL", SUCCESS, 10.0);
+                                            BORDER
+                                        },
+                                    ))
+                                    .corner_radius(7)
+                                    .inner_margin(egui::Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.set_width(card_inner_w);
+                                        ui.set_max_width(card_inner_w);
+                                        ui.scope(|ui| {
+                                            ui.set_max_width(card_inner_w);
+                                            ui.horizontal_wrapped(|ui| {
+                                                egui::Frame::new()
+                                                    .fill(if is_current {
+                                                        ACCENT.gamma_multiply(0.2)
+                                                    } else {
+                                                        RAISED
+                                                    })
+                                                    .stroke(Stroke::new(
+                                                        1.0,
+                                                        if is_current { ACCENT } else { BORDER },
+                                                    ))
+                                                    .corner_radius(5)
+                                                    .inner_margin(egui::Margin::symmetric(7, 2))
+                                                    .show(ui, |ui| {
+                                                        label(
+                                                            ui,
+                                                            format!("v{}", release.version),
+                                                            if is_current { ACCENT } else { TEXT },
+                                                            11.5,
+                                                        );
+                                                    });
+                                                if is_current {
+                                                    egui::Frame::new()
+                                                        .fill(Color32::from_rgb(24, 58, 52))
+                                                        .corner_radius(5)
+                                                        .inner_margin(egui::Margin::symmetric(6, 2))
+                                                        .show(ui, |ui| {
+                                                            label(ui, "ATUAL", SUCCESS, 10.0);
+                                                        });
+                                                }
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(release.title)
+                                                            .size(13.0)
+                                                            .strong()
+                                                            .color(TEXT),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        label(ui, release.date, MUTED, 11.0);
+                                                    },
+                                                );
                                             });
-                                    }
-                                    ui.label(
-                                        RichText::new(release.title)
-                                            .size(13.0)
-                                            .strong()
-                                            .color(TEXT),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        label(ui, release.date, MUTED, 11.0);
-                                    });
-                                });
-                                ui.add_space(4.0);
-                                label(ui, release.summary, SECONDARY, 12.0);
-                                for section in release.sections {
-                                    ui.add_space(6.0);
-                                    label(ui, section.title.to_uppercase(), ACCENT, 10.5);
-                                    ui.add_space(2.0);
-                                    for item in section.items {
-                                        ui.horizontal_top(|ui| {
-                                            label(ui, "•", ACCENT, 12.0);
-                                            ui.label(RichText::new(*item).size(12.0).color(TEXT));
                                         });
-                                    }
+                                        ui.add_space(4.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(release.summary)
+                                                    .size(12.0)
+                                                    .color(SECONDARY),
+                                            )
+                                            .wrap(),
+                                        );
+                                        for section in release.sections {
+                                            ui.add_space(6.0);
+                                            label(ui, section.title.to_uppercase(), ACCENT, 10.5);
+                                            ui.add_space(2.0);
+                                            for item in section.items {
+                                                ui.horizontal_top(|ui| {
+                                                    label(ui, "•", ACCENT, 12.0);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(*item)
+                                                                .size(12.0)
+                                                                .color(TEXT),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                });
+                                            }
+                                        }
+                                    });
+                                if idx + 1 < CHANGELOG_RELEASES.len() {
+                                    ui.add_space(6.0);
                                 }
-                            });
-                        if idx + 1 < CHANGELOG_RELEASES.len() {
-                            ui.add_space(6.0);
-                        }
-                    }
+                            }
+                        },
+                    );
                 });
 
             ui.add_space(8.0);
@@ -1909,4 +2152,38 @@ fn draw_double_chevron(painter: &egui::Painter, rect: Rect, left: bool, color: C
             stroke,
         ));
     }
+}
+
+fn is_modifier_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ControlLeft
+            | Key::ControlRight
+            | Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
+
+fn format_live_recording_label(rec: &ShortcutRecorder) -> String {
+    if !rec.ctrl && !rec.shift && !rec.alt && rec.keys.is_empty() {
+        return "Pressione teclas…".to_owned();
+    }
+    if let Some(binding) = ShortcutBinding::from_keys(rec.ctrl, rec.shift, rec.alt, &rec.keys) {
+        return format!("{}…", binding.format_label());
+    }
+    let mut parts = Vec::new();
+    if rec.ctrl {
+        parts.push("Ctrl");
+    }
+    if rec.shift {
+        parts.push("Shift");
+    }
+    if rec.alt {
+        parts.push("Alt");
+    }
+    format!("{}+…", parts.join("+"))
 }

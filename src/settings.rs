@@ -236,13 +236,14 @@ impl ShortcutAction {
     }
 }
 
-/// Combinação de tecla e modificadores para um atalho da IDE.
+/// Combinação de modificadores e uma ou mais teclas para um atalho da IDE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShortcutBinding {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
     pub key: Key,
+    pub extra_keys: [Option<Key>; 2],
 }
 
 impl ShortcutBinding {
@@ -252,7 +253,23 @@ impl ShortcutBinding {
             shift,
             alt,
             key,
+            extra_keys: [None, None],
         }
+    }
+
+    pub fn from_keys(ctrl: bool, shift: bool, alt: bool, keys: &[Key]) -> Option<Self> {
+        let &first = keys.first()?;
+        Some(Self {
+            ctrl,
+            shift,
+            alt,
+            key: first,
+            extra_keys: [keys.get(1).copied(), keys.get(2).copied()],
+        })
+    }
+
+    pub fn keys(self) -> impl Iterator<Item = Key> {
+        std::iter::once(self.key).chain(self.extra_keys.into_iter().flatten())
     }
 
     pub fn modifiers(self) -> Modifiers {
@@ -266,7 +283,7 @@ impl ShortcutBinding {
     }
 
     pub fn format_label(self) -> String {
-        let mut parts = Vec::with_capacity(4);
+        let mut parts = Vec::with_capacity(6);
         if self.ctrl {
             parts.push("Ctrl");
         }
@@ -276,12 +293,14 @@ impl ShortcutBinding {
         if self.alt {
             parts.push("Alt");
         }
-        parts.push(pretty_key_name(self.key));
+        for key in self.keys() {
+            parts.push(pretty_key_name(key));
+        }
         parts.join("+")
     }
 
     pub fn serialize(self) -> String {
-        let mut parts = Vec::with_capacity(4);
+        let mut parts = Vec::with_capacity(6);
         if self.ctrl {
             parts.push("Ctrl");
         }
@@ -291,7 +310,9 @@ impl ShortcutBinding {
         if self.alt {
             parts.push("Alt");
         }
-        parts.push(self.key.name());
+        for key in self.keys() {
+            parts.push(key.name());
+        }
         parts.join("+")
     }
 
@@ -301,29 +322,66 @@ impl ShortcutBinding {
             return None;
         }
         let tokens: Vec<&str> = trimmed.split('+').map(str::trim).collect();
-        let (mods, key_str) = tokens.split_at(tokens.len().checked_sub(1)?);
-        let key = Key::from_name(key_str[0])?;
         let mut ctrl = false;
         let mut shift = false;
         let mut alt = false;
-        for m in mods {
-            match m.to_ascii_lowercase().as_str() {
-                "ctrl" | "control" | "cmd" => ctrl = true,
-                "shift" => shift = true,
-                "alt" => alt = true,
-                _ => return None,
+        let mut keys = Vec::with_capacity(3);
+        for tok in tokens {
+            if keys.is_empty() {
+                match tok.to_ascii_lowercase().as_str() {
+                    "ctrl" | "control" | "cmd" => {
+                        ctrl = true;
+                        continue;
+                    }
+                    "shift" => {
+                        shift = true;
+                        continue;
+                    }
+                    "alt" => {
+                        alt = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            let parsed_key = Key::from_name(tok)?;
+            if !keys.contains(&parsed_key) && keys.len() < 3 {
+                keys.push(parsed_key);
             }
         }
-        Some(Self {
-            ctrl,
-            shift,
-            alt,
-            key,
-        })
+        Self::from_keys(ctrl, shift, alt, &keys)
     }
 
     pub fn consume(self, ctx: &egui::Context) -> bool {
-        ctx.input_mut(|i| i.consume_key(self.modifiers(), self.key))
+        let mods = self.modifiers();
+        if self.extra_keys == [None, None] {
+            return ctx.input_mut(|i| i.consume_key(mods, self.key));
+        }
+        ctx.input_mut(|i| {
+            let mods_match = i.modifiers.alt == mods.alt
+                && i.modifiers.shift == mods.shift
+                && (i.modifiers.ctrl == mods.ctrl || i.modifiers.command == mods.command);
+            if !mods_match {
+                return false;
+            }
+            let mut keys = [self.key, self.key, self.key];
+            let mut len = 1;
+            for extra in self.extra_keys.into_iter().flatten() {
+                keys[len] = extra;
+                len += 1;
+            }
+            let slice = &keys[..len];
+            let all_held = slice.iter().all(|k| i.key_down(*k) || i.key_pressed(*k));
+            let any_fresh = slice.iter().any(|k| i.key_pressed(*k));
+            if all_held && any_fresh {
+                for &k in slice {
+                    i.consume_key(mods, k);
+                }
+                true
+            } else {
+                false
+            }
+        })
     }
 }
 
@@ -406,6 +464,8 @@ pub struct IdePreferences {
     pub auto_check_updates: bool,
     pub auto_save_on_focus_loss: bool,
     pub show_execution_notifications: bool,
+    pub hide_class_files: bool,
+    pub hide_black_hole_dir: bool,
     // Configurações do editor (adicionais / prévia)
     pub tab_size: u8,
     pub insert_spaces: bool,
@@ -432,6 +492,8 @@ impl Default for IdePreferences {
             auto_check_updates: true,
             auto_save_on_focus_loss: false,
             show_execution_notifications: true,
+            hide_class_files: true,
+            hide_black_hole_dir: true,
             tab_size: 4,
             insert_spaces: true,
             word_wrap: false,
@@ -473,6 +535,16 @@ mod tests {
                 ShortcutBinding::new(true, false, false, Key::Comma),
                 "Ctrl+Comma",
                 "Ctrl+,",
+            ),
+            (
+                ShortcutBinding::new(true, false, false, Key::Enter),
+                "Ctrl+Enter",
+                "Ctrl+Enter",
+            ),
+            (
+                ShortcutBinding::from_keys(true, false, false, &[Key::K, Key::S]).unwrap(),
+                "Ctrl+K+S",
+                "Ctrl+K+S",
             ),
         ];
 

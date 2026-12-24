@@ -3529,8 +3529,13 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     out_cl.textures_delta.clear();
     let cl_texts = collect_texts(&out_cl.shapes);
     assert!(cl_texts.iter().any(|t| t.contains("Changelog")));
+    assert!(cl_texts.iter().any(|t| t.contains("0.6.11")));
     assert!(cl_texts.iter().any(|t| t.contains("0.6.10")));
-    assert!(cl_texts.iter().any(|t| t.contains("0.6.9")));
+    assert!(
+        crate::changelog::CHANGELOG_RELEASES
+            .iter()
+            .any(|r| r.version == "0.6.9")
+    );
     app.ui.changelog_open = false;
 
     // Após ver o changelog, o banner some da janela de Configurações e fica apenas o card de versão
@@ -3549,7 +3554,7 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     assert!(
         after_texts
             .iter()
-            .any(|t| t.contains("Black Hole IDE v0.6.10")),
+            .any(|t| t.contains("Black Hole IDE v0.6.11")),
         "card da versão deve permanecer na barra lateral: {after_texts:?}"
     );
 
@@ -3726,7 +3731,7 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
         !collapsed_texts.iter().any(|t| t == "CATEGORIAS"),
         "com categorias retraídas, título 'CATEGORIAS' deve ocultar-se: {collapsed_texts:?}"
     );
-    assert!(collapsed_texts.iter().any(|t| t == "0.6.10"));
+    assert!(collapsed_texts.iter().any(|t| t == "0.6.11"));
 
     app.ui.settings_sidebar_collapsed = false;
     let mut expanded_out = ctx.run_ui(raw.clone(), |ui| {
@@ -3748,7 +3753,10 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
     let max_rect = ctx
         .memory(|m| m.area_rect(egui::Id::unique("settings-window-max")))
         .expect("janela maximizada deve registrar area_rect");
-    assert!(max_rect.width() > 1200.0 && max_rect.height() > 750.0);
+    assert!(
+        (max_rect.width() - 1280.0).abs() < 1.0 && (max_rect.height() - 800.0).abs() < 1.0,
+        "janela maximizada deve preencher toda a tela (1280x800): {max_rect:?}"
+    );
 
     app.ui.settings_maximized = false;
     let mut norm_out = ctx.run_ui(raw.clone(), |ui| {
@@ -3795,4 +3803,197 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
             }
         }
     }
+}
+
+#[test]
+fn settings_multikey_shortcuts_ctrl_enter_and_visibility_filters_work() {
+    let store = temp_workspace_store("settings-0611-shortcuts-filters");
+    let proj_dir = store.root().join("proj-filters");
+    fs::create_dir_all(proj_dir.join(".black-hole/build")).unwrap();
+    fs::write(proj_dir.join(".black-hole/build/Cached.class"), b"bytecode").unwrap();
+    fs::write(proj_dir.join("Main.java"), "public class Main {}").unwrap();
+    fs::write(proj_dir.join("Main.class"), b"bytecode").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    app.add_project_path(&proj_dir);
+    assert!(
+        !app.explorer.projects[0]
+            .children
+            .iter()
+            .any(|c| c.name == ".black-hole" || c.name == "Main.class"),
+        "por padrão .black-hole e .class ficam ocultos no Explorador"
+    );
+
+    // 1. Alterar opções hide_class_files e hide_black_hole_dir atualiza Explorador imediatamente
+    app.open_settings();
+    {
+        let draft = app.ui.settings_draft.as_mut().unwrap();
+        draft.preferences.hide_class_files = false;
+        draft.preferences.hide_black_hole_dir = false;
+    }
+    let draft_show = app.ui.settings_draft.clone().unwrap();
+    app.apply_settings_draft(draft_show, false);
+    let visible_names: Vec<&str> = app.explorer.projects[0]
+        .children
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert!(visible_names.contains(&".black-hole"));
+    assert!(visible_names.contains(&"Main.class"));
+
+    // 2. Gravação de atalho multi-tecla: Ctrl (ControlLeft) + Enter -> Ctrl+Enter
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    app.ui.settings_tab = super::state::SettingsTab::Shortcuts;
+    app.ui.recording_shortcut = Some(crate::settings::ShortcutAction::Run);
+    app.ui.shortcut_recorder = super::state::ShortcutRecorder::default();
+
+    // Frame 1: usuário pressiona ControlLeft primeiro (como egui-winit 0.37 emite)
+    let ctrl_down = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        events: vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::CTRL),
+            egui::Event::Key {
+                key: egui::Key::ControlLeft,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            },
+        ],
+        ..Default::default()
+    };
+    let mut out1 = ctx.run_ui(ctrl_down, |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    out1.textures_delta.clear();
+    assert_eq!(
+        app.ui.recording_shortcut,
+        Some(crate::settings::ShortcutAction::Run),
+        "pressionar Ctrl sozinho não deve encerrar a gravação do atalho"
+    );
+
+    // Frame 2: usuário pressiona Enter mantendo Ctrl
+    let enter_down = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+        ..Default::default()
+    };
+    let mut out2 = ctx.run_ui(enter_down, |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    out2.textures_delta.clear();
+
+    // Frame 3: usuário solta Enter -> grava Ctrl+Enter
+    let enter_up = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+        ..Default::default()
+    };
+    let mut out3 = ctx.run_ui(enter_up, |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    out3.textures_delta.clear();
+    assert_eq!(app.ui.recording_shortcut, None);
+    assert_eq!(
+        app.ui
+            .settings_draft
+            .as_ref()
+            .unwrap()
+            .preferences
+            .shortcuts
+            .get(crate::settings::ShortcutAction::Run)
+            .format_label(),
+        "Ctrl+Enter"
+    );
+
+    // 3. Acorde com múltiplas teclas não-modificadoras (Ctrl+K+S)
+    app.ui.recording_shortcut = Some(crate::settings::ShortcutAction::Save);
+    app.ui.shortcut_recorder = super::state::ShortcutRecorder::default();
+    let chord_down = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        events: vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::CTRL),
+            egui::Event::Key {
+                key: egui::Key::K,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            },
+            egui::Event::Key {
+                key: egui::Key::S,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            },
+        ],
+        ..Default::default()
+    };
+    let mut out4 = ctx.run_ui(chord_down, |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    out4.textures_delta.clear();
+    let chord_up = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 800.0),
+        )),
+        events: vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            egui::Event::Key {
+                key: egui::Key::S,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        ..Default::default()
+    };
+    let mut out5 = ctx.run_ui(chord_up, |ui| {
+        let ctx = ui.ctx().clone();
+        app.settings_ui(&ctx);
+    });
+    out5.textures_delta.clear();
+    assert_eq!(
+        app.ui
+            .settings_draft
+            .as_ref()
+            .unwrap()
+            .preferences
+            .shortcuts
+            .get(crate::settings::ShortcutAction::Save)
+            .format_label(),
+        "Ctrl+K+S"
+    );
 }
