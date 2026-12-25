@@ -5,12 +5,6 @@
   "target_min": 250,
   "frozen_at_version": "0.6.17",
   "legacy_frozen": {
-    "src/app/tests.rs": 5937,
-    "src/workspace.rs": 4946,
-    "src/app/workspace_ui.rs": 4790,
-    "src/app/palette.rs": 3335,
-    "src/app/settings_ui.rs": 2036,
-    "src/runtime/tests.rs": 1939,
     "src/runtime/snapshot_cache.rs": 1871,
     "src/app/editor.rs": 1560,
     "src/documents.rs": 1557,
