@@ -1,5 +1,18 @@
 # Conhecimento do projeto
 
+## Regras de modularidade de código e governança WWAI (`issue-core-011` / GitHub #21) — 2026-12-25
+
+- **Entrega validada na branch `docs/issue-21-modularity-governance` (`v0.6.18`, gate pré-MR Jacquin aprovado):** implementada `tarefa-core-011-01` cobrindo `CA-IS-01` a `CA-IS-03`.
+- **Documento canônico:** [code-modularity.md](code-modularity.md) consolida o orçamento de tamanho por arquivo `.rs` (`250–600` alvo, `601–800` `WARN`, `800` teto rígido, exceção nominal de `src/changelog.rs` até `1.500` linhas enquanto puramente declarativo e plano de fatiamento de `src/icons.rs`), arquitetura por responsabilidade (`<modulo>/mod.rs` + submódulos semânticos, fronteiras domínio vs. `egui`/`crate::app` e `ui` sem I/O direto, `tests/mod.rs` + submódulos), catraca descendente para os 21 monolitos legados `> 800` linhas, economia de tokens para agentes WWAI e critérios objetivos do gate pré-MR do Jacquin.
+- **Artefatos persistidos:** [AGENTS.md](../../../AGENTS.md), [code-modularity.md](code-modularity.md), [modularity-baseline.json](../../../scripts/modularity-baseline.json), [check-modularity.ps1](../../../scripts/check-modularity.ps1) (somente leitura, compatível com Windows PowerShell 5.1) e [work-items.md](work-items.md).
+
+## Planejamento `v0.7.0` (`epico-002`) e Backlog de Modularidade / Governança WWAI — 2026-12-25
+
+- **Épico `epico-002` (9 issues encadeadas no GitHub: `#12`–`#20`):** remoção dos mocks de criação de `Projeto Java` e `Projeto Maven` com Wizard (Simples/Avançado na 1ª aba), seleção de versão Java `1.8`–`25` (com autodetecção de JDKs + pasta manual e execução/classpath por projeto no Runtime), Classpath no Java Avançado (copiar para `lib/` ou referenciar), catálogo curado offline de Módulos Maven (`@Lombok` com `annotationProcessorPaths`, `.env`, Spring Boot, JUnit 5, JSON, JDBC + coordenadas manuais), preview ao vivo da árvore e do `pom.xml`, `.gitignore`/`README.md`/`git init`/`mvnw` assíncronos, Presets globais com Exportar/Importar `.bhpreset` e diálogo de Propriedades do Projeto pós-criação.
+- **Engenharia & Governança WWAI (2 issues adicionais: `#21`–`#22`):** [#21](https://github.com/vixus-dev/Black-Hole-IDE/issues/21) (`issue-core-011`) estabelece regras de modularidade/limites de tamanho por arquivo `.rs` e convenções para agentes WWAI no projeto consumidor (evitando monolitos de 4.000+ linhas e reduzindo consumo de tokens); [#22](https://github.com/vixus-dev/Black-Hole-IDE/issues/22) (`issue-core-012`) decompõe os maiores monolitos atuais (`tests.rs`, `workspace.rs`, `workspace_ui.rs`, `palette.rs`, `settings_ui.rs`).
+- **Roadmap futuro atualizado:** registrados em [06-modulos-futuros.md](../../ideias%20IDE/06-modulos-futuros.md) o **Criador Unificado Multilinguagem** e o **Marketplace Interativo de Dependências** (Maven Central, npm, PyPI, Cargo). Rastreabilidade completa em [work-items.md](work-items.md).
+- **Regra de atualização do `README.md`:** registrada em `AGENTS.md` a obrigatoriedade de atualizar o [README.md](../../../README.md) sempre que subir o dígito central (MINOR, ex.: `0.6.x` → `0.7.0`) ou MAJOR — aplicável ao iniciar a transição para `0.7.0` no `epico-002` (`#12`–`#20`).
+
 ## Cache de AST/highlight no preview Markdown e redução de custo por frame no editor (`issue-interface-006` / GitHub #6) — 2026-12-25
 
 - **Entrega na `develop` (`v0.6.17`, PR #11 / branch `fix/issue-06-markdown-editor-cache`)**: implementada `tarefa-interface-006-01` cobrindo `CA-IS-01` a `CA-IS-03`.
