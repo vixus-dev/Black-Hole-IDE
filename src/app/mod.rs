@@ -43,10 +43,15 @@ impl BlackHoleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::setup(&cc.egui_ctx);
         let repaint_ctx = cc.egui_ctx.clone();
-        let runtime = ExecutionCoordinator::new(Arc::new(move || {
+        let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             repaint_ctx.request_repaint();
-        }));
-        let mut app = Self::new_with_runtime_and_store(runtime, WorkspaceStore::default_local());
+        });
+        let runtime = ExecutionCoordinator::new(Arc::clone(&notify));
+        let mut app = Self::new_with_runtime_and_store_and_notify(
+            runtime,
+            WorkspaceStore::default_local(),
+            notify,
+        );
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -64,16 +69,25 @@ impl BlackHoleApp {
         app
     }
 
+    #[cfg(test)]
     pub(super) fn new_with_runtime_and_store(
         runtime: ExecutionCoordinator,
         store: WorkspaceStore,
     ) -> Self {
+        Self::new_with_runtime_and_store_and_notify(runtime, store, Arc::new(|| {}))
+    }
+
+    pub(super) fn new_with_runtime_and_store_and_notify(
+        runtime: ExecutionCoordinator,
+        store: WorkspaceStore,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let mut app = Self {
             editor: EditorState::new_with_samples(),
-            explorer: ExplorerState::default(),
+            explorer: ExplorerState::new(Arc::clone(&notify)),
             exec: ExecutionState::new(runtime),
             ui: UiState::default(),
-            workspace: WorkspaceState::new(store),
+            workspace: WorkspaceState::new(store, notify),
             capture: CaptureState::default(),
         };
         app.restore_last_workspace_on_startup();
@@ -214,6 +228,7 @@ impl eframe::App for BlackHoleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.process_runtime_events();
+        self.poll_background_workspace_tasks();
         self.editor
             .media
             .poll_and_sync(&ctx, &mut self.editor.documents);
@@ -227,7 +242,7 @@ impl eframe::App for BlackHoleApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.ui.pending_close = Some(PendingClose::Window);
             } else {
-                self.persist_active_workspace();
+                self.persist_active_workspace_and_flush();
                 self.exec.runtime.shutdown_all();
             }
         }
@@ -317,5 +332,10 @@ impl eframe::App for BlackHoleApp {
         self.close_modal(&ctx);
         self.error_modal_ui(&ctx);
         self.handle_screenshot_capture(&ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.persist_active_workspace_and_flush();
+        self.exec.runtime.shutdown_all();
     }
 }

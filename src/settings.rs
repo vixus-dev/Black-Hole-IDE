@@ -420,6 +420,7 @@ pub struct IdePreferences {
     pub show_execution_notifications: bool,
     pub hide_class_files: bool,
     pub hide_black_hole_dir: bool,
+    pub hide_build_and_ide_dirs: bool,
     // Configurações do editor (adicionais / prévia)
     pub tab_size: u8,
     pub insert_spaces: bool,
@@ -448,6 +449,7 @@ impl Default for IdePreferences {
             show_execution_notifications: true,
             hide_class_files: true,
             hide_black_hole_dir: true,
+            hide_build_and_ide_dirs: true,
             tab_size: 4,
             insert_spaces: true,
             word_wrap: false,

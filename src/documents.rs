@@ -914,6 +914,7 @@ struct TreeBudget {
 pub struct ProjectTreeFilter {
     pub hide_class_files: bool,
     pub hide_black_hole_dir: bool,
+    pub hide_build_and_ide_dirs: bool,
 }
 
 impl Default for ProjectTreeFilter {
@@ -921,6 +922,7 @@ impl Default for ProjectTreeFilter {
         Self {
             hide_class_files: true,
             hide_black_hole_dir: true,
+            hide_build_and_ide_dirs: true,
         }
     }
 }
@@ -934,6 +936,25 @@ pub fn read_project_tree_with_options(
     root: &Path,
     filter: ProjectTreeFilter,
 ) -> Result<FileNode, String> {
+    match read_project_tree_with_options_cancellable(root, filter, None)? {
+        Some(node) => Ok(node),
+        None => Err(format!(
+            "Leitura da pasta cancelada antes de concluir: {}.",
+            clean_display_path(root)
+        )),
+    }
+}
+
+/// Lê a árvore de arquivos do projeto permitindo cancelamento cooperativo em varreduras assíncronas.
+/// Retorna `Ok(None)` quando `is_cancelled` sinalizar cancelamento.
+pub fn read_project_tree_with_options_cancellable(
+    root: &Path,
+    filter: ProjectTreeFilter,
+    is_cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<Option<FileNode>, String> {
+    if is_cancelled.is_some_and(|check| check()) {
+        return Ok(None);
+    }
     let metadata = fs::symlink_metadata(root)
         .map_err(|error| path_error("Não foi possível abrir a pasta", root, error))?;
     if is_link_or_reparse(&metadata) {
@@ -950,25 +971,47 @@ pub fn read_project_tree_with_options(
     }
     let root = fs::canonicalize(root)
         .map_err(|error| path_error("Não foi possível localizar a pasta", root, error))?;
+    let root_is_src = file_name(&root).eq_ignore_ascii_case("src");
     build_node(
         root,
         true,
         0,
+        root_is_src,
         filter,
         &mut TreeBudget {
             nodes: 0,
             entries: 0,
         },
+        is_cancelled,
     )
+}
+
+fn is_always_ignored_dir_name(name: &str) -> bool {
+    matches!(name, ".git" | ".tools" | "target" | "node_modules")
+}
+
+fn is_ide_metadata_dir_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".gradle") || name.eq_ignore_ascii_case(".idea")
+}
+
+fn is_build_output_dir_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("build")
+        || name.eq_ignore_ascii_case("out")
+        || name.eq_ignore_ascii_case("dist")
 }
 
 fn build_node(
     path: PathBuf,
     is_dir: bool,
     depth: usize,
+    under_src: bool,
     filter: ProjectTreeFilter,
     budget: &mut TreeBudget,
-) -> Result<FileNode, String> {
+    is_cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<Option<FileNode>, String> {
+    if is_cancelled.is_some_and(|check| check()) {
+        return Ok(None);
+    }
     budget.nodes += 1;
     let mut node = FileNode {
         name: file_name(&path),
@@ -978,12 +1021,15 @@ fn build_node(
         truncated: false,
     };
     if !is_dir {
-        return Ok(node);
+        return Ok(Some(node));
     }
     let entries = fs::read_dir(&node.path)
         .map_err(|error| path_error("Não foi possível ler a pasta", &node.path, error))?;
     let mut candidates = Vec::new();
     for entry in entries {
+        if budget.entries & 63 == 0 && is_cancelled.is_some_and(|check| check()) {
+            return Ok(None);
+        }
         if budget.nodes >= MAX_TREE_NODES || budget.entries >= MAX_TREE_ENTRIES {
             node.truncated = true;
             break;
@@ -991,19 +1037,25 @@ fn build_node(
         budget.entries += 1;
         let entry = entry
             .map_err(|error| path_error("Não foi possível listar a pasta", &node.path, error))?;
-        if matches!(
-            entry.file_name().to_str(),
-            Some(".git" | ".tools" | "target" | "node_modules")
-        ) {
-            continue;
-        }
-        if filter.hide_black_hole_dir
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.eq_ignore_ascii_case(".black-hole"))
-        {
-            continue;
+        let entry_name = entry.file_name();
+        if let Some(name_str) = entry_name.to_str() {
+            if is_always_ignored_dir_name(name_str) {
+                continue;
+            }
+            if filter.hide_black_hole_dir && name_str.eq_ignore_ascii_case(".black-hole") {
+                continue;
+            }
+            if filter.hide_build_and_ide_dirs {
+                if is_ide_metadata_dir_name(name_str) {
+                    continue;
+                }
+                if !under_src
+                    && is_build_output_dir_name(name_str)
+                    && entry.file_type().is_ok_and(|ft| ft.is_dir())
+                {
+                    continue;
+                }
+            }
         }
         let metadata = fs::symlink_metadata(entry.path())
             .map_err(|error| path_error("Não foi possível consultar", &entry.path(), error))?;
@@ -1037,15 +1089,30 @@ fn build_node(
             .then_with(|| first.cmp(second))
     });
     for (path, is_dir) in candidates {
+        if is_cancelled.is_some_and(|check| check()) {
+            return Ok(None);
+        }
         if budget.nodes >= MAX_TREE_NODES {
             node.truncated = true;
             break;
         }
-        let child = build_node(path, is_dir, depth + 1, filter, budget)?;
+        let child_under_src = under_src || (is_dir && file_name(&path).eq_ignore_ascii_case("src"));
+        let Some(child) = build_node(
+            path,
+            is_dir,
+            depth + 1,
+            child_under_src,
+            filter,
+            budget,
+            is_cancelled,
+        )?
+        else {
+            return Ok(None);
+        };
         node.truncated |= child.truncated;
         node.children.push(child);
     }
-    Ok(node)
+    Ok(Some(node))
 }
 
 fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
@@ -1366,6 +1433,7 @@ mod tests {
             ProjectTreeFilter {
                 hide_class_files: false,
                 hide_black_hole_dir: false,
+                hide_build_and_ide_dirs: false,
             },
         )
         .unwrap();
@@ -1377,5 +1445,113 @@ mod tests {
         assert!(visible_names.contains(&".black-hole"));
         assert!(visible_names.contains(&"Main.class"));
         assert!(visible_names.contains(&"Greeter.CLASS"));
+    }
+
+    #[test]
+    fn tree_hides_build_and_ide_dirs_without_hiding_src_packages_or_files() {
+        let root = fixture();
+        fs::create_dir_all(root.join(".gradle/caches/modules")).unwrap();
+        fs::write(root.join(".gradle/caches/modules/cache.bin"), b"x").unwrap();
+        fs::create_dir_all(root.join(".idea/libraries")).unwrap();
+        fs::write(root.join(".idea/workspace.xml"), "<project/>").unwrap();
+        fs::create_dir_all(root.join("build/classes/java/main")).unwrap();
+        fs::write(root.join("build/classes/java/main/App.txt"), "output").unwrap();
+        fs::create_dir_all(root.join("out/production")).unwrap();
+        fs::write(root.join("out/production/App.txt"), "output").unwrap();
+        fs::create_dir_all(root.join("dist/bundle")).unwrap();
+        fs::write(root.join("dist/bundle/app.js"), "console.log(1)").unwrap();
+        fs::create_dir_all(root.join("submodule/build/generated")).unwrap();
+        fs::write(
+            root.join("submodule/build/generated/Gen.java"),
+            "class Gen{}",
+        )
+        .unwrap();
+        fs::write(root.join("submodule/pom.xml"), "<project/>").unwrap();
+
+        // Fontes legítimos do usuário dentro de `src/` com nomes `build`/`out`/`dist` devem permanecer visíveis.
+        fs::create_dir_all(root.join("src/main/java/com/acme/build")).unwrap();
+        fs::write(
+            root.join("src/main/java/com/acme/build/Builder.java"),
+            "package com.acme.build; public class Builder {}",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("src/out")).unwrap();
+        fs::write(root.join("src/out/Helper.java"), "class Helper {}").unwrap();
+        // Arquivo regular chamado literalmente `out` dentro de submódulo não é diretório de saída.
+        fs::write(root.join("submodule/out"), "literal-file").unwrap();
+        fs::write(root.join("build.gradle"), "plugins {}").unwrap();
+
+        let filtered = read_project_tree(&root).unwrap();
+        let root_names: Vec<&str> = filtered.children.iter().map(|c| c.name.as_str()).collect();
+        for hidden in [".gradle", ".idea", "build", "out", "dist"] {
+            assert!(
+                !root_names.contains(&hidden),
+                "pasta de build/IDE '{hidden}' deveria estar oculta por padrão: {root_names:?}"
+            );
+        }
+        assert!(root_names.contains(&"build.gradle"));
+        assert!(root_names.contains(&"src"));
+        assert!(root_names.contains(&"submodule"));
+
+        let sub = filtered
+            .children
+            .iter()
+            .find(|c| c.name == "submodule")
+            .unwrap();
+        let sub_names: Vec<&str> = sub.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(sub_names, vec!["out", "pom.xml"]);
+
+        fn contains_file_named(node: &FileNode, target: &str) -> bool {
+            if !node.is_dir && node.name == target {
+                return true;
+            }
+            node.children
+                .iter()
+                .any(|child| contains_file_named(child, target))
+        }
+        assert!(contains_file_named(&filtered, "Builder.java"));
+        assert!(contains_file_named(&filtered, "Helper.java"));
+
+        // Com hide_build_and_ide_dirs = false, todas as pastas aparecem normalmente.
+        let visible = read_project_tree_with_options(
+            &root,
+            ProjectTreeFilter {
+                hide_class_files: true,
+                hide_black_hole_dir: true,
+                hide_build_and_ide_dirs: false,
+            },
+        )
+        .unwrap();
+        let visible_root_names: Vec<&str> =
+            visible.children.iter().map(|c| c.name.as_str()).collect();
+        for expected in [".gradle", ".idea", "build", "out", "dist"] {
+            assert!(
+                visible_root_names.contains(&expected),
+                "pasta '{expected}' deveria ficar visível com filtro desligado: {visible_root_names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tree_read_cancellable_aborts_early_when_flag_is_set() {
+        let root = fixture();
+        for idx in 0..200 {
+            fs::write(root.join(format!("File{idx:03}.java")), "class F {}").unwrap();
+        }
+        let cancelled = read_project_tree_with_options_cancellable(
+            &root,
+            ProjectTreeFilter::default(),
+            Some(&|| true),
+        )
+        .unwrap();
+        assert!(cancelled.is_none());
+
+        let completed = read_project_tree_with_options_cancellable(
+            &root,
+            ProjectTreeFilter::default(),
+            Some(&|| false),
+        )
+        .unwrap();
+        assert!(completed.is_some());
     }
 }

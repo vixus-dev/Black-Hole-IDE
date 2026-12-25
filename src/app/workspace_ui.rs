@@ -1,18 +1,21 @@
 use super::BlackHoleApp;
-use super::explorer::tree::default_expanded_nodes;
+use super::explorer::tree::{default_expanded_nodes, expand_ancestors_for_file};
 use super::split::SplitLayout;
 use super::state::{
     ClusterDraftState, EditableProjectEntry, EditorState, ExportToast, MissingProjectEntry,
     PendingWorkspaceSwitch,
 };
 use crate::{
-    documents::{Document, normalized_path_key, read_project_tree_with_options, same_file_path},
+    documents::{Document, normalized_path_key, same_file_path},
     icons::{self, Icon},
     theme::{
         self, ACCENT, BORDER, CANVAS, EDITOR, ERROR, GLASS_POPUP_HIGHLIGHT, GLASS_POPUP_HOVER,
         GLASS_POPUP_SEPARATOR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING, label,
     },
-    workspace::{self, CLUSTER_COLOR_PRESETS, Cluster, MountedProject, WorkspaceManifest},
+    workspace::{
+        self, CLUSTER_COLOR_PRESETS, Cluster, MountedProject, TreeScanJobKind, TreeScanResponse,
+        WorkspaceManifest,
+    },
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, TextEdit, Vec2,
@@ -339,7 +342,7 @@ impl BlackHoleApp {
         manifest.settings.active_file = active_file;
         manifest.settings.split_layout = split_layout;
 
-        if let Err(error) = self.workspace.store.save_workspace(manifest) {
+        if let Err(error) = self.workspace.persister.schedule(manifest.clone()) {
             self.ui.notification = Some((
                 format!("Não foi possível salvar o workspace: {error}"),
                 true,
@@ -359,8 +362,344 @@ impl BlackHoleApp {
         }
     }
 
+    pub(super) fn flush_workspace_persistence(&mut self) {
+        if let Err(error) = self.workspace.persister.flush() {
+            self.ui.notification = Some((
+                format!("Não foi possível salvar o workspace: {error}"),
+                true,
+            ));
+        }
+    }
+
+    pub(super) fn persist_active_workspace_and_flush(&mut self) {
+        self.persist_active_workspace();
+        self.flush_workspace_persistence();
+    }
+
+    pub(super) fn schedule_tree_scan(
+        &mut self,
+        kind: TreeScanJobKind,
+        expand_after_scan: Option<PathBuf>,
+    ) {
+        let generation =
+            self.explorer
+                .tree_worker
+                .submit(self.project_tree_filter(), kind, expand_after_scan);
+        self.explorer.tree_scan_gen = generation;
+        self.explorer.tree_scan_in_progress = true;
+    }
+
+    pub(super) fn cancel_pending_tree_scan(&mut self) {
+        self.explorer.tree_scan_gen = self.explorer.tree_worker.cancel_current();
+        self.explorer.tree_scan_in_progress = false;
+    }
+
+    pub(super) fn poll_background_workspace_tasks(&mut self) {
+        let persist_errors = self.workspace.persister.take_async_errors();
+        if let Some(last_err) = persist_errors.into_iter().last() {
+            self.ui.notification = Some((
+                format!("Não foi possível salvar o workspace: {last_err}"),
+                true,
+            ));
+        }
+        while let Some(response) = self.explorer.tree_worker.try_recv() {
+            if response.generation != self.explorer.tree_scan_gen {
+                continue;
+            }
+            self.apply_tree_scan_response(response);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_tree_scan(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.explorer.tree_scan_in_progress {
+            self.poll_background_workspace_tasks();
+            if !self.explorer.tree_scan_in_progress {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "tempo esgotado aguardando varredura assíncrona da árvore de projetos"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn apply_tree_scan_response(&mut self, response: TreeScanResponse) {
+        self.explorer.tree_scan_in_progress = false;
+        let expand_after_scan = response.expand_after_scan;
+
+        match response.kind {
+            TreeScanJobKind::MountWorkspace {
+                workspace_id,
+                workspace_name,
+                prune_missing,
+                show_refresh_notification,
+                show_missing_notification,
+                ..
+            } => {
+                if !self
+                    .workspace
+                    .active
+                    .as_ref()
+                    .is_some_and(|m| m.id == workspace_id)
+                {
+                    return;
+                }
+                let mut loaded = Vec::new();
+                let mut missing = Vec::new();
+                let mut removed_paths = Vec::new();
+                for project in response.results {
+                    match project {
+                        MountedProject::Loaded {
+                            reference,
+                            mut root,
+                        } => {
+                            root.name = reference.display_name();
+                            loaded.push(root);
+                        }
+                        MountedProject::Missing { reference, reason } => {
+                            if prune_missing {
+                                removed_paths.push(reference.path);
+                            } else {
+                                missing.push(MissingProjectEntry { reference, reason });
+                            }
+                        }
+                    }
+                }
+
+                if prune_missing {
+                    let mut removed_count = 0usize;
+                    let mut kept_dirty_tabs = 0usize;
+                    if !removed_paths.is_empty() {
+                        if let Some(manifest) = self.workspace.active.as_mut() {
+                            for path in &removed_paths {
+                                if workspace::remove_project(manifest, path) {
+                                    removed_count += 1;
+                                }
+                            }
+                        }
+                        for path in &removed_paths {
+                            kept_dirty_tabs += self.prune_explorer_refs_under_path(path);
+                        }
+                        self.persist_active_workspace_and_flush();
+                    }
+                    self.explorer.projects = loaded;
+                    self.workspace.missing_projects.clear();
+                    self.explorer.invalidate_tree_cache();
+                    self.ui.palette.invalidate();
+                    self.refresh_workspace_summaries();
+                    if show_refresh_notification {
+                        let message = if removed_count > 0 {
+                            if kept_dirty_tabs > 0 {
+                                format!(
+                                    "Workspace atualizado ({removed_count} pasta(s) ausente(s) removida(s) · {kept_dirty_tabs} aba(s) não salva(s) mantida(s))"
+                                )
+                            } else {
+                                format!(
+                                    "Workspace atualizado ({removed_count} pasta(s) ausente(s) removida(s))"
+                                )
+                            }
+                        } else {
+                            "Workspace atualizado".to_owned()
+                        };
+                        self.ui.notification = Some((message, false));
+                    }
+                } else {
+                    let missing_count = missing.len();
+                    self.explorer.projects = loaded;
+                    self.workspace.missing_projects = missing;
+                    self.explorer.invalidate_tree_cache();
+                    self.ui.palette.invalidate();
+                    self.refresh_workspace_summaries();
+                    if show_missing_notification && missing_count > 0 {
+                        self.ui.notification = Some((
+                            format!(
+                                "Workspace '{workspace_name}' carregado ({missing_count} pasta(s) ausente(s) no explorador)"
+                            ),
+                            true,
+                        ));
+                    }
+                }
+            }
+            TreeScanJobKind::SyncNewProjects { workspace_id, .. } => {
+                let Some(manifest) = self.workspace.active.clone() else {
+                    return;
+                };
+                if manifest.id != workspace_id {
+                    return;
+                }
+                let mut loaded_by_key: std::collections::HashMap<
+                    String,
+                    crate::documents::FileNode,
+                > = std::mem::take(&mut self.explorer.projects)
+                    .into_iter()
+                    .map(|root| (normalized_path_key(&root.path), root))
+                    .collect();
+                let mut missing_by_key: std::collections::HashMap<String, MissingProjectEntry> =
+                    std::mem::take(&mut self.workspace.missing_projects)
+                        .into_iter()
+                        .map(|entry| (normalized_path_key(&entry.reference.path), entry))
+                        .collect();
+
+                for project in response.results {
+                    match project {
+                        MountedProject::Loaded {
+                            reference,
+                            mut root,
+                        } => {
+                            let key = normalized_path_key(&reference.path);
+                            root.name = reference.display_name();
+                            missing_by_key.remove(&key);
+                            loaded_by_key.insert(key, root);
+                        }
+                        MountedProject::Missing { reference, reason } => {
+                            let key = normalized_path_key(&reference.path);
+                            loaded_by_key.remove(&key);
+                            missing_by_key.insert(key, MissingProjectEntry { reference, reason });
+                        }
+                    }
+                }
+
+                let mut ordered_loaded = Vec::with_capacity(manifest.projects.len());
+                let mut ordered_missing = Vec::new();
+                for reference in &manifest.projects {
+                    let key = normalized_path_key(&reference.path);
+                    if let Some(mut root) = loaded_by_key.remove(&key) {
+                        root.name = reference.display_name();
+                        ordered_loaded.push(root);
+                    } else if let Some(entry) = missing_by_key.remove(&key) {
+                        ordered_missing.push(entry);
+                    }
+                }
+
+                self.explorer.projects = ordered_loaded;
+                self.workspace.missing_projects = ordered_missing;
+                self.explorer.invalidate_tree_cache();
+                self.ui.palette.invalidate();
+                self.prewarm_active_project_snapshot();
+            }
+            TreeScanJobKind::RefreshStandalone {
+                prune_missing,
+                show_refresh_notification,
+                ..
+            } => {
+                if self.workspace.active.is_some() {
+                    return;
+                }
+                if prune_missing {
+                    let mut kept = Vec::new();
+                    let mut removed_paths = Vec::new();
+                    for project in response.results {
+                        match project {
+                            MountedProject::Loaded { root, .. } => kept.push(root),
+                            MountedProject::Missing { reference, .. } => {
+                                removed_paths.push(reference.path);
+                            }
+                        }
+                    }
+                    let removed_count = removed_paths.len();
+                    let mut kept_dirty_tabs = 0usize;
+                    for path in &removed_paths {
+                        kept_dirty_tabs += self.prune_explorer_refs_under_path(path);
+                    }
+                    self.explorer.projects = kept;
+                    self.workspace.missing_projects.clear();
+                    self.explorer.invalidate_tree_cache();
+                    self.ui.palette.invalidate();
+                    if show_refresh_notification {
+                        let message = if removed_count > 0 {
+                            if kept_dirty_tabs > 0 {
+                                format!(
+                                    "Explorador atualizado ({removed_count} pasta(s) ausente(s) removida(s) · {kept_dirty_tabs} aba(s) não salva(s) mantida(s))"
+                                )
+                            } else {
+                                format!(
+                                    "Explorador atualizado ({removed_count} pasta(s) ausente(s) removida(s))"
+                                )
+                            }
+                        } else {
+                            "Explorador atualizado".to_owned()
+                        };
+                        self.ui.notification = Some((message, false));
+                    }
+                } else {
+                    let mut prior_by_key: std::collections::HashMap<
+                        String,
+                        crate::documents::FileNode,
+                    > = std::mem::take(&mut self.explorer.projects)
+                        .into_iter()
+                        .map(|root| (normalized_path_key(&root.path), root))
+                        .collect();
+                    let mut updated = Vec::with_capacity(response.results.len());
+                    for project in response.results {
+                        match project {
+                            MountedProject::Loaded { root, .. } => {
+                                prior_by_key.remove(&normalized_path_key(&root.path));
+                                updated.push(root);
+                            }
+                            MountedProject::Missing { reference, .. } => {
+                                if let Some(old) =
+                                    prior_by_key.remove(&normalized_path_key(&reference.path))
+                                {
+                                    updated.push(old);
+                                }
+                            }
+                        }
+                    }
+                    self.explorer.projects = updated;
+                    self.explorer.invalidate_tree_cache();
+                    self.ui.palette.invalidate();
+                }
+            }
+            TreeScanJobKind::AddStandaloneProject { .. } => {
+                if self.workspace.active.is_some() {
+                    return;
+                }
+                if let Some(project) = response.results.into_iter().next() {
+                    match project {
+                        MountedProject::Loaded { root, .. } => {
+                            if !self
+                                .explorer
+                                .projects
+                                .iter()
+                                .any(|p| same_file_path(&p.path, &root.path))
+                            {
+                                let root_path = root.path.clone();
+                                self.explorer.projects.push(root);
+                                self.explorer.invalidate_tree_cache();
+                                self.ui.palette.invalidate();
+                                self.exec.runtime.prewarm_project_snapshot(
+                                    root_path,
+                                    None,
+                                    None,
+                                    Vec::new(),
+                                );
+                            }
+                            self.ui.explorer_open = true;
+                            self.ui.notification = Some((
+                                "Projeto importado para o explorador desta sessão".into(),
+                                false,
+                            ));
+                        }
+                        MountedProject::Missing { reason, .. } => self.failure(reason),
+                    }
+                }
+            }
+        }
+
+        if let Some(path) = expand_after_scan {
+            expand_ancestors_for_file(
+                &self.explorer.projects,
+                &path,
+                &mut self.explorer.expanded_nodes,
+            );
+        }
+    }
+
     /// Sincroniza os projetos do workspace ativo reaproveitando árvores já carregadas em memória
-    /// e lendo do disco apenas projetos novos ou que estavam ausentes.
+    /// e agendando em background a leitura apenas de projetos novos ou ainda não carregados.
     pub(super) fn sync_active_workspace_projects(&mut self) {
         let Some(manifest) = self.workspace.active.clone() else {
             return;
@@ -371,61 +710,73 @@ impl BlackHoleApp {
                 .map(|root| (normalized_path_key(&root.path), root))
                 .collect();
 
-        let filter = self.project_tree_filter();
         let mut loaded = Vec::with_capacity(manifest.projects.len());
-        let mut missing = Vec::new();
+        let mut projects_to_scan = Vec::new();
         for reference in &manifest.projects {
             let key = normalized_path_key(&reference.path);
             if let Some(mut root) = existing_by_key.remove(&key) {
                 root.name = reference.display_name();
                 loaded.push(root);
             } else {
-                match read_project_tree_with_options(&reference.path, filter) {
-                    Ok(mut root) => {
-                        root.name = reference.display_name();
-                        loaded.push(root);
-                    }
-                    Err(reason) => {
-                        missing.push(MissingProjectEntry {
-                            reference: reference.clone(),
-                            reason,
-                        });
-                    }
-                }
+                projects_to_scan.push(reference.clone());
             }
         }
+        let active_keys: HashSet<String> = manifest
+            .projects
+            .iter()
+            .map(|r| normalized_path_key(&r.path))
+            .collect();
+        self.workspace
+            .missing_projects
+            .retain(|entry| active_keys.contains(&normalized_path_key(&entry.reference.path)));
         self.explorer.projects = loaded;
-        self.workspace.missing_projects = missing;
         self.explorer.invalidate_tree_cache();
         self.ui.palette.invalidate();
+
+        if projects_to_scan.is_empty() {
+            self.cancel_pending_tree_scan();
+        } else {
+            self.schedule_tree_scan(
+                TreeScanJobKind::SyncNewProjects {
+                    workspace_id: manifest.id,
+                    projects_to_scan,
+                },
+                None,
+            );
+        }
     }
 
     pub(super) fn remount_active_workspace(&mut self) {
+        self.remount_active_workspace_and_expand(None);
+    }
+
+    pub(super) fn remount_active_workspace_and_expand(
+        &mut self,
+        expand_after_scan: Option<PathBuf>,
+    ) {
         let Some(manifest) = self.workspace.active.clone() else {
             return;
         };
-        let mounted = workspace::mount_workspace_with_filter(&manifest, self.project_tree_filter());
-        let mut loaded = Vec::new();
-        let mut missing = Vec::new();
-        for project in mounted.projects {
-            match project {
-                MountedProject::Loaded {
-                    reference,
-                    mut root,
-                } => {
-                    root.name = reference.display_name();
-                    loaded.push(root);
-                }
-                MountedProject::Missing { reference, reason } => {
-                    missing.push(MissingProjectEntry { reference, reason });
-                }
-            }
+        if manifest.projects.is_empty() {
+            self.cancel_pending_tree_scan();
+            self.explorer.projects.clear();
+            self.workspace.missing_projects.clear();
+            self.explorer.invalidate_tree_cache();
+            self.ui.palette.invalidate();
+            self.refresh_workspace_summaries();
+            return;
         }
-        self.explorer.projects = loaded;
-        self.workspace.missing_projects = missing;
-        self.explorer.invalidate_tree_cache();
-        self.ui.palette.invalidate();
-        self.refresh_workspace_summaries();
+        self.schedule_tree_scan(
+            TreeScanJobKind::MountWorkspace {
+                workspace_id: manifest.id,
+                workspace_name: manifest.name,
+                projects: manifest.projects,
+                prune_missing: false,
+                show_refresh_notification: false,
+                show_missing_notification: false,
+            },
+            expand_after_scan,
+        );
     }
 
     pub(super) fn activate_workspace_manifest(
@@ -434,9 +785,6 @@ impl BlackHoleApp {
         update_last_state: bool,
     ) {
         self.workspace.refresh_clusters();
-        let mounted = workspace::mount_workspace_with_filter(&manifest, self.project_tree_filter());
-        let mut loaded = Vec::new();
-        let mut missing = Vec::new();
         let show_sample_demo = manifest.settings.show_sample_demo;
         self.workspace.show_sample_demo = show_sample_demo;
         self.explorer.expanded_nodes.clear();
@@ -445,23 +793,9 @@ impl BlackHoleApp {
                 .expanded_nodes
                 .extend(default_expanded_nodes());
         }
-        for project in mounted.projects {
-            match project {
-                MountedProject::Loaded {
-                    reference,
-                    mut root,
-                } => {
-                    root.name = reference.display_name();
-                    loaded.push(root);
-                }
-                MountedProject::Missing { reference, reason } => {
-                    missing.push(MissingProjectEntry { reference, reason });
-                }
-            }
-        }
 
-        self.explorer.projects = loaded;
-        self.workspace.missing_projects = missing;
+        self.explorer.projects.clear();
+        self.workspace.missing_projects.clear();
         self.explorer.invalidate_tree_cache();
         self.explorer.selected = None;
         self.explorer.context_menu = None;
@@ -574,7 +908,7 @@ impl BlackHoleApp {
 
         let workspace_id = manifest.id.clone();
         let workspace_name = manifest.name.clone();
-        let missing_count = self.workspace.missing_projects.len();
+        let projects_to_mount = manifest.projects.clone();
         self.workspace.active = Some(manifest);
         self.workspace.selected_workspace_id = Some(workspace_id.clone());
 
@@ -591,17 +925,25 @@ impl BlackHoleApp {
         self.refresh_workspace_summaries();
         self.prewarm_active_project_snapshot();
 
-        if missing_count > 0 {
-            self.ui.notification = Some((
-                format!(
-                    "Workspace '{workspace_name}' carregado ({missing_count} pasta(s) ausente(s) no explorador)"
-                ),
-                true,
-            ));
+        if projects_to_mount.is_empty() {
+            self.cancel_pending_tree_scan();
+        } else {
+            self.schedule_tree_scan(
+                TreeScanJobKind::MountWorkspace {
+                    workspace_id,
+                    workspace_name,
+                    projects: projects_to_mount,
+                    prune_missing: false,
+                    show_refresh_notification: false,
+                    show_missing_notification: true,
+                },
+                None,
+            );
         }
     }
 
     pub(super) fn enter_temporary_session(&mut self) {
+        self.cancel_pending_tree_scan();
         self.workspace.active = None;
         self.workspace.show_sample_demo = true;
         self.workspace.missing_projects.clear();
@@ -626,7 +968,7 @@ impl BlackHoleApp {
         name: &str,
         adopt_current_projects: bool,
     ) -> Result<WorkspaceManifest, String> {
-        self.persist_active_workspace();
+        self.persist_active_workspace_and_flush();
 
         let existing_project_paths: Vec<PathBuf> = if adopt_current_projects {
             self.explorer
@@ -685,7 +1027,7 @@ impl BlackHoleApp {
         if self.workspace.active.as_ref().is_some_and(|m| m.id == id) {
             return Ok(());
         }
-        self.persist_active_workspace();
+        self.persist_active_workspace_and_flush();
         let manifest = self.workspace.store.load_workspace(id)?;
         let name = manifest.name.clone();
         self.activate_workspace_manifest(manifest, true);
@@ -717,6 +1059,7 @@ impl BlackHoleApp {
         id: &str,
         new_name: &str,
     ) -> Result<WorkspaceManifest, String> {
+        self.flush_workspace_persistence();
         let updated = self.workspace.store.rename_workspace(id, new_name)?;
         if let Some(active) = self.workspace.active.as_mut()
             && active.id == id
@@ -734,6 +1077,8 @@ impl BlackHoleApp {
 
     pub(super) fn delete_workspace_by_id(&mut self, id: &str) -> Result<(), String> {
         let was_active = self.workspace.active.as_ref().is_some_and(|m| m.id == id);
+        self.workspace.persister.cancel_pending(id);
+        self.flush_workspace_persistence();
         self.workspace.store.delete_workspace(id)?;
         if self.workspace.confirm_delete_id.as_deref() == Some(id) {
             self.workspace.confirm_delete_id = None;
@@ -781,7 +1126,7 @@ impl BlackHoleApp {
             return Err("Nenhum workspace ativo para realocar o projeto.".to_owned());
         };
         workspace::relocate_project(manifest, old_path, new_path)?;
-        self.persist_active_workspace();
+        self.persist_active_workspace_and_flush();
         self.remount_active_workspace();
         if self
             .explorer
@@ -971,7 +1316,7 @@ impl BlackHoleApp {
             self.workspace.wizard.selected_cluster_ids.clone()
         };
 
-        self.persist_active_workspace();
+        self.persist_active_workspace_and_flush();
 
         let mut manifest = match self.workspace.store.create_workspace(&name) {
             Ok(m) => m,
@@ -1035,9 +1380,10 @@ impl BlackHoleApp {
             .as_ref()
             .is_some_and(|active| active.id == id)
         {
-            self.persist_active_workspace();
+            self.persist_active_workspace_and_flush();
             self.workspace.active.clone().unwrap()
         } else {
+            self.flush_workspace_persistence();
             self.workspace.store.load_workspace(id)?
         };
         self.workspace.edit_modal.open_from_manifest(&manifest);
@@ -1065,6 +1411,7 @@ impl BlackHoleApp {
         let scope_cluster_ids = self.workspace.edit_modal.attached_cluster_ids.clone();
 
         let saved = if let Some(editing_id) = draft.editing_cluster_id.as_deref() {
+            self.flush_workspace_persistence();
             let updated = Cluster {
                 id: editing_id.to_owned(),
                 name: trimmed_name.to_owned(),
@@ -1151,7 +1498,9 @@ impl BlackHoleApp {
             .as_ref()
             .is_some_and(|m| m.id == original_id);
         if is_active {
-            self.persist_active_workspace();
+            self.persist_active_workspace_and_flush();
+        } else {
+            self.flush_workspace_persistence();
         }
 
         let mut manifest =
@@ -4370,6 +4719,7 @@ impl BlackHoleApp {
                     }
                 }
                 EditAction::DeleteGlobalCluster(cluster_id) => {
+                    self.flush_workspace_persistence();
                     match self.workspace.store.delete_cluster(&cluster_id) {
                         Ok(_) => {
                             self.workspace

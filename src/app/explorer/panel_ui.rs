@@ -35,6 +35,9 @@ impl BlackHoleApp {
 
         ui.horizontal(|ui| {
             label(ui, "Explorador", SECONDARY, 12.0);
+            if self.explorer.tree_scan_in_progress {
+                label(ui, "Atualizando...", MUTED, 11.0);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 if icons::small_button(
