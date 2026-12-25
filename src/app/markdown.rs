@@ -1,4 +1,5 @@
 use super::media::{InlineImageStatus, MediaViewerState, open_url_safely};
+use super::state::TextFingerprint;
 use crate::{
     icons::{self, Icon},
     theme::{
@@ -6,7 +7,9 @@ use crate::{
     },
 };
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum MarkdownViewMode {
@@ -79,10 +82,161 @@ enum InlineSpan {
     Image { alt: String, url: String },
 }
 
-pub(super) fn markdown_toolbar_ui(ui: &mut egui::Ui, mode: &mut MarkdownViewMode, text: &str) {
-    let words = text.split_whitespace().count();
-    let lines = text.split('\n').count();
+#[derive(Clone, Debug)]
+struct CachedMarkdownDoc {
+    stats_fingerprint: Option<TextFingerprint>,
+    word_count: usize,
+    line_count: usize,
+    ast_fingerprint: Option<TextFingerprint>,
+    blocks: Arc<Vec<MdBlock>>,
+    highlight_font_size_bits: u32,
+    highlight_ppp_bits: u32,
+    code_highlights: HashMap<usize, Arc<egui::Galley>>,
+}
 
+impl Default for CachedMarkdownDoc {
+    fn default() -> Self {
+        Self {
+            stats_fingerprint: None,
+            word_count: 0,
+            line_count: 1,
+            ast_fingerprint: None,
+            blocks: Arc::new(Vec::new()),
+            highlight_font_size_bits: 0,
+            highlight_ppp_bits: 0,
+            code_highlights: HashMap::new(),
+        }
+    }
+}
+
+/// Per-document cache for Markdown stats, parsed block AST, and highlighted code-block galleys.
+#[derive(Clone, Debug, Default)]
+pub(super) struct MarkdownCache {
+    entries: HashMap<u64, CachedMarkdownDoc>,
+    #[cfg(test)]
+    parse_count: u64,
+    #[cfg(test)]
+    highlight_count: u64,
+}
+
+impl MarkdownCache {
+    pub(super) fn stats(
+        &mut self,
+        doc_id: u64,
+        text: &str,
+        fingerprint: TextFingerprint,
+    ) -> (usize, usize) {
+        let entry = self.entries.entry(doc_id).or_default();
+        if entry.stats_fingerprint != Some(fingerprint) {
+            entry.word_count = text.split_whitespace().count();
+            entry.line_count = text.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
+            entry.stats_fingerprint = Some(fingerprint);
+        }
+        (entry.word_count, entry.line_count)
+    }
+
+    fn blocks(
+        &mut self,
+        doc_id: u64,
+        text: &str,
+        fingerprint: TextFingerprint,
+    ) -> Arc<Vec<MdBlock>> {
+        let entry = self.entries.entry(doc_id).or_default();
+        if entry.ast_fingerprint != Some(fingerprint) {
+            entry.blocks = Arc::new(parse_markdown(text));
+            entry.ast_fingerprint = Some(fingerprint);
+            entry.code_highlights.clear();
+            #[cfg(test)]
+            {
+                self.parse_count += 1;
+            }
+        }
+        Arc::clone(&entry.blocks)
+    }
+
+    fn code_block_galley(
+        &mut self,
+        ui: &egui::Ui,
+        doc_id: u64,
+        code_slot: usize,
+        language: &str,
+        code: &str,
+        font_size: f32,
+    ) -> Arc<egui::Galley> {
+        let font_bits = font_size.to_bits();
+        let ppp_bits = ui.ctx().pixels_per_point().to_bits();
+        let entry = self.entries.entry(doc_id).or_default();
+        if entry.highlight_font_size_bits != font_bits || entry.highlight_ppp_bits != ppp_bits {
+            entry.code_highlights.clear();
+            entry.highlight_font_size_bits = font_bits;
+            entry.highlight_ppp_bits = ppp_bits;
+        }
+        if let Some(galley) = entry.code_highlights.get(&code_slot) {
+            return Arc::clone(galley);
+        }
+
+        let code_lang = if language.is_empty() { "txt" } else { language };
+        let theme = egui_extras::syntax_highlighting::CodeTheme::dark(font_size.max(12.0));
+        let mut job = egui_extras::syntax_highlighting::highlight(
+            ui.ctx(),
+            ui.style(),
+            &theme,
+            code,
+            code_lang,
+        );
+        job.wrap.max_width = f32::INFINITY;
+        for section in &mut job.sections {
+            section.format.font_id = FontId::monospace((font_size * 0.92).max(11.5));
+            if section.format.color == Color32::from_rgb(126, 112, 90) {
+                section.format.color = MUTED;
+            }
+        }
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        entry.code_highlights.insert(code_slot, Arc::clone(&galley));
+        #[cfg(test)]
+        {
+            self.highlight_count += 1;
+        }
+        galley
+    }
+
+    pub(super) fn evict_doc(&mut self, doc_id: u64) {
+        self.entries.remove(&doc_id);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn parse_count(&self) -> u64 {
+        self.parse_count
+    }
+
+    #[cfg(test)]
+    pub(super) fn highlight_count(&self) -> u64 {
+        self.highlight_count
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_doc(&self, doc_id: u64) -> bool {
+        self.entries.contains_key(&doc_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_code_highlight_count(&self, doc_id: u64) -> usize {
+        self.entries
+            .get(&doc_id)
+            .map_or(0, |entry| entry.code_highlights.len())
+    }
+}
+
+pub(super) fn markdown_toolbar_ui(
+    ui: &mut egui::Ui,
+    mode: &mut MarkdownViewMode,
+    words: usize,
+    lines: usize,
+) {
     egui::Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, BORDER))
@@ -137,16 +291,19 @@ pub(super) fn markdown_toolbar_ui(ui: &mut egui::Ui, mode: &mut MarkdownViewMode
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_markdown_preview(
     ui: &mut egui::Ui,
     pane_id: u64,
     doc_id: u64,
     text: &str,
+    fingerprint: TextFingerprint,
     doc_path: Option<&Path>,
     font_size: f32,
+    cache: &mut MarkdownCache,
     media: &mut MediaViewerState,
 ) {
-    let blocks = parse_markdown(text);
+    let blocks = cache.blocks(doc_id, text, fingerprint);
     let scale = (font_size / 14.0).clamp(0.85, 1.5);
     let base_dir = doc_path.and_then(Path::parent);
 
@@ -178,15 +335,19 @@ pub(super) fn render_markdown_preview(
                         return;
                     }
                     ui.spacing_mut().item_spacing.y = 8.0 * scale;
+                    let mut code_slot = 0usize;
                     for (idx, block) in blocks.iter().enumerate() {
                         render_block(
                             ui,
+                            doc_id,
                             block,
                             idx,
+                            &mut code_slot,
                             scale,
                             font_size,
                             max_content_w,
                             base_dir,
+                            cache,
                             media,
                         );
                     }
@@ -197,12 +358,15 @@ pub(super) fn render_markdown_preview(
 #[allow(clippy::too_many_arguments)]
 fn render_block(
     ui: &mut egui::Ui,
+    doc_id: u64,
     block: &MdBlock,
     block_idx: usize,
+    code_slot: &mut usize,
     scale: f32,
     font_size: f32,
     max_width: f32,
     base_dir: Option<&Path>,
+    cache: &mut MarkdownCache,
     media: &mut MediaViewerState,
 ) {
     match block {
@@ -240,12 +404,8 @@ fn render_block(
             );
         }
         MdBlock::CodeBlock { language, code } => {
-            let code_lang = if language.is_empty() {
-                "txt"
-            } else {
-                language.as_str()
-            };
-            let theme = egui_extras::syntax_highlighting::CodeTheme::dark(font_size.max(12.0));
+            let slot = *code_slot;
+            *code_slot += 1;
             egui::Frame::new()
                 .fill(CANVAS)
                 .stroke(Stroke::new(1.0, BORDER))
@@ -264,23 +424,12 @@ fn render_block(
                         });
                         ui.add_space(4.0);
                     }
-                    let mut job = egui_extras::syntax_highlighting::highlight(
-                        ui.ctx(),
-                        ui.style(),
-                        &theme,
-                        code,
-                        code_lang,
-                    );
-                    for section in &mut job.sections {
-                        section.format.font_id = FontId::monospace((font_size * 0.92).max(11.5));
-                        if section.format.color == Color32::from_rgb(126, 112, 90) {
-                            section.format.color = MUTED;
-                        }
-                    }
+                    let galley =
+                        cache.code_block_galley(ui, doc_id, slot, language, code, font_size);
                     egui::ScrollArea::horizontal()
-                        .id_salt(("md-code", block_idx, code.len()))
+                        .id_salt(("md-code", slot, code.len()))
                         .show(ui, |ui| {
-                            ui.add(egui::Label::new(job).selectable(true));
+                            ui.add(egui::Label::new(galley).selectable(true));
                         });
                 });
         }
@@ -300,12 +449,15 @@ fn render_block(
                     for (sub_idx, sub) in inner.iter().enumerate() {
                         render_block(
                             ui,
+                            doc_id,
                             sub,
                             block_idx * 100 + sub_idx,
+                            code_slot,
                             scale,
                             font_size,
                             (max_width - 28.0).max(80.0),
                             base_dir,
+                            cache,
                             media,
                         );
                     }

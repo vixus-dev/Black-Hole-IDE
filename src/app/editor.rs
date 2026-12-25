@@ -7,7 +7,7 @@ use super::split::LayoutPreset;
 use super::split::{
     DropZone, MAX_EDITOR_PANES, SplitAxis, SplitDragPayload, compute_drop_zone, drop_preview_rect,
 };
-use super::state::PendingClose;
+use super::state::{EditorState, PendingClose, TextFingerprint};
 use crate::{
     documents::{Document, DocumentKind, format_project_display_path, same_file_path},
     icons::{self, Icon},
@@ -214,6 +214,7 @@ impl BlackHoleApp {
         } else if self.editor.layout.editor_pane_count() > 1 {
             let pane_id = self.editor.layout.focused_editor;
             if self.editor.layout.close_editor_pane(pane_id) {
+                self.editor.metrics_cache.evict_pane(pane_id);
                 self.editor.sync_from_layout();
                 self.persist_active_workspace();
             }
@@ -1020,6 +1021,7 @@ impl BlackHoleApp {
                     self.editor.activate_in_pane(pane_id, doc_id);
                     self.persist_active_workspace();
                 } else if close_empty_pane && self.editor.layout.close_editor_pane(pane_id) {
+                    self.editor.metrics_cache.evict_pane(pane_id);
                     self.editor.sync_from_layout();
                     self.persist_active_workspace();
                 }
@@ -1079,6 +1081,7 @@ impl BlackHoleApp {
         }
 
         let is_markdown = self.editor.documents[index].is_markdown();
+        let mut precomputed_fingerprint = None;
         if is_markdown {
             let mut mode = self
                 .editor
@@ -1086,20 +1089,34 @@ impl BlackHoleApp {
                 .get(&doc_id)
                 .copied()
                 .unwrap_or(MarkdownViewMode::Preview);
-            markdown_toolbar_ui(ui, &mut mode, &self.editor.documents[index].text);
+            let fingerprint = TextFingerprint::of(&self.editor.documents[index].text);
+            precomputed_fingerprint = Some(fingerprint);
+            let (words, lines) = self.editor.markdown_cache.stats(
+                doc_id,
+                &self.editor.documents[index].text,
+                fingerprint,
+            );
+            markdown_toolbar_ui(ui, &mut mode, words, lines);
             self.editor.markdown_modes.insert(doc_id, mode);
 
             match mode {
                 MarkdownViewMode::Preview => {
-                    let text_clone = self.editor.documents[index].text.clone();
+                    let EditorState {
+                        documents,
+                        markdown_cache,
+                        media,
+                        ..
+                    } = &mut self.editor;
                     render_markdown_preview(
                         ui,
                         pane_id,
                         doc_id,
-                        &text_clone,
+                        &documents[index].text,
+                        fingerprint,
                         doc_path.as_deref(),
                         font_size,
-                        &mut self.editor.media,
+                        markdown_cache,
+                        media,
                     );
                     return;
                 }
@@ -1121,17 +1138,25 @@ impl BlackHoleApp {
                         avail.y_range(),
                         Stroke::new(1.0, BORDER),
                     );
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(left_rect)
-                            .id_salt(("md-split-src", pane_id, doc_id))
-                            .layout(Layout::top_down(Align::Min)),
-                        |ui| {
-                            ui.set_clip_rect(left_rect);
-                            self.render_text_editor_area(ui, pane_id, index, left_rect, font_size);
-                        },
-                    );
-                    let text_clone = self.editor.documents[index].text.clone();
+                    let after_fingerprint = ui
+                        .scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(left_rect)
+                                .id_salt(("md-split-src", pane_id, doc_id))
+                                .layout(Layout::top_down(Align::Min)),
+                            |ui| {
+                                ui.set_clip_rect(left_rect);
+                                self.render_text_editor_area(
+                                    ui,
+                                    pane_id,
+                                    index,
+                                    left_rect,
+                                    font_size,
+                                    Some(fingerprint),
+                                )
+                            },
+                        )
+                        .inner;
                     ui.scope_builder(
                         egui::UiBuilder::new()
                             .max_rect(right_rect)
@@ -1139,14 +1164,22 @@ impl BlackHoleApp {
                             .layout(Layout::top_down(Align::Min)),
                         |ui| {
                             ui.set_clip_rect(right_rect);
+                            let EditorState {
+                                documents,
+                                markdown_cache,
+                                media,
+                                ..
+                            } = &mut self.editor;
                             render_markdown_preview(
                                 ui,
                                 pane_id,
                                 doc_id,
-                                &text_clone,
+                                &documents[index].text,
+                                after_fingerprint,
                                 doc_path.as_deref(),
                                 font_size,
-                                &mut self.editor.media,
+                                markdown_cache,
+                                media,
                             );
                         },
                     );
@@ -1156,7 +1189,14 @@ impl BlackHoleApp {
             }
         }
 
-        self.render_text_editor_area(ui, pane_id, index, pane_rect, font_size);
+        self.render_text_editor_area(
+            ui,
+            pane_id,
+            index,
+            pane_rect,
+            font_size,
+            precomputed_fingerprint,
+        );
     }
 
     fn render_text_editor_area(
@@ -1166,11 +1206,18 @@ impl BlackHoleApp {
         index: usize,
         pane_rect: Rect,
         font_size: f32,
-    ) {
+        precomputed_fingerprint: Option<TextFingerprint>,
+    ) -> TextFingerprint {
         let lang = self.editor.documents[index].language();
         let theme = egui_extras::syntax_highlighting::CodeTheme::dark(font_size);
         let doc_id = self.editor.documents[index].id;
-        let line_count = self.editor.documents[index].text.split('\n').count();
+        let fingerprint_before = precomputed_fingerprint
+            .unwrap_or_else(|| TextFingerprint::of(&self.editor.documents[index].text));
+        let line_count = self.editor.metrics_cache.line_count(
+            doc_id,
+            &self.editor.documents[index].text,
+            fingerprint_before,
+        );
         let narrow_pane = pane_rect.width() < 360.0;
         let gutter_w = if narrow_pane { 36.0 } else { 56.0 };
         let gutter_gap = if narrow_pane { 8.0 } else { 12.0 };
@@ -1185,6 +1232,7 @@ impl BlackHoleApp {
             .layout
             .editor_pane(pane_id)
             .map_or(1, |p| p.column.max(1));
+        let mut fingerprint_after = fingerprint_before;
 
         egui::ScrollArea::both()
             .id_salt(("editor-scroll", pane_id, doc_id))
@@ -1232,6 +1280,17 @@ impl BlackHoleApp {
                         .layouter(&mut layouter)
                         .show(ui);
 
+                    if output.response.changed()
+                        || self.editor.documents[index].text.len() != fingerprint_before.len
+                    {
+                        fingerprint_after = TextFingerprint::of(&self.editor.documents[index].text);
+                        self.editor.metrics_cache.line_count(
+                            doc_id,
+                            &self.editor.documents[index].text,
+                            fingerprint_after,
+                        );
+                    }
+
                     if output.response.has_focus() || output.response.clicked() {
                         self.editor.layout.focused_editor = pane_id;
                     }
@@ -1244,7 +1303,7 @@ impl BlackHoleApp {
                         && let Some((target_id, jump_line, jump_col)) = self.editor.pending_jump
                         && target_id == doc_id
                     {
-                        let char_idx = char_offset_for_line_col(
+                        let (char_idx, resolved_line, resolved_col) = char_offset_and_line_col(
                             &self.editor.documents[index].text,
                             jump_line,
                             jump_col,
@@ -1256,8 +1315,23 @@ impl BlackHoleApp {
                             .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
                         output.state.store(ui.ctx(), output.response.id);
                         output.response.request_focus();
-                        let target_y =
-                            output.galley_pos.y + (jump_line.saturating_sub(1) as f32) * row_height;
+                        let target_y = output
+                            .galley
+                            .rows
+                            .iter()
+                            .scan(1usize, |logical_line, row| {
+                                let current = *logical_line;
+                                if row.ends_with_newline {
+                                    *logical_line += 1;
+                                }
+                                Some((current, row.rect()))
+                            })
+                            .find(|(line, _)| *line == resolved_line)
+                            .map_or(
+                                output.galley_pos.y
+                                    + (resolved_line.saturating_sub(1) as f32) * row_height,
+                                |(_, rect)| output.galley_pos.y + rect.top(),
+                            );
                         ui.scroll_to_rect(
                             Rect::from_min_size(
                                 egui::pos2(output.galley_pos.x, target_y),
@@ -1265,22 +1339,27 @@ impl BlackHoleApp {
                             ),
                             Some(Align::Center),
                         );
-                        current_line = jump_line;
-                        current_col = jump_col;
+                        current_line = resolved_line;
+                        current_col = resolved_col;
+                        self.editor.metrics_cache.record_cursor_pos(
+                            pane_id,
+                            doc_id,
+                            fingerprint_after,
+                            char_idx,
+                            resolved_line,
+                            resolved_col,
+                        );
                         self.editor.pending_jump = None;
                         self.editor.pending_jump_pane = None;
                     } else if let Some(range) = output.cursor_range {
                         let char_index: usize = range.primary.index.into();
-                        let mut line = 1usize;
-                        let mut col = 1usize;
-                        for ch in self.editor.documents[index].text.chars().take(char_index) {
-                            if ch == '\n' {
-                                line += 1;
-                                col = 1;
-                            } else {
-                                col += 1;
-                            }
-                        }
+                        let (line, col) = self.editor.metrics_cache.cursor_line_col(
+                            pane_id,
+                            doc_id,
+                            &self.editor.documents[index].text,
+                            fingerprint_after,
+                            char_index,
+                        );
                         current_line = line;
                         current_col = col;
                     }
@@ -1291,23 +1370,38 @@ impl BlackHoleApp {
                         gutter.top()..=gutter_bottom,
                         Stroke::new(1., BORDER),
                     );
+                    let clip_y = ui.clip_rect().y_range();
+                    let gutter_text_x = gutter.right() - if narrow_pane { 8. } else { 14. };
                     let mut logical_line = 1usize;
                     let mut is_start_of_logical_line = true;
+                    #[cfg(test)]
+                    let mut painted_rows = 0usize;
                     for row in &output.galley.rows {
+                        let row_rect = row.rect();
+                        let row_top = output.galley_pos.y + row_rect.top();
+                        if row_top > clip_y.max {
+                            break;
+                        }
                         if is_start_of_logical_line {
-                            let row_rect = row.rect();
-                            let y = output.galley_pos.y + row_rect.center().y;
-                            ui.painter().text(
-                                egui::pos2(gutter.right() - if narrow_pane { 8. } else { 14. }, y),
-                                egui::Align2::RIGHT_CENTER,
-                                logical_line.to_string(),
-                                font.clone(),
-                                if logical_line == current_line {
-                                    ACCENT
-                                } else {
-                                    MUTED.gamma_multiply(0.8)
-                                },
-                            );
+                            let row_bottom = output.galley_pos.y + row_rect.bottom();
+                            if row_bottom >= clip_y.min {
+                                let y = output.galley_pos.y + row_rect.center().y;
+                                ui.painter().text(
+                                    egui::pos2(gutter_text_x, y),
+                                    egui::Align2::RIGHT_CENTER,
+                                    logical_line.to_string(),
+                                    font.clone(),
+                                    if logical_line == current_line {
+                                        ACCENT
+                                    } else {
+                                        MUTED.gamma_multiply(0.8)
+                                    },
+                                );
+                                #[cfg(test)]
+                                {
+                                    painted_rows += 1;
+                                }
+                            }
                         }
                         if row.ends_with_newline {
                             logical_line += 1;
@@ -1316,6 +1410,10 @@ impl BlackHoleApp {
                             is_start_of_logical_line = false;
                         }
                     }
+                    #[cfg(test)]
+                    self.editor
+                        .metrics_cache
+                        .set_last_gutter_painted_rows(painted_rows);
                 });
             });
 
@@ -1327,19 +1425,28 @@ impl BlackHoleApp {
             self.editor.line = current_line;
             self.editor.column = current_col;
         }
+        fingerprint_after
     }
 }
 
-fn char_offset_for_line_col(text: &str, target_line: usize, target_col: usize) -> usize {
+fn char_offset_and_line_col(
+    text: &str,
+    target_line: usize,
+    target_col: usize,
+) -> (usize, usize, usize) {
+    let target_line = target_line.max(1);
+    let target_col = target_col.max(1);
     let mut line = 1usize;
     let mut col = 1usize;
+    let mut total_chars = 0usize;
     for (idx, ch) in text.chars().enumerate() {
+        total_chars = idx + 1;
         if line == target_line && col >= target_col {
-            return idx;
+            return (idx, line, col);
         }
         if ch == '\n' {
             if line == target_line {
-                return idx;
+                return (idx, line, col);
             }
             line += 1;
             col = 1;
@@ -1347,7 +1454,7 @@ fn char_offset_for_line_col(text: &str, target_line: usize, target_col: usize) -
             col += 1;
         }
     }
-    text.chars().count()
+    (total_chars, line, col)
 }
 
 pub(super) fn pane_tab_bar_height(pane_rect: Rect) -> f32 {

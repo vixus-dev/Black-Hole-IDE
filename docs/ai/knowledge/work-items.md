@@ -1,7 +1,7 @@
 # Registro de planejamento e rastreabilidade
 
 - **Projeto / fonte de verdade do backlog:** Black-Hole-IDE / GitHub (`https://github.com/vixus-dev/Black-Hole-IDE/issues`) + documentos locais em [docs/prototipo 01](../../prototipo%2001/00-LEIA-ME.md)
-- **Atualização / responsável / snapshot das fontes:** 2026-12-24 / Nexus (atualização pós-entrega `issue-interface-004` / `v0.6.13` na branch `fix/issue-02-draw-checkerboard`)
+- **Atualização / responsável / snapshot das fontes:** 2026-12-25 / Nexus (atualização pós-entrega `issue-interface-006` / `v0.6.14` na branch `fix/issue-06-markdown-editor-cache`)
 - **Convenção de IDs:** `epico-NNN`, `issue-core-NNN`, `issue-interface-NNN`, `tarefa-core-NNN-NN`, `tarefa-interface-NNN-NN`
 
 ## Divisão por áreas do projeto
@@ -30,7 +30,7 @@
 | `issue-core-003` | `Core/Integração Java` | Relacionada pós-entrega a `epico-001` / Eliminar varredura síncrona de disco e leitura de `.class` na UI durante pré-flight de execução (`src/runtime/coordinator.rs`, `src/runtime/snapshot_cache.rs`, `src/runtime/java_source.rs`, `src/app/execution.rs`) | Sem dependências bloqueantes | Planejada (publicada no GitHub em 2026-12-24) | GitHub `vixus-dev/Black-Hole-IDE` [#3](https://github.com/vixus-dev/Black-Hole-IDE/issues/3) (confirmado via `gh issue create`) |
 | `issue-interface-005` | `Interface/Editor` | Relacionada pós-entrega a `epico-001` / Evitar clonagem por frame do buffer de saída do Terminal Nativo (`src/app/console/terminal_ui.rs`) | Sem dependências bloqueantes | Planejada (publicada no GitHub em 2026-12-24) | GitHub `vixus-dev/Black-Hole-IDE` [#4](https://github.com/vixus-dev/Black-Hole-IDE/issues/4) (confirmado via `gh issue create`) |
 | `issue-core-004` | `Core/Integração Java` | Sem épico pai / Persistência assíncrona do workspace (`sync_all`) e varredura não bloqueante da árvore de projetos (`src/workspace.rs`, `src/documents.rs`, `src/app/workspace_ui.rs`, `src/app/explorer/tree.rs`) | Sem dependências bloqueantes | Planejada (publicada no GitHub em 2026-12-24) | GitHub `vixus-dev/Black-Hole-IDE` [#5](https://github.com/vixus-dev/Black-Hole-IDE/issues/5) (confirmado via `gh issue create`) |
-| `issue-interface-006` | `Interface/Editor` | Sem épico pai / Cache de AST/highlight no preview Markdown e redução de custo por frame no editor (`src/app/markdown.rs`, `src/app/editor.rs`) | Sem dependências bloqueantes | Planejada (publicada no GitHub em 2026-12-24) | GitHub `vixus-dev/Black-Hole-IDE` [#6](https://github.com/vixus-dev/Black-Hole-IDE/issues/6) (confirmado via `gh issue create`) |
+| `issue-interface-006` | `Interface/Editor` | Sem épico pai / Cache de AST/highlight no preview Markdown e redução de custo por frame no editor (`src/app/markdown.rs`, `src/app/editor.rs`, `src/app/state.rs`) | Sem dependências bloqueantes | Validada localmente (`v0.6.14`, branch `fix/issue-06-markdown-editor-cache`; `CA-IS-01` a `CA-IS-03` + gate pré-MR Jacquin aprovado) | GitHub `vixus-dev/Black-Hole-IDE` [#6](https://github.com/vixus-dev/Black-Hole-IDE/issues/6) (issue remota mantida aberta; encerramento externo separado) |
 
 ## Tarefas previstas para as issues abertas
 
@@ -43,4 +43,4 @@
 | `tarefa-interface-005-01` | `issue-interface-005` / `Interface/Editor` / pós-`epico-001` | `solaris-main` | Sem dependências; `src/app/console/terminal_ui.rs` | `CA-IS-01` a `CA-IS-03` | Pendente |
 | `tarefa-core-004-01` | `issue-core-004` / `Core/Integração Java` / — | `lunaris-rust` | Sem dependências; `src/workspace.rs`, `src/documents.rs` | `CA-IS-01` a `CA-IS-04` | Pendente |
 | `tarefa-core-004-02` | `issue-core-004` / `Interface/Editor` / — | `solaris-main` | Depende de `tarefa-core-004-01`; `src/app/workspace_ui.rs`, `src/app/explorer/actions.rs`, `src/app/explorer/tree.rs`, `src/app/mod.rs` | `CA-IS-01` a `CA-IS-04` | Pendente |
-| `tarefa-interface-006-01` | `issue-interface-006` / `Interface/Editor` / — | `solaris-main` | Sem dependências; `src/app/markdown.rs`, `src/app/editor.rs`, `src/app/state.rs`, `src/app/tests.rs` | `CA-IS-01` a `CA-IS-03` | Pendente |
+| `tarefa-interface-006-01` | `issue-interface-006` / `Interface/Editor` / — | `solaris-main` | Sem dependências; `src/app/markdown.rs`, `src/app/editor.rs`, `src/app/state.rs`, `src/app/workspace_ui.rs`, `src/app/tests.rs` | `CA-IS-01` a `CA-IS-03` | Concluída e validada localmente (`fmt`, `clippy -D warnings`, `test --locked` + gate pré-MR Jacquin aprovado; `v0.6.14`) |
