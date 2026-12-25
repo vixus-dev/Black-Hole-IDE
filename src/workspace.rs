@@ -13,16 +13,21 @@
 #![allow(dead_code)]
 
 use crate::documents::{
-    FileNode, ProjectTreeFilter, read_project_tree_with_options, same_file_path,
+    FileNode, ProjectTreeFilter, read_project_tree_with_options,
+    read_project_tree_with_options_cancellable, same_file_path,
 };
 use crate::settings::{IdePreferences, ShortcutAction, ShortcutBinding, ThemeId, UiDensity};
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: u32 = 1;
 const MAX_WORKSPACE_ID_LEN: usize = 64;
@@ -33,6 +38,462 @@ const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_FONT_SIZE: f32 = 15.0;
 
 static NEXT_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static THREAD_SYNC_ALL_COUNT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Retorna quantas vezes `file.sync_all()` foi executado na thread atual por `workspace.rs`.
+#[cfg(test)]
+pub fn sync_all_count_on_current_thread() -> u64 {
+    THREAD_SYNC_ALL_COUNT.with(Cell::get)
+}
+
+pub const DEFAULT_PERSIST_DEBOUNCE: Duration = Duration::from_millis(120);
+
+struct PersistQueueState {
+    pending: BTreeMap<String, WorkspaceManifest>,
+    debounce_until: Option<Instant>,
+    flush_requested: u64,
+    flush_completed: u64,
+    last_flush_error: Option<String>,
+    async_errors: Vec<String>,
+    enqueued_count: u64,
+    writes_completed: u64,
+    flushes_completed: u64,
+    shutdown: bool,
+}
+
+/// Worker dedicado para gravação assíncrona, coalescida e com debounce de `workspace.dat`.
+///
+/// Garante que a thread de UI nunca execute `file.sync_all()` durante interações frequentes
+/// (abrir/trocar/fechar abas, alternar painéis), mantendo escrita atômica e flush síncrono
+/// garantido em [`WorkspacePersistenceWorker::flush`] e [`Drop`].
+pub struct WorkspacePersistenceWorker {
+    store: WorkspaceStore,
+    shared: Arc<(Mutex<PersistQueueState>, Condvar)>,
+    debounce: Duration,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl WorkspacePersistenceWorker {
+    pub fn new(store: WorkspaceStore, on_notify: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self::with_debounce(store, DEFAULT_PERSIST_DEBOUNCE, on_notify)
+    }
+
+    pub fn with_debounce(
+        store: WorkspaceStore,
+        debounce: Duration,
+        on_notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let shared = Arc::new((
+            Mutex::new(PersistQueueState {
+                pending: BTreeMap::new(),
+                debounce_until: None,
+                flush_requested: 0,
+                flush_completed: 0,
+                last_flush_error: None,
+                async_errors: Vec::new(),
+                enqueued_count: 0,
+                writes_completed: 0,
+                flushes_completed: 0,
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_shared = Arc::clone(&shared);
+        let worker_store = store.clone();
+        let thread = std::thread::Builder::new()
+            .name("black-hole-workspace-persist".to_owned())
+            .spawn(move || {
+                let (lock, cvar) = &*worker_shared;
+                loop {
+                    let (batch, flush_target, is_shutdown) = {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            let flush_pending = guard.flush_requested > guard.flush_completed;
+                            if guard.shutdown {
+                                let batch = std::mem::take(&mut guard.pending);
+                                let target = guard.flush_requested;
+                                guard.debounce_until = None;
+                                break (batch, Some(target), true);
+                            }
+                            if flush_pending {
+                                let batch = std::mem::take(&mut guard.pending);
+                                let target = guard.flush_requested;
+                                guard.debounce_until = None;
+                                break (batch, Some(target), false);
+                            }
+                            if !guard.pending.is_empty() {
+                                if let Some(deadline) = guard.debounce_until {
+                                    let now = Instant::now();
+                                    if now < deadline {
+                                        let (new_guard, _) = cvar
+                                            .wait_timeout(guard, deadline - now)
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        guard = new_guard;
+                                        continue;
+                                    }
+                                }
+                                let batch = std::mem::take(&mut guard.pending);
+                                guard.debounce_until = None;
+                                break (batch, None, false);
+                            }
+                            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+
+                    let mut batch_err: Option<String> = None;
+                    for (_id, manifest) in batch {
+                        match worker_store.save_workspace(&manifest) {
+                            Ok(()) => {
+                                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.writes_completed += 1;
+                            }
+                            Err(err) => {
+                                if batch_err.is_none() {
+                                    batch_err = Some(err.clone());
+                                }
+                                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.async_errors.push(err);
+                            }
+                        }
+                    }
+
+                    if let Some(target) = flush_target {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.flush_completed = guard.flush_completed.max(target);
+                        if !is_shutdown {
+                            guard.flushes_completed += 1;
+                        }
+                        if let Some(err) = batch_err {
+                            guard.last_flush_error = Some(err);
+                        }
+                        cvar.notify_all();
+                    } else if batch_err.is_some() {
+                        on_notify();
+                    }
+
+                    if is_shutdown {
+                        break;
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            store,
+            shared,
+            debounce,
+            thread,
+        }
+    }
+
+    /// Agenda gravação assíncrona do manifesto, coalescendo múltiplas atualizações do mesmo workspace.
+    /// Nunca executa I/O de disco ou `file.sync_all()` na thread chamadora (exceto fallback se a thread worker não pôde ser criada).
+    pub fn schedule(&self, manifest: WorkspaceManifest) -> Result<(), String> {
+        validate_manifest(&manifest)?;
+        if self.thread.is_none() {
+            self.store.save_workspace(&manifest)?;
+            let (lock, _cvar) = &*self.shared;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.enqueued_count += 1;
+            guard.writes_completed += 1;
+            return Ok(());
+        }
+        let (lock, cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pending.insert(manifest.id.clone(), manifest);
+        guard.enqueued_count += 1;
+        guard.debounce_until = Some(Instant::now() + self.debounce);
+        cvar.notify_all();
+        Ok(())
+    }
+
+    /// Remove uma gravação pendente na fila (ex.: antes de excluir o workspace).
+    pub fn cancel_pending(&self, workspace_id: &str) {
+        let (lock, _cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pending.remove(workspace_id);
+    }
+
+    /// Descarrega sincronamente todas as gravações pendentes e em curso no worker antes de retornar.
+    pub fn flush(&self) -> Result<(), String> {
+        if self.thread.is_none() {
+            return Ok(());
+        }
+        let (lock, cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.shutdown {
+            return Ok(());
+        }
+        guard.flush_requested += 1;
+        let target = guard.flush_requested;
+        guard.debounce_until = None;
+        cvar.notify_all();
+        while guard.flush_completed < target && !guard.shutdown {
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        guard.last_flush_error.take().map_or(Ok(()), Err)
+    }
+
+    /// Drena erros assíncronos ocorridos em gravações de fundo para exibição na UI.
+    pub fn take_async_errors(&self) -> Vec<String> {
+        let (lock, _cvar) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut guard.async_errors)
+    }
+
+    pub fn enqueued_count(&self) -> u64 {
+        let (lock, _cvar) = &*self.shared;
+        lock.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .enqueued_count
+    }
+
+    pub fn writes_completed(&self) -> u64 {
+        let (lock, _cvar) = &*self.shared;
+        lock.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .writes_completed
+    }
+
+    pub fn flushes_completed(&self) -> u64 {
+        let (lock, _cvar) = &*self.shared;
+        lock.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flushes_completed
+    }
+
+    pub fn has_pending(&self) -> bool {
+        let (lock, _cvar) = &*self.shared;
+        !lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .is_empty()
+    }
+}
+
+impl Drop for WorkspacePersistenceWorker {
+    fn drop(&mut self) {
+        {
+            let (lock, cvar) = &*self.shared;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutdown = true;
+            guard.debounce_until = None;
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Tipo de varredura de árvore executada pelo [`WorkspaceTreeWorker`].
+#[derive(Clone, Debug)]
+pub enum TreeScanJobKind {
+    MountWorkspace {
+        workspace_id: String,
+        workspace_name: String,
+        projects: Vec<WorkspaceProjectRef>,
+        prune_missing: bool,
+        show_refresh_notification: bool,
+        show_missing_notification: bool,
+    },
+    SyncNewProjects {
+        workspace_id: String,
+        projects_to_scan: Vec<WorkspaceProjectRef>,
+    },
+    RefreshStandalone {
+        paths: Vec<PathBuf>,
+        prune_missing: bool,
+        show_refresh_notification: bool,
+    },
+    AddStandaloneProject {
+        path: PathBuf,
+    },
+}
+
+#[derive(Clone)]
+struct TreeScanRequest {
+    generation: u64,
+    filter: ProjectTreeFilter,
+    kind: TreeScanJobKind,
+    expand_after_scan: Option<PathBuf>,
+}
+
+/// Resultado de uma varredura de árvore concluída em background.
+#[derive(Debug)]
+pub struct TreeScanResponse {
+    pub generation: u64,
+    pub kind: TreeScanJobKind,
+    pub results: Vec<MountedProject>,
+    pub expand_after_scan: Option<PathBuf>,
+}
+
+/// Worker dedicado para leitura e atualização assíncrona das árvores de projetos no disco.
+///
+/// Usa controle de geração (`AtomicU64`) para cancelar cooperativamente varreduras obsoletas
+/// sem congelar a thread de UI.
+pub struct WorkspaceTreeWorker {
+    latest_generation: Arc<AtomicU64>,
+    tx: Option<mpsc::Sender<TreeScanRequest>>,
+    fallback_res_tx: mpsc::Sender<TreeScanResponse>,
+    rx: mpsc::Receiver<TreeScanResponse>,
+    thread: Option<JoinHandle<()>>,
+}
+
+fn execute_tree_scan_request(
+    request: &TreeScanRequest,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<MountedProject>> {
+    let refs_to_scan: Vec<WorkspaceProjectRef> = match &request.kind {
+        TreeScanJobKind::MountWorkspace { projects, .. } => projects.clone(),
+        TreeScanJobKind::SyncNewProjects {
+            projects_to_scan, ..
+        } => projects_to_scan.clone(),
+        TreeScanJobKind::RefreshStandalone { paths, .. } => paths
+            .iter()
+            .map(|path| WorkspaceProjectRef {
+                id: String::new(),
+                path: path.clone(),
+                label: None,
+                jdk_home: None,
+            })
+            .collect(),
+        TreeScanJobKind::AddStandaloneProject { path } => vec![WorkspaceProjectRef {
+            id: String::new(),
+            path: path.clone(),
+            label: None,
+            jdk_home: None,
+        }],
+    };
+
+    let mut results = Vec::with_capacity(refs_to_scan.len());
+    for reference in refs_to_scan {
+        if is_cancelled() {
+            return None;
+        }
+        match read_project_tree_with_options_cancellable(
+            &reference.path,
+            request.filter,
+            Some(is_cancelled),
+        ) {
+            Ok(Some(root)) => {
+                results.push(MountedProject::Loaded { reference, root });
+            }
+            Ok(None) => return None,
+            Err(reason) => {
+                results.push(MountedProject::Missing { reference, reason });
+            }
+        }
+    }
+    if is_cancelled() {
+        return None;
+    }
+    Some(results)
+}
+
+impl WorkspaceTreeWorker {
+    pub fn new(on_notify: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let (req_tx, req_rx) = mpsc::channel::<TreeScanRequest>();
+        let (res_tx, res_rx) = mpsc::channel::<TreeScanResponse>();
+        let fallback_res_tx = res_tx.clone();
+        let latest_generation = Arc::new(AtomicU64::new(0));
+        let worker_gen = Arc::clone(&latest_generation);
+
+        let thread = std::thread::Builder::new()
+            .name("black-hole-tree-scan".to_owned())
+            .spawn(move || {
+                while let Ok(request) = req_rx.recv() {
+                    let target_gen = request.generation;
+                    if worker_gen.load(Ordering::Acquire) != target_gen {
+                        continue;
+                    }
+                    let is_cancelled = || worker_gen.load(Ordering::Acquire) != target_gen;
+                    let Some(results) = execute_tree_scan_request(&request, &is_cancelled) else {
+                        continue;
+                    };
+                    let _ = res_tx.send(TreeScanResponse {
+                        generation: target_gen,
+                        kind: request.kind,
+                        results,
+                        expand_after_scan: request.expand_after_scan,
+                    });
+                    on_notify();
+                }
+            })
+            .ok();
+
+        Self {
+            latest_generation,
+            tx: Some(req_tx),
+            fallback_res_tx,
+            rx: res_rx,
+            thread,
+        }
+    }
+
+    pub fn submit(
+        &self,
+        filter: ProjectTreeFilter,
+        kind: TreeScanJobKind,
+        expand_after_scan: Option<PathBuf>,
+    ) -> u64 {
+        let generation = self.latest_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let request = TreeScanRequest {
+            generation,
+            filter,
+            kind,
+            expand_after_scan,
+        };
+        if self.thread.is_some()
+            && let Some(tx) = &self.tx
+            && tx.send(request.clone()).is_ok()
+        {
+            return generation;
+        }
+        // Fallback síncrono caso a thread worker não tenha sido criada pelo SO.
+        if let Some(results) = execute_tree_scan_request(&request, &|| false) {
+            let _ = self.fallback_res_tx.send(TreeScanResponse {
+                generation,
+                kind: request.kind,
+                results,
+                expand_after_scan: request.expand_after_scan,
+            });
+        }
+        generation
+    }
+
+    pub fn latest_generation(&self) -> u64 {
+        self.latest_generation.load(Ordering::Acquire)
+    }
+
+    pub fn cancel_current(&self) -> u64 {
+        self.latest_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn try_recv(&self) -> Option<TreeScanResponse> {
+        self.rx.try_recv().ok()
+    }
+
+    #[cfg(test)]
+    pub fn recv_timeout(&self, timeout: Duration) -> Option<TreeScanResponse> {
+        self.rx.recv_timeout(timeout).ok()
+    }
+}
+
+impl Drop for WorkspaceTreeWorker {
+    fn drop(&mut self) {
+        self.latest_generation.store(u64::MAX, Ordering::Release);
+        self.tx.take();
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceGlobalState {
@@ -2418,7 +2879,11 @@ impl StagedFile {
                 )
             })?;
         file.write_all(bytes)
-            .and_then(|()| file.sync_all())
+            .and_then(|()| {
+                #[cfg(test)]
+                THREAD_SYNC_ALL_COUNT.with(|counter| counter.set(counter.get() + 1));
+                file.sync_all()
+            })
             .map_err(|error| {
                 format!(
                     "Não foi possível gravar dados temporários para {}: {error}.",
@@ -2643,6 +3108,10 @@ fn serialize_preferences(prefs: &IdePreferences) -> String {
         "hide_black_hole_dir={}\n",
         prefs.hide_black_hole_dir
     ));
+    out.push_str(&format!(
+        "hide_build_and_ide_dirs={}\n",
+        prefs.hide_build_and_ide_dirs
+    ));
     out.push_str(&format!("tab_size={}\n", prefs.tab_size));
     out.push_str(&format!("insert_spaces={}\n", prefs.insert_spaces));
     out.push_str(&format!("word_wrap={}\n", prefs.word_wrap));
@@ -2725,6 +3194,9 @@ fn deserialize_preferences(input: &str) -> Result<IdePreferences, String> {
             }
             "hide_black_hole_dir" => {
                 prefs.hide_black_hole_dir = parse_bool(value, key)?;
+            }
+            "hide_build_and_ide_dirs" => {
+                prefs.hide_build_and_ide_dirs = parse_bool(value, key)?;
             }
             "tab_size" => {
                 if let Ok(parsed) = value.parse::<u8>()
@@ -4337,5 +4809,138 @@ mod tests {
         store.save_preferences(&prefs).unwrap();
         let reloaded = store.load_preferences().unwrap();
         assert_eq!(reloaded, prefs);
+    }
+
+    #[test]
+    fn persistence_worker_coalesces_writes_without_sync_all_on_caller_and_flushes_on_drop() {
+        let dir = temp_fixture("persist-worker-coalesce");
+        let store = WorkspaceStore::new(dir);
+        let mut manifest = store.create_workspace("Async Persist").unwrap();
+        let ws_id = manifest.id.clone();
+
+        // 1. Múltiplos agendamentos rápidos na thread chamadora não executam sync_all localmente
+        //    e coalescem em muito menos escritas em disco no worker.
+        {
+            let worker = WorkspacePersistenceWorker::with_debounce(
+                store.clone(),
+                Duration::from_millis(80),
+                Arc::new(|| {}),
+            );
+            let syncs_before = sync_all_count_on_current_thread();
+            for step in 1..=25u32 {
+                manifest.settings.font_size = 12.0 + (step % 10) as f32;
+                manifest.settings.explorer_open = step % 2 == 0;
+                manifest.settings.console_open = step % 3 == 0;
+                worker.schedule(manifest.clone()).unwrap();
+            }
+            assert_eq!(
+                sync_all_count_on_current_thread(),
+                syncs_before,
+                "schedule() não pode chamar file.sync_all() na thread chamadora"
+            );
+            assert_eq!(worker.enqueued_count(), 25);
+
+            // Flush explícito grava o estado final consolidado em disco.
+            worker.flush().unwrap();
+            assert_eq!(
+                sync_all_count_on_current_thread(),
+                syncs_before,
+                "flush() delega sync_all() ao worker em vez de executar na thread chamadora"
+            );
+            assert!(
+                worker.writes_completed() >= 1 && worker.writes_completed() <= 3,
+                "25 updates rápidos devem coalescer (writes_completed={})",
+                worker.writes_completed()
+            );
+
+            let after_flush = store.load_workspace(&ws_id).unwrap();
+            assert!((after_flush.settings.font_size - 17.0).abs() < f32::EPSILON);
+            assert!(!after_flush.settings.explorer_open);
+            assert!(!after_flush.settings.console_open);
+
+            // 2. Agenda alteração final com debounce longo e solta o worker sem flush explícito:
+            //    Drop deve descarregar e preservar o manifesto antes de encerrar.
+            manifest.settings.font_size = 21.0;
+            manifest.settings.auto_save_run = true;
+            worker.schedule(manifest.clone()).unwrap();
+        }
+
+        let after_drop = store.load_workspace(&ws_id).unwrap();
+        assert!((after_drop.settings.font_size - 21.0).abs() < f32::EPSILON);
+        assert!(after_drop.settings.auto_save_run);
+    }
+
+    #[test]
+    fn tree_worker_scans_in_background_and_drops_obsolete_generations() {
+        let proj = temp_fixture("tree-worker-bg");
+        fs::create_dir_all(proj.join(".gradle/caches")).unwrap();
+        fs::write(proj.join(".gradle/caches/entry.bin"), b"0").unwrap();
+        fs::create_dir_all(proj.join(".idea")).unwrap();
+        fs::write(proj.join(".idea/misc.xml"), "<project/>").unwrap();
+        fs::create_dir_all(proj.join("src/main/java")).unwrap();
+        fs::write(proj.join("src/main/java/App.java"), "class App {}").unwrap();
+
+        let notified = Arc::new(AtomicU64::new(0));
+        let notified_clone = Arc::clone(&notified);
+        let worker = WorkspaceTreeWorker::new(Arc::new(move || {
+            notified_clone.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        let reference = WorkspaceProjectRef {
+            id: "proj".to_owned(),
+            path: proj.clone(),
+            label: Some("Projeto BG".to_owned()),
+            jdk_home: None,
+        };
+        let gen1 = worker.submit(
+            ProjectTreeFilter::default(),
+            TreeScanJobKind::MountWorkspace {
+                workspace_id: "ws-1".to_owned(),
+                workspace_name: "WS 1".to_owned(),
+                projects: vec![reference.clone()],
+                prune_missing: false,
+                show_refresh_notification: false,
+                show_missing_notification: false,
+            },
+            None,
+        );
+        let gen2 = worker.submit(
+            ProjectTreeFilter::default(),
+            TreeScanJobKind::MountWorkspace {
+                workspace_id: "ws-1".to_owned(),
+                workspace_name: "WS 1".to_owned(),
+                projects: vec![reference],
+                prune_missing: false,
+                show_refresh_notification: false,
+                show_missing_notification: false,
+            },
+            None,
+        );
+        assert!(gen2 > gen1);
+
+        let mut latest = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(resp) = worker.recv_timeout(Duration::from_millis(50))
+                && resp.generation == gen2
+            {
+                latest = Some(resp);
+                break;
+            }
+        }
+        let resp = latest.expect("worker deve entregar resposta da geração mais recente");
+        assert_eq!(resp.results.len(), 1);
+        match &resp.results[0] {
+            MountedProject::Loaded { root, .. } => {
+                let names: Vec<&str> = root.children.iter().map(|c| c.name.as_str()).collect();
+                assert!(names.contains(&"src"));
+                assert!(!names.contains(&".gradle"));
+                assert!(!names.contains(&".idea"));
+            }
+            MountedProject::Missing { reason, .. } => {
+                panic!("projeto válido não deve vir como Missing: {reason}");
+            }
+        }
+        assert!(notified.load(Ordering::Relaxed) >= 1);
     }
 }

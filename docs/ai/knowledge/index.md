@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Persistência assíncrona do workspace e varredura não bloqueante da árvore (`issue-core-004` / GitHub #5) — 2026-12-25
+
+- **Entrega local (`v0.6.14`, branch `fix/issue-05-async-workspace-tree`, derivada de `develop` em `71c2c08`)**: implementadas `tarefa-core-004-01` e `tarefa-core-004-02` cobrindo `CA-IS-01` a `CA-IS-04`, mantendo intacto o contrato síncrono/atômico de `Document::save` e `Document::save_as`.
+- **Mudanças principais**:
+  - `WorkspacePersistenceWorker` ([workspace.rs](../../../src/workspace.rs)): worker dedicado com fila coalescida por `workspace_id` (`BTreeMap`), debounce padrão de `120ms`, escrita atômica via `WorkspaceStore::save_workspace`, fallback síncrono defensivo caso `thread::spawn` falhe e flush síncrono garantido em `flush()` e `Drop`. `persist_active_workspace` ([workspace_ui.rs](../../../src/app/workspace_ui.rs)) agenda gravações sem `file.sync_all()` na thread de UI; operações de fechamento ([mod.rs](../../../src/app/mod.rs), [overlays_ui.rs](../../../src/app/overlays_ui.rs)) e mutações estruturais no store executam `flush_workspace_persistence()`.
+  - `WorkspaceTreeWorker` ([workspace.rs](../../../src/workspace.rs)) e `read_project_tree_with_options_cancellable` ([documents.rs](../../../src/documents.rs)): leitura, montagem e refresh de árvores de projetos em background com cancelamento cooperativo por geração (`AtomicU64`), integrados em [workspace_ui.rs](../../../src/app/workspace_ui.rs), [actions.rs](../../../src/app/explorer/actions.rs), [panel_ui.rs](../../../src/app/explorer/panel_ui.rs) e [mod.rs](../../../src/app/mod.rs).
+  - Novo filtro configurável `hide_build_and_ide_dirs` (padrão `true`) em [documents.rs](../../../src/documents.rs), [settings.rs](../../../src/settings.rs), [workspace.rs](../../../src/workspace.rs) e [settings_ui.rs](../../../src/app/settings_ui.rs): oculta `.gradle`, `.idea` e diretórios de saída `build`, `out`, `dist` fora de `src/`, preservando pacotes legítimos sob `src/` e arquivos regulares.
+  - `expand_ancestors_for_file` ([tree.rs](../../../src/app/explorer/tree.rs)) otimizada por `normalized_path_key` e `normalized_key_is_same_or_descendant`, evitando percorrer projetos e subárvores fora do prefixo do arquivo alvo.
+- **Validação e revisão independente**: revisão técnica independente aprovou sem achados bloqueantes (3 recomendações defensivas incorporadas: flush prévio antes de operações diretas no store, fallback se `thread::spawn` falhar e cobertura explícita para raiz `src`/arquivo regular `out`), revalidada com `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` e `cargo test --locked`. A issue remota [#5](https://github.com/vixus-dev/Black-Hole-IDE/issues/5) permanece aberta até publicação/merge explícito.
+
 ## Otimização da grade de transparência `draw_checkerboard` (`issue-interface-004` / GitHub #2) — 2026-12-24
 
 - **Entrega local (`v0.6.13`, branch `fix/issue-02-draw-checkerboard`, derivada de `fix/issue-01-async-image-cache`)**: implementada `tarefa-interface-004-01` cobrindo `CA-IS-01` a `CA-IS-03`.

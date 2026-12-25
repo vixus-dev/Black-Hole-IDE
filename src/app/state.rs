@@ -12,8 +12,9 @@ use crate::{
     },
     settings::{IdePreferences, ShortcutAction},
     workspace::{
-        Cluster, ClusterColorPreset, DiscoveredProject, WorkspaceManifest, WorkspaceProjectRef,
-        WorkspaceStore, WorkspaceSummary, default_cluster_colors,
+        Cluster, ClusterColorPreset, DiscoveredProject, WorkspaceManifest,
+        WorkspacePersistenceWorker, WorkspaceProjectRef, WorkspaceStore, WorkspaceSummary,
+        WorkspaceTreeWorker, default_cluster_colors,
     },
 };
 use eframe::egui;
@@ -328,17 +329,13 @@ pub(super) struct ExplorerState {
     pub(super) export_toast: Option<ExportToast>,
     pub(super) tree_rev: u64,
     pub(super) sections_cache: Option<CachedExplorerSections>,
+    pub(super) tree_worker: WorkspaceTreeWorker,
+    pub(super) tree_scan_gen: u64,
+    pub(super) tree_scan_in_progress: bool,
 }
 
 impl ExplorerState {
-    pub(super) fn invalidate_tree_cache(&mut self) {
-        self.tree_rev = self.tree_rev.wrapping_add(1);
-        self.sections_cache = None;
-    }
-}
-
-impl Default for ExplorerState {
-    fn default() -> Self {
+    pub(super) fn new(on_notify: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
             projects: Vec::new(),
             expanded_nodes: default_expanded_nodes(),
@@ -351,7 +348,21 @@ impl Default for ExplorerState {
             export_toast: None,
             tree_rev: 0,
             sections_cache: None,
+            tree_worker: WorkspaceTreeWorker::new(on_notify),
+            tree_scan_gen: 0,
+            tree_scan_in_progress: false,
         }
+    }
+
+    pub(super) fn invalidate_tree_cache(&mut self) {
+        self.tree_rev = self.tree_rev.wrapping_add(1);
+        self.sections_cache = None;
+    }
+}
+
+impl Default for ExplorerState {
+    fn default() -> Self {
+        Self::new(Arc::new(|| {}))
     }
 }
 
@@ -852,6 +863,7 @@ impl ClusterDialogState {
 /// Estado de workspaces persistentes, bibliotecas `libs/*.jar`, clusters globais e modais.
 pub(super) struct WorkspaceState {
     pub(super) store: WorkspaceStore,
+    pub(super) persister: WorkspacePersistenceWorker,
     pub(super) active: Option<WorkspaceManifest>,
     pub(super) show_sample_demo: bool,
     pub(super) missing_projects: Vec<MissingProjectEntry>,
@@ -883,10 +895,12 @@ pub(super) struct WorkspaceState {
 }
 
 impl WorkspaceState {
-    pub(super) fn new(store: WorkspaceStore) -> Self {
+    pub(super) fn new(store: WorkspaceStore, on_notify: Arc<dyn Fn() + Send + Sync>) -> Self {
         let clusters = store.list_clusters();
+        let persister = WorkspacePersistenceWorker::new(store.clone(), on_notify);
         Self {
             store,
+            persister,
             active: None,
             show_sample_demo: true,
             missing_projects: Vec::new(),

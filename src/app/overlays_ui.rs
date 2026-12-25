@@ -1031,7 +1031,7 @@ impl BlackHoleApp {
                     PendingClose::Tab(id) => self.discard_tab(id),
                     PendingClose::Window => {
                         self.ui.allow_close = true;
-                        self.persist_active_workspace();
+                        self.persist_active_workspace_and_flush();
                         self.exec.runtime.shutdown_all();
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
@@ -1054,7 +1054,7 @@ impl BlackHoleApp {
                         }
                         PendingClose::Window => {
                             self.ui.allow_close = true;
-                            self.persist_active_workspace();
+                            self.persist_active_workspace_and_flush();
                             self.exec.runtime.shutdown_all();
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }

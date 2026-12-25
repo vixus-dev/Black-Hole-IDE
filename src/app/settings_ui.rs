@@ -37,6 +37,7 @@ impl BlackHoleApp {
         ProjectTreeFilter {
             hide_class_files: self.ui.preferences.hide_class_files,
             hide_black_hole_dir: self.ui.preferences.hide_black_hole_dir,
+            hide_build_and_ide_dirs: self.ui.preferences.hide_build_and_ide_dirs,
         }
     }
 
@@ -88,7 +89,9 @@ impl BlackHoleApp {
         let jdk_changed = self.exec.jdk_path_input.trim() != draft.jdk_path_input.trim();
         let tree_filter_changed = self.ui.preferences.hide_class_files
             != draft.preferences.hide_class_files
-            || self.ui.preferences.hide_black_hole_dir != draft.preferences.hide_black_hole_dir;
+            || self.ui.preferences.hide_black_hole_dir != draft.preferences.hide_black_hole_dir
+            || self.ui.preferences.hide_build_and_ide_dirs
+                != draft.preferences.hide_build_and_ide_dirs;
 
         self.ui.font_size = clamped_font;
         self.ui.explorer_open = draft.explorer_open;
@@ -115,7 +118,7 @@ impl BlackHoleApp {
         }
 
         self.persist_preferences();
-        self.persist_active_workspace();
+        self.persist_active_workspace_and_flush();
 
         if close_after {
             self.close_settings();
@@ -1055,6 +1058,10 @@ impl BlackHoleApp {
         ui.checkbox(
             &mut draft.preferences.hide_black_hole_dir,
             "Esconder pasta .black-hole no Explorador e na busca rápida",
+        );
+        ui.checkbox(
+            &mut draft.preferences.hide_build_and_ide_dirs,
+            "Esconder pastas de build e IDE (build, out, dist, .gradle, .idea)",
         );
 
         ui.add_space(8.0);

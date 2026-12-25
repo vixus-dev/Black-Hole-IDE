@@ -176,9 +176,56 @@ pub(in crate::app) fn expand_ancestors_for_file(
     file_path: &Path,
     expanded: &mut HashSet<String>,
 ) -> bool {
+    expand_ancestors_for_file_inner(projects, file_path, expanded, None)
+}
+
+#[cfg(test)]
+pub(in crate::app) fn expand_ancestors_for_file_counted(
+    projects: &[FileNode],
+    file_path: &Path,
+    expanded: &mut HashSet<String>,
+) -> (bool, usize) {
+    let mut visited = 0usize;
+    let found = expand_ancestors_for_file_inner(projects, file_path, expanded, Some(&mut visited));
+    (found, visited)
+}
+
+fn expand_ancestors_for_file_inner(
+    projects: &[FileNode],
+    file_path: &Path,
+    expanded: &mut HashSet<String>,
+    mut visited_nodes: Option<&mut usize>,
+) -> bool {
+    let initial_key = if file_path.is_absolute() {
+        normalized_path_key(file_path)
+    } else if let Ok(canonical) = std::fs::canonicalize(file_path) {
+        normalized_path_key(&canonical)
+    } else {
+        normalized_path_key(file_path)
+    };
+
     for root in projects {
-        if expand_matching_ancestors(root, file_path, expanded) {
+        if expand_matching_ancestors(root, &initial_key, expanded, visited_nodes.as_deref_mut()) {
             return true;
+        }
+    }
+
+    // Fallback raro (máximo 1 syscall) caso `file_path` absoluto contenha link/forma 8.3 não canônica.
+    if file_path.is_absolute()
+        && let Ok(canonical) = std::fs::canonicalize(file_path)
+    {
+        let canonical_key = normalized_path_key(&canonical);
+        if canonical_key != initial_key {
+            for root in projects {
+                if expand_matching_ancestors(
+                    root,
+                    &canonical_key,
+                    expanded,
+                    visited_nodes.as_deref_mut(),
+                ) {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -186,20 +233,30 @@ pub(in crate::app) fn expand_ancestors_for_file(
 
 fn expand_matching_ancestors(
     node: &FileNode,
-    file_path: &Path,
+    target_key: &str,
     expanded: &mut HashSet<String>,
+    mut visited_nodes: Option<&mut usize>,
 ) -> bool {
+    if let Some(counter) = visited_nodes.as_deref_mut() {
+        *counter += 1;
+    }
+    let node_key = normalized_path_key(&node.path);
     if !node.is_dir {
-        return same_file_path(&node.path, file_path);
+        return node_key == target_key;
     }
-    let contains = node
-        .children
-        .iter()
-        .any(|child| expand_matching_ancestors(child, file_path, expanded));
-    if contains {
-        expanded.insert(disk_node_key(&node.path));
+    if !normalized_key_is_same_or_descendant(&node_key, target_key) {
+        return false;
     }
-    contains
+    if node_key == target_key {
+        return true;
+    }
+    for child in &node.children {
+        if expand_matching_ancestors(child, target_key, expanded, visited_nodes.as_deref_mut()) {
+            expanded.insert(disk_node_key(&node.path));
+            return true;
+        }
+    }
+    false
 }
 
 pub(in crate::app) fn build_sample_tree() -> ExplorerNode {

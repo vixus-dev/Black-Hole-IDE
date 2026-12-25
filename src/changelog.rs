@@ -27,6 +27,29 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.14",
+        date: "2026-12-25",
+        title: "Persistência assíncrona do workspace e árvore não bloqueante",
+        summary: "Gravação do manifesto do workspace desacoplada da thread de UI com fila coalescida e flush garantido no fechamento, varredura de projetos em background com filtro configurável de pastas de build/IDE e expansão de ancestrais por prefixo.",
+        banner_teaser: "Troca de abas sem travamentos de disco e atualização não bloqueante da árvore de projetos",
+        sections: &[
+            ChangelogSection {
+                title: "Melhorias de Desempenho",
+                items: &[
+                    "Persistência de workspace.dat agora usa worker dedicado com debounce e coalescência por workspace, eliminando file.sync_all() na thread de UI ao abrir, trocar ou fechar abas e alternar painéis, com flush síncrono garantido ao fechar a janela.",
+                    "Montagem e atualização da árvore de projetos (WorkspaceTreeWorker) agora rodam em background com cancelamento cooperativo por geração, mantendo a interface responsiva em repositórios grandes.",
+                    "Expansão automática de ancestrais no Explorador (expand_ancestors_for_file) passou a podar subárvores fora do prefixo normalizado do arquivo sem percorrer projetos ou pastas não relacionadas.",
+                ],
+            },
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Nova opção em Configurações → Geral para esconder pastas de build e IDE (build, out, dist, .gradle, .idea) por padrão sem ocultar pacotes legítimos dentro de src/.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
         version: "0.6.13",
         date: "2026-12-24",
         title: "Grade de transparência em GPU (O(1)) no visualizador de mídia",

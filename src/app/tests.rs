@@ -548,6 +548,7 @@ fn removing_or_deleting_project_closes_all_its_open_tabs() {
     app.create_and_activate_workspace("Tabs WS", false).unwrap();
     app.add_project_path(&proj_a);
     app.add_project_path(&proj_b);
+    app.wait_for_tree_scan();
 
     assert!(app.open_path(a_main.clone()));
     assert!(app.open_path(a_helper.clone()));
@@ -672,6 +673,7 @@ fn explorer_copy_paste_file_folder_project_and_new_mocks() {
     fs::write(&main_java, "public class Main {}").unwrap();
 
     app.add_project_path(&proj_dir);
+    app.wait_for_tree_scan();
     assert_eq!(app.explorer.projects.len(), 1);
     let proj_canon = app.explorer.projects[0].path.clone();
     let main_canon = fs::canonicalize(&main_java).unwrap();
@@ -687,6 +689,7 @@ fn explorer_copy_paste_file_folder_project_and_new_mocks() {
     app.copy_explorer_target(Some(file_sel.clone()));
     assert!(app.explorer.clipboard.is_some());
     app.paste_into_explorer_target(Some(file_sel));
+    app.wait_for_tree_scan();
     assert!(src_dir.join("Main-copia.java").is_file());
     let refreshed_src = app.explorer.projects[0]
         .children
@@ -710,6 +713,7 @@ fn explorer_copy_paste_file_folder_project_and_new_mocks() {
     };
     app.copy_explorer_target(Some(proj_sel.clone()));
     app.paste_into_explorer_target(Some(proj_sel));
+    app.wait_for_tree_scan();
     assert_eq!(app.explorer.projects.len(), 2);
     assert!(app.explorer.projects[1].name.ends_with("-copia"));
 
@@ -736,6 +740,7 @@ fn explorer_delete_workspace_vs_disk_and_file_icons() {
     let file_a = proj_a.join("App.java");
     fs::write(&file_a, "public class App {}").unwrap();
     app.add_project_path(&proj_a);
+    app.wait_for_tree_scan();
     assert_eq!(app.explorer.projects.len(), 1);
     let proj_a_canon = app.explorer.projects[0].path.clone();
 
@@ -752,6 +757,7 @@ fn explorer_delete_workspace_vs_disk_and_file_icons() {
 
     // 2. Reimporta, abre arquivo e apaga arquivo do disco (fecha aba + remove do disco)
     app.add_project_path(&proj_a);
+    app.wait_for_tree_scan();
     app.open_path(file_a.clone());
     let file_a_canon = fs::canonicalize(&file_a).unwrap();
     assert!(app.editor.documents.iter().any(|d| {
@@ -853,6 +859,7 @@ fn workspace_startup_restores_projects_settings_open_files_with_zero_jvms() {
             .expect("create workspace");
         app.add_project_path(&proj_alpha);
         app.add_project_path(&proj_beta);
+        app.wait_for_tree_scan();
         assert_eq!(app.explorer.projects.len(), 2);
 
         assert!(app.open_path(alpha_java.clone()));
@@ -867,7 +874,8 @@ fn workspace_startup_restores_projects_settings_open_files_with_zero_jvms() {
     };
 
     // Reabre a aplicação no mesmo WorkspaceStore isolado (nunca toca %LOCALAPPDATA%)
-    let reopened = new_headless_app_with_store(store);
+    let mut reopened = new_headless_app_with_store(store);
+    reopened.wait_for_tree_scan();
     let active_ws = reopened
         .workspace
         .active
@@ -919,6 +927,7 @@ fn workspace_missing_project_relocate_and_remove_preserves_disk_files() {
             .unwrap();
         app.add_project_path(&proj_keep);
         app.add_project_path(&proj_move_src);
+        app.wait_for_tree_scan();
         assert_eq!(app.explorer.projects.len(), 2);
         app.workspace.active.as_ref().unwrap().projects[1]
             .path
@@ -929,6 +938,7 @@ fn workspace_missing_project_relocate_and_remove_preserves_disk_files() {
     fs::rename(&proj_move_src, &proj_move_dst).unwrap();
 
     let mut app = new_headless_app_with_store(store.clone());
+    app.wait_for_tree_scan();
     assert_eq!(
         app.explorer.projects.len(),
         1,
@@ -961,6 +971,7 @@ fn workspace_missing_project_relocate_and_remove_preserves_disk_files() {
     // Realocar pasta restaura o projeto normalmente
     app.relocate_missing_project(&stored_old_path, &proj_move_dst)
         .expect("relocate missing project");
+    app.wait_for_tree_scan();
     assert!(app.workspace.missing_projects.is_empty());
     assert_eq!(app.explorer.projects.len(), 2);
 
@@ -980,11 +991,13 @@ fn workspace_missing_project_relocate_and_remove_preserves_disk_files() {
     let proj_vanish = temp_project_dir("ws-vanish");
     fs::write(proj_vanish.join("Ghost.java"), "class Ghost {}").unwrap();
     app.add_project_path(&proj_vanish);
+    app.wait_for_tree_scan();
     let vanish_stored = app.workspace.active.as_ref().unwrap().projects[1]
         .path
         .clone();
     fs::remove_dir_all(&proj_vanish).unwrap();
     app.refresh_projects();
+    app.wait_for_tree_scan();
     assert_eq!(app.workspace.missing_projects.len(), 1);
 
     app.remove_from_workspace(Some(ExplorerSelection {
@@ -1029,6 +1042,7 @@ fn workspace_switch_rename_and_delete_preserves_disk_projects() {
 
     // Trocar de volta para Alpha WS
     app.switch_workspace(&ws_a.id).unwrap();
+    app.wait_for_tree_scan();
     assert_eq!(app.workspace.active_name(), Some("Alpha WS"));
     assert_eq!(app.explorer.projects.len(), 1);
     assert!(same_file_path(&app.explorer.projects[0].path, &proj_a));
@@ -1153,6 +1167,7 @@ fn workspace_manager_ui_renders_cleanly_at_1440x900_and_960x640() {
         .clone();
     fs::remove_dir_all(&proj_miss).unwrap();
     app.switch_workspace(&first_id).unwrap();
+    app.wait_for_tree_scan();
     assert_eq!(app.workspace.missing_projects.len(), 1);
 
     app.open_workspace_manager();
@@ -1244,6 +1259,7 @@ fn default_workspace_persists_imported_projects_and_allows_removing_demo() {
 
         // Importa projeto sem precisar criar workspace manualmente antes
         app.add_project_path(&proj_dir);
+        app.wait_for_tree_scan();
         assert_eq!(app.explorer.projects.len(), 1);
 
         // Remove o projeto de exemplo orbit-demo do workspace
@@ -1259,7 +1275,8 @@ fn default_workspace_persists_imported_projects_and_allows_removing_demo() {
     }
 
     // Reabre a IDE: projeto importado permanece e orbit-demo continua removido
-    let reopened = new_headless_app_with_store(store);
+    let mut reopened = new_headless_app_with_store(store);
+    reopened.wait_for_tree_scan();
     assert_eq!(
         reopened.workspace.active_name(),
         Some("Workspace Principal")
@@ -1307,6 +1324,7 @@ fn global_clusters_colors_assignment_import_and_strict_sidebar_ordering() {
             .unwrap();
         app.add_project_path(&proj_clustered);
         app.add_project_path(&proj_standalone);
+        app.wait_for_tree_scan();
         assert!(app.open_path(isolated_file.clone()));
 
         let clustered_canon = app.explorer.projects[0].path.clone();
@@ -1427,6 +1445,7 @@ fn global_clusters_colors_assignment_import_and_strict_sidebar_ordering() {
         .unwrap();
     assert!(reopened.explorer.projects.is_empty());
     reopened.import_global_cluster_into_active_workspace(&cluster_id);
+    reopened.wait_for_tree_scan();
     assert_eq!(reopened.workspace.active_clusters().len(), 1);
     assert_eq!(
         reopened.explorer.projects.len(),
@@ -1549,6 +1568,7 @@ fn new_workspace_wizard_multi_folder_discovery_cluster_import_and_empty_creation
     }
 
     let created = app.create_workspace_from_wizard(false).unwrap();
+    app.wait_for_tree_scan();
     assert!(!app.workspace.wizard.open);
     assert_eq!(created.name, "Multi Folder WS");
     assert_eq!(created.cluster_ids, vec![global_cluster.id.clone()]);
@@ -1584,6 +1604,7 @@ fn edit_workspace_renames_ids_projects_clusters_and_validates_collisions() {
         .unwrap();
     app.add_project_path(&proj_one);
     app.add_project_path(&proj_two);
+    app.wait_for_tree_scan();
     assert_eq!(app.explorer.projects.len(), 2);
 
     // Abre janela de edição para o workspace ativo
@@ -1650,6 +1671,7 @@ fn edit_workspace_renames_ids_projects_clusters_and_validates_collisions() {
     );
 
     let updated = app.commit_edit_workspace().unwrap();
+    app.wait_for_tree_scan();
     assert!(!app.workspace.edit_modal.open);
     assert_eq!(updated.id, "ws-custom-id");
     assert_eq!(updated.name, "Workspace Editado");
@@ -1853,6 +1875,7 @@ fn cluster_v2_local_vs_global_single_cluster_invariant_and_eight_presets() {
         .unwrap();
     app.add_project_path(&proj_1);
     app.add_project_path(&proj_2);
+    app.wait_for_tree_scan();
     let proj_1_canon = app.explorer.projects[0].path.clone();
     let proj_2_canon = app.explorer.projects[1].path.clone();
 
@@ -2124,6 +2147,7 @@ fn projects_start_collapsed_explorer_caches_sections_and_cluster_scope_resolves(
     app.add_project_path(&proj_a);
     app.add_project_path(&proj_b);
     app.add_project_path(&proj_c);
+    app.wait_for_tree_scan();
 
     // Todos os projetos devem iniciar fechados por padrão
     assert!(app.explorer.expanded_nodes.is_empty());
@@ -3061,6 +3085,7 @@ fn explorer_refresh_reloads_workspace_and_prunes_missing_folders() {
     fs::remove_dir_all(&proj_deleted).unwrap();
 
     app.refresh_workspace_and_prune_missing();
+    app.wait_for_tree_scan();
 
     assert_eq!(app.explorer.projects.len(), 1);
     assert!(app.workspace.missing_projects.is_empty());
@@ -3134,6 +3159,7 @@ fn explorer_refresh_prunes_missing_folders_in_temporary_session() {
     fs::remove_dir_all(&proj_deleted).unwrap();
 
     app.refresh_workspace_and_prune_missing();
+    app.wait_for_tree_scan();
 
     assert_eq!(app.explorer.projects.len(), 1);
     assert!(app.workspace.missing_projects.is_empty());
@@ -3248,6 +3274,7 @@ fn explorer_header_button_refreshes_and_replaces_import_button() {
         },
     );
     release.textures_delta.clear();
+    app.wait_for_tree_scan();
 
     assert_eq!(app.explorer.projects.len(), 1);
     assert!(app.workspace.missing_projects.is_empty());
@@ -3342,6 +3369,7 @@ fn markdown_preview_media_viewer_and_clean_relative_paths_render_without_error()
 
     let mut app = BlackHoleApp::new_with_runtime(ExecutionCoordinator::new(Arc::new(|| {})));
     app.add_project_path(&proj_root);
+    app.wait_for_tree_scan();
     app.explorer.projects[0].name = "RPG_DANTES_MK5".to_owned();
 
     // Opening PNG succeeds with no UTF-8 error modal
@@ -3860,6 +3888,7 @@ fn settings_multikey_shortcuts_ctrl_enter_and_visibility_filters_work() {
 
     let mut app = new_headless_app_with_store(store);
     app.add_project_path(&proj_dir);
+    app.wait_for_tree_scan();
     assert!(
         !app.explorer.projects[0]
             .children
@@ -3877,6 +3906,7 @@ fn settings_multikey_shortcuts_ctrl_enter_and_visibility_filters_work() {
     }
     let draft_show = app.ui.settings_draft.clone().unwrap();
     app.apply_settings_draft(draft_show, false);
+    app.wait_for_tree_scan();
     let visible_names: Vec<&str> = app.explorer.projects[0]
         .children
         .iter()
@@ -5006,4 +5036,240 @@ fn media_viewer_large_image_1600_zoom_checkerboard_is_o1_across_scroll_and_toggl
     );
     assert!(shapes_off < 200);
     assert!(verts_off < 2000);
+}
+
+#[test]
+fn workspace_tab_interactions_do_not_call_sync_all_on_ui_thread_and_flush_on_close() {
+    let store = temp_workspace_store("issue05-async-persist");
+    let proj_dir = temp_project_dir("issue05-async-persist-proj");
+    let mut files = Vec::new();
+    for idx in 0..10 {
+        let path = proj_dir.join(format!("File{idx}.java"));
+        fs::write(&path, format!("public class File{idx} {{}}\n")).unwrap();
+        files.push(path);
+    }
+
+    let ws_id = {
+        let mut app = new_headless_app_with_store(store.clone());
+        let ws = app
+            .create_and_activate_workspace("Async Persist WS", false)
+            .unwrap();
+        app.add_project_path(&proj_dir);
+        app.wait_for_tree_scan();
+        app.flush_workspace_persistence();
+
+        let ui_syncs_before = crate::workspace::sync_all_count_on_current_thread();
+        let enqueued_before = app.workspace.persister.enqueued_count();
+
+        // CA-IS-01: abrir, alternar, fechar abas e alternar painéis repetidamente
+        // não pode chamar `file.sync_all()` na thread de UI.
+        for path in &files {
+            assert!(app.open_path(path.clone()));
+        }
+        let open_ids: Vec<u64> = app.editor.tabs.clone();
+        for &doc_id in open_ids.iter().rev() {
+            app.editor.activate(doc_id);
+            app.persist_active_workspace();
+        }
+        for _ in 0..6 {
+            app.ui.explorer_open = !app.ui.explorer_open;
+            app.persist_active_workspace();
+            app.ui.console_open = !app.ui.console_open;
+            app.persist_active_workspace();
+        }
+        // Fecha as 3 últimas abas e deixa a 4ª aba ativa.
+        for &doc_id in &open_ids[7..] {
+            app.editor.close_tab(doc_id);
+            app.persist_active_workspace();
+        }
+        app.editor.activate(open_ids[3]);
+        app.ui.font_size = 19.5;
+        app.ui.explorer_open = false;
+        app.ui.console_open = true;
+        app.persist_active_workspace();
+
+        assert_eq!(
+            crate::workspace::sync_all_count_on_current_thread(),
+            ui_syncs_before,
+            "interações de abas/painéis na UI não devem executar file.sync_all() na thread de UI"
+        );
+        assert!(
+            app.workspace.persister.enqueued_count() - enqueued_before >= 30,
+            "todas as alterações devem ter sido enfileiradas no worker assíncrono"
+        );
+
+        // CA-IS-02: fechar a janela descarrega tudo para disco antes de encerrar (via Drop).
+        ws.id
+    };
+
+    // Reabre a IDE no mesmo store e valida preservação exata do último estado.
+    let mut reopened = new_headless_app_with_store(store);
+    reopened.wait_for_tree_scan();
+    assert_eq!(
+        reopened.workspace.active.as_ref().map(|m| m.id.as_str()),
+        Some(ws_id.as_str())
+    );
+    assert_eq!(reopened.editor.tabs.len(), 7);
+    assert!((reopened.ui.font_size - 19.5).abs() < f32::EPSILON);
+    assert!(!reopened.ui.explorer_open);
+    assert!(reopened.ui.console_open);
+    let active_doc = reopened
+        .editor
+        .active_index()
+        .map(|i| &reopened.editor.documents[i])
+        .expect("aba ativa deve ser restaurada");
+    assert!(
+        active_doc
+            .path
+            .as_ref()
+            .is_some_and(|p| same_file_path(p, &files[3]))
+    );
+}
+
+#[test]
+fn async_tree_scan_large_gradle_intellij_workspace_does_not_block_ui_and_hides_build_dirs() {
+    let store = temp_workspace_store("issue05-large-gradle-store");
+    let proj_dir = temp_project_dir("issue05-large-gradle-proj");
+
+    // Cria pastas Gradle/IntelliJ/build/out/dist pesadas (2.500 arquivos) + fontes reais sob src/
+    for (dir, count) in [
+        (".gradle/caches/modules-2", 600),
+        (".idea/libraries", 400),
+        ("build/classes/java/main", 600),
+        ("out/production/app", 500),
+        ("dist/assets", 400),
+    ] {
+        let full = proj_dir.join(dir);
+        fs::create_dir_all(&full).unwrap();
+        for idx in 0..count {
+            fs::write(full.join(format!("gen_{idx:04}.txt")), "x").unwrap();
+        }
+    }
+    fs::create_dir_all(proj_dir.join("src/main/java/com/acme/build")).unwrap();
+    fs::write(
+        proj_dir.join("src/main/java/com/acme/build/Builder.java"),
+        "package com.acme.build; public class Builder {}\n",
+    )
+    .unwrap();
+    fs::write(proj_dir.join("build.gradle"), "plugins { id 'java' }\n").unwrap();
+
+    let mut app = new_headless_app_with_store(store);
+    app.add_project_path(&proj_dir);
+    app.wait_for_tree_scan();
+    assert_eq!(app.explorer.projects.len(), 1);
+
+    // Refresh assíncrono retorna imediatamente na UI thread (não bloqueante) e conclui no worker.
+    let start = Instant::now();
+    app.refresh_workspace_and_prune_missing();
+    let dispatch_elapsed = start.elapsed();
+    assert!(
+        app.explorer.tree_scan_in_progress,
+        "refresh deve agendar leitura em background em vez de bloquear a UI"
+    );
+    assert!(
+        dispatch_elapsed < Duration::from_millis(50),
+        "disparo do refresh na UI deve ser instantâneo, levou {dispatch_elapsed:?}"
+    );
+    app.wait_for_tree_scan();
+
+    let root = &app.explorer.projects[0];
+    let root_names: Vec<&str> = root.children.iter().map(|c| c.name.as_str()).collect();
+    for hidden in [".gradle", ".idea", "build", "out", "dist"] {
+        assert!(
+            !root_names.contains(&hidden),
+            "pasta '{hidden}' deve ficar oculta por padrão: {root_names:?}"
+        );
+    }
+    assert!(root_names.contains(&"src"));
+    assert!(root_names.contains(&"build.gradle"));
+
+    // Desligar hide_build_and_ide_dirs nas Configurações passa a exibir as pastas de build/IDE.
+    app.open_settings();
+    app.ui
+        .settings_draft
+        .as_mut()
+        .unwrap()
+        .preferences
+        .hide_build_and_ide_dirs = false;
+    let draft = app.ui.settings_draft.clone().unwrap();
+    app.apply_settings_draft(draft, false);
+    app.wait_for_tree_scan();
+
+    let visible_names: Vec<&str> = app.explorer.projects[0]
+        .children
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    for shown in [".gradle", ".idea", "build", "out", "dist"] {
+        assert!(
+            visible_names.contains(&shown),
+            "pasta '{shown}' deve aparecer quando hide_build_and_ide_dirs=false: {visible_names:?}"
+        );
+    }
+}
+
+#[test]
+fn expand_ancestors_for_file_skips_unrelated_subtrees_by_prefix() {
+    use super::explorer::tree::expand_ancestors_for_file_counted;
+    use crate::documents::FileNode;
+
+    fn make_large_project(
+        root_name: &str,
+        folder_count: usize,
+        files_per_folder: usize,
+    ) -> FileNode {
+        let root_path = PathBuf::from(format!(r"C:\workspace\{root_name}"));
+        let mut children = Vec::with_capacity(folder_count);
+        for f_idx in 0..folder_count {
+            let dir_path = root_path.join(format!("mod_{f_idx:03}"));
+            let mut dir_children = Vec::with_capacity(files_per_folder);
+            for file_idx in 0..files_per_folder {
+                let file_path = dir_path.join(format!("Class_{file_idx:03}.java"));
+                dir_children.push(FileNode {
+                    name: format!("Class_{file_idx:03}.java"),
+                    path: file_path,
+                    is_dir: false,
+                    children: Vec::new(),
+                    truncated: false,
+                });
+            }
+            children.push(FileNode {
+                name: format!("mod_{f_idx:03}"),
+                path: dir_path,
+                is_dir: true,
+                children: dir_children,
+                truncated: false,
+            });
+        }
+        FileNode {
+            name: root_name.to_owned(),
+            path: root_path,
+            is_dir: true,
+            children,
+            truncated: false,
+        }
+    }
+
+    // 3 projetos * 20 pastas * 30 arquivos = 1.863 nós no total.
+    let proj_a = make_large_project("alpha", 20, 30);
+    let proj_b = make_large_project("beta", 20, 30);
+    let proj_c = make_large_project("gamma", 20, 30);
+    let projects = vec![proj_a, proj_b, proj_c];
+
+    let target = PathBuf::from(r"C:\workspace\gamma\mod_017\Class_025.java");
+    let mut expanded = std::collections::HashSet::new();
+    let (found, visited) = expand_ancestors_for_file_counted(&projects, &target, &mut expanded);
+
+    assert!(found, "arquivo alvo deve ser encontrado na árvore");
+    assert!(expanded.contains(&disk_node_key(std::path::Path::new(r"C:\workspace\gamma"))));
+    assert!(expanded.contains(&disk_node_key(std::path::Path::new(
+        r"C:\workspace\gamma\mod_017"
+    ))));
+    assert_eq!(expanded.len(), 2);
+    // Sem pruning seriam visitados >1.700 nós; com checagem por prefixo visitamos apenas:
+    // 2 raízes ignoradas (alpha, beta) + raiz gamma + 18 pastas irmãs até mod_017 + 26 arquivos até Class_025 = 47 nós.
+    assert!(
+        visited < 80,
+        "expand_ancestors_for_file não deve descer em subárvores fora do prefixo (visited={visited})"
+    );
 }
