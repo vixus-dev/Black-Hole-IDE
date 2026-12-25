@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.17",
+        date: "2026-12-25",
+        title: "Cache de AST/highlight no Markdown e editor otimizado",
+        summary: "Cache por documento para AST e blocos de código destacados no preview Markdown (sem re-parsing por frame e com atualização imediata no modo Dividido), além de cache de Ln/Col e culling vertical da gutter no editor de texto.",
+        banner_teaser: "Preview de Markdown sem re-parsing por frame e rolagem fluida em arquivos extensos no editor",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "Preview de Markdown agora cacheia estatísticas da barra, AST parseada (Arc<Vec<MdBlock>>) e galleys de highlight de blocos de código por (doc_id, fingerprint, font_size, DPI), eliminando re-parsing, re-highlight e clonagem do texto a cada frame estático e refletindo edições no modo Dividido no mesmo frame.",
+                "Editor de texto agora cacheia contagem de linhas e posição Ln/Col do cursor por (pane_id, doc_id, fingerprint, char_index), recalculando apenas quando o cursor ou o texto mudam.",
+                "Gutter do editor agora pinta apenas os números de linha lógicos que interceptam ui.clip_rect().y_range() (com parada antecipada após a área visível) e o salto por linha/coluna usa as coordenadas reais da galley.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.16",
         date: "2026-12-25",
         title: "Persistência assíncrona do workspace e árvore não bloqueante",

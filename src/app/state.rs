@@ -1,5 +1,5 @@
 use super::explorer::tree::{ExplorerNodeKind, ExplorerSections, default_expanded_nodes};
-use super::markdown::MarkdownViewMode;
+use super::markdown::{MarkdownCache, MarkdownViewMode};
 use super::media::MediaViewerState;
 use super::palette::{PaletteState, SearchScopeMode};
 use super::samples::{GREETER, MAIN, POM, sample_text};
@@ -18,10 +18,209 @@ use crate::{
     },
 };
 use eframe::egui;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Compact 128-bit + length fingerprint used to invalidate UI text caches without cloning buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct TextFingerprint {
+    pub(super) len: usize,
+    pub(super) hash_a: u64,
+    pub(super) hash_b: u64,
+}
+
+impl TextFingerprint {
+    pub(super) fn of(text: &str) -> Self {
+        let bytes = text.as_bytes();
+        let mut sip = DefaultHasher::new();
+        bytes.len().hash(&mut sip);
+        bytes.hash(&mut sip);
+        let hash_a = sip.finish();
+
+        let mut fnv: u64 = 0xcbf29ce484222325 ^ (bytes.len() as u64);
+        for &byte in bytes {
+            fnv ^= u64::from(byte);
+            fnv = fnv.wrapping_mul(0x00000100000001b3);
+        }
+
+        Self {
+            len: bytes.len(),
+            hash_a,
+            hash_b: fnv,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CachedLineCount {
+    fingerprint: TextFingerprint,
+    line_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CachedCursorPos {
+    doc_id: u64,
+    fingerprint: TextFingerprint,
+    char_index: usize,
+    line: usize,
+    col: usize,
+}
+
+/// Per-document line-count and per-pane cursor Ln/Col caches for the text editor.
+#[derive(Clone, Debug, Default)]
+pub(super) struct EditorMetricsCache {
+    line_counts: HashMap<u64, CachedLineCount>,
+    cursor_positions: HashMap<u64, CachedCursorPos>,
+    #[cfg(test)]
+    cursor_recompute_count: u64,
+    #[cfg(test)]
+    line_count_recompute_count: u64,
+    #[cfg(test)]
+    last_gutter_painted_rows: usize,
+}
+
+impl EditorMetricsCache {
+    pub(super) fn line_count(
+        &mut self,
+        doc_id: u64,
+        text: &str,
+        fingerprint: TextFingerprint,
+    ) -> usize {
+        if let Some(entry) = self.line_counts.get(&doc_id)
+            && entry.fingerprint == fingerprint
+        {
+            return entry.line_count;
+        }
+        let line_count = text.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
+        self.line_counts.insert(
+            doc_id,
+            CachedLineCount {
+                fingerprint,
+                line_count,
+            },
+        );
+        #[cfg(test)]
+        {
+            self.line_count_recompute_count += 1;
+        }
+        line_count
+    }
+
+    pub(super) fn cursor_line_col(
+        &mut self,
+        pane_id: u64,
+        doc_id: u64,
+        text: &str,
+        fingerprint: TextFingerprint,
+        char_index: usize,
+    ) -> (usize, usize) {
+        if let Some(entry) = self.cursor_positions.get(&pane_id)
+            && entry.doc_id == doc_id
+            && entry.fingerprint == fingerprint
+            && entry.char_index == char_index
+        {
+            return (entry.line, entry.col);
+        }
+        let mut line = 1usize;
+        let mut col = 1usize;
+        for ch in text.chars().take(char_index) {
+            if ch == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+        }
+        self.cursor_positions.insert(
+            pane_id,
+            CachedCursorPos {
+                doc_id,
+                fingerprint,
+                char_index,
+                line,
+                col,
+            },
+        );
+        #[cfg(test)]
+        {
+            self.cursor_recompute_count += 1;
+        }
+        (line, col)
+    }
+
+    pub(super) fn record_cursor_pos(
+        &mut self,
+        pane_id: u64,
+        doc_id: u64,
+        fingerprint: TextFingerprint,
+        char_index: usize,
+        line: usize,
+        col: usize,
+    ) {
+        self.cursor_positions.insert(
+            pane_id,
+            CachedCursorPos {
+                doc_id,
+                fingerprint,
+                char_index,
+                line,
+                col,
+            },
+        );
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_last_gutter_painted_rows(&mut self, count: usize) {
+        self.last_gutter_painted_rows = count;
+    }
+
+    pub(super) fn evict_doc(&mut self, doc_id: u64) {
+        self.line_counts.remove(&doc_id);
+        self.cursor_positions
+            .retain(|_, entry| entry.doc_id != doc_id);
+    }
+
+    pub(super) fn evict_pane(&mut self, pane_id: u64) {
+        self.cursor_positions.remove(&pane_id);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.line_counts.clear();
+        self.cursor_positions.clear();
+        #[cfg(test)]
+        {
+            self.last_gutter_painted_rows = 0;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cursor_recompute_count(&self) -> u64 {
+        self.cursor_recompute_count
+    }
+
+    #[cfg(test)]
+    pub(super) fn line_count_recompute_count(&self) -> u64 {
+        self.line_count_recompute_count
+    }
+
+    #[cfg(test)]
+    pub(super) fn last_gutter_painted_rows(&self) -> usize {
+        self.last_gutter_painted_rows
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_doc(&self, doc_id: u64) -> bool {
+        self.line_counts.contains_key(&doc_id)
+            || self
+                .cursor_positions
+                .values()
+                .any(|entry| entry.doc_id == doc_id)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum PendingClose {
@@ -206,6 +405,8 @@ pub(super) struct EditorState {
     pub(super) pending_jump_pane: Option<u64>,
     pub(super) layout: SplitLayout,
     pub(super) markdown_modes: HashMap<u64, MarkdownViewMode>,
+    pub(super) markdown_cache: MarkdownCache,
+    pub(super) metrics_cache: EditorMetricsCache,
     pub(super) media: MediaViewerState,
 }
 
@@ -228,6 +429,8 @@ impl EditorState {
             pending_jump: None,
             pending_jump_pane: None,
             markdown_modes: HashMap::new(),
+            markdown_cache: MarkdownCache::default(),
+            metrics_cache: EditorMetricsCache::default(),
             media: MediaViewerState::default(),
         }
     }
@@ -292,6 +495,8 @@ impl EditorState {
     pub(super) fn close_tab(&mut self, id: u64) {
         self.documents.retain(|d| d.id != id);
         self.markdown_modes.remove(&id);
+        self.markdown_cache.evict_doc(id);
+        self.metrics_cache.evict_doc(id);
         self.media.evict_doc(id);
         self.layout.remove_doc_from_all_panes(id);
         self.sync_from_layout();
@@ -307,12 +512,17 @@ impl EditorState {
             pane.remove_tab(id);
             became_empty = pane.tabs.is_empty();
         }
-        if became_empty && self.layout.editor_pane_count() > 1 {
-            self.layout.close_editor_pane(pane_id);
+        if became_empty
+            && self.layout.editor_pane_count() > 1
+            && self.layout.close_editor_pane(pane_id)
+        {
+            self.metrics_cache.evict_pane(pane_id);
         }
         if !self.layout.doc_open_in_other_pane(id, 0) {
             self.documents.retain(|d| d.id != id);
             self.markdown_modes.remove(&id);
+            self.markdown_cache.evict_doc(id);
+            self.metrics_cache.evict_doc(id);
             self.media.evict_doc(id);
             if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
                 self.pending_jump = None;

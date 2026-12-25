@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Cache de AST/highlight no preview Markdown e redução de custo por frame no editor (`issue-interface-006` / GitHub #6) — 2026-12-25
+
+- **Entrega na `develop` (`v0.6.17`, PR #11 / branch `fix/issue-06-markdown-editor-cache`)**: implementada `tarefa-interface-006-01` cobrindo `CA-IS-01` a `CA-IS-03`.
+- **Mudanças principais**:
+  - `TextFingerprint` e `EditorMetricsCache` ([state.rs](../../../src/app/state.rs)): fingerprint 128-bit (`DefaultHasher` + FNV-1a-64 + tamanho) sem alocação e cache de `line_count` por `(doc_id, fingerprint)` e de `Ln`/`Col` por `(pane_id, doc_id, fingerprint, char_index)`, com evicção ao fechar abas/painéis e ao trocar de workspace ([workspace_ui.rs](../../../src/app/workspace_ui.rs)).
+  - `MarkdownCache` ([markdown.rs](../../../src/app/markdown.rs)): cache separado de estatísticas da barra (`stats`), AST parseada (`Arc<Vec<MdBlock>>`) e galleys de highlight de blocos de código (`HashMap<usize, Arc<egui::Galley>>`, incluindo blocos dentro de citações) invalidado por `(doc_id, fingerprint, font_size, pixels_per_point)`, eliminando re-parsing por frame e o `text.clone()` em `Preview` e `Split` ([editor.rs](../../../src/app/editor.rs)).
+  - Culling vertical da gutter em `render_text_editor_area` ([editor.rs](../../../src/app/editor.rs)): mantém contagem exata de `logical_line` e `is_start_of_logical_line`, pinta apenas linhas que interceptam `ui.clip_rect().y_range()` com `break` antecipado abaixo da viewport e usa a coordenada real da `galley` em `pending_jump` (`char_offset_and_line_col`).
+  - Testes automatizados em [tests.rs](../../../src/app/tests.rs): `markdown_preview_caches_ast_and_code_highlights_and_invalidates_on_split_edit` (`CA-IS-01`) e `editor_gutter_culls_offscreen_lines_and_caches_cursor_line_col` (`CA-IS-02`, 2.500 linhas com UTF-8, salto à linha 1500, frames estáticos, teclado e edição).
+- **Validação (gate único pré-MR Jacquin)**: aprovado em passada única sem achados (0 Crítico/Alto/Médio/Baixo), com `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` e `cargo test --locked`.
+
 ## Persistência assíncrona do workspace e varredura não bloqueante da árvore (`issue-core-004` / GitHub #5) — 2026-12-25
 
 - **Entrega na `develop` (`v0.6.16`, PR #10 / branch `fix/issue-05-async-workspace-tree`)**: implementadas `tarefa-core-004-01` e `tarefa-core-004-02` cobrindo `CA-IS-01` a `CA-IS-04`, mantendo intacto o contrato síncrono/atômico de `Document::save` e `Document::save_as`.
