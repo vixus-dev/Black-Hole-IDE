@@ -844,7 +844,8 @@ fn reuses_legacy_black_hole_snapshot_02_without_meta_and_offers_in_preflight() {
 
     let tree = read_project_tree(&root).unwrap();
 
-    // Se houver edição não salva, preflight deve oferecer o Build #2 legado no modal
+    // Se houver edição não salva, preflight inicial é estritamente em memória e a descoberta
+    // do Build #2 legado ocorre no worker em segundo plano sem travar a thread de UI.
     let mut dirty_doc = Document::open(1, &main_path).unwrap();
     dirty_doc.text = "public class Main { /* dirty */ }".to_owned();
     let preflight = coord.prepare_run_preflight(
@@ -852,13 +853,21 @@ fn reuses_legacy_black_hole_snapshot_02_without_meta_and_offers_in_preflight() {
         std::slice::from_ref(&dirty_doc),
         std::slice::from_ref(&tree),
     );
-    assert_eq!(
-        preflight
-            .last_valid_snapshot
-            .as_ref()
-            .map(|s| s.build_number),
-        Some(2)
+    assert!(
+        preflight.last_valid_snapshot.is_none(),
+        "prepare_run_preflight must remain strictly in-memory without scanning disk"
     );
+    coord.request_snapshot_discovery(&preflight);
+    assert!(wait_until(Duration::from_secs(5), || {
+        coord
+            .cached_last_valid_snapshot(&preflight.project_key)
+            .is_some_and(|s| s.build_number == 2)
+    }));
+    let events = coord.poll_events();
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        RuntimeEvent::SnapshotDiscovered { snapshot, .. } if snapshot.build_number == 2
+    )));
 
     // Com o arquivo limpo, deve executar o snap-02 diretamente sem recompilar
     let clean_doc = Document::open(1, &main_path).unwrap();
@@ -1856,4 +1865,75 @@ public class Helper {
         "Resource edit must invalidate in-memory cache: {out3}"
     );
     assert!(out3.contains("H=V2|R=RES_V2_UPDATED"), "Out3: {out3}");
+}
+
+#[test]
+fn prepare_run_preflight_does_not_scan_populated_target_classes_or_block_ui() {
+    let root = test_root("preflight-no-disk-scan");
+    let src_dir = root.join("src").join("main").join("java").join("demo");
+    let target_classes = root
+        .join("target")
+        .join("classes")
+        .join("com")
+        .join("heavy");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&target_classes).unwrap();
+
+    // Popula target/classes com 1.500 arquivos .class inválidos/sem main para simular projeto grande
+    for idx in 0..1500 {
+        let sub = target_classes.join(format!("pkg{}", idx % 25));
+        if idx < 25 {
+            fs::create_dir_all(&sub).unwrap();
+        }
+        fs::write(sub.join(format!("Generated{idx}.class")), b"NOT_A_CLASS").unwrap();
+    }
+
+    let main_path = src_dir.join("App.java");
+    let src_text = r#"package demo;
+// "package fake.comment;"
+public class App {
+    /* static void main(String[] args) {} */
+    public static void main(String[] args) {
+        System.out.println("PREFLIGHT_FAST_OK");
+    }
+}"#;
+    fs::write(&main_path, src_text).unwrap();
+
+    let (pkg, has_main) = super::java_source::parse_package_and_has_main(src_text);
+    assert_eq!(pkg.as_deref(), Some("demo"));
+    assert!(has_main);
+
+    let (no_main_pkg, no_main) = super::java_source::parse_package_and_has_main(
+        "package demo.util;\npublic class Helper { String s = \"public static void main(String[] args)\"; }",
+    );
+    assert_eq!(no_main_pkg.as_deref(), Some("demo.util"));
+    assert!(!no_main);
+
+    let coord = ExecutionCoordinator::new(Arc::new(|| {}));
+    // A probe de JDK em background deve popular cached_jdk_status sem bloquear a UI
+    assert!(wait_until(Duration::from_secs(5), || {
+        coord.cached_jdk_status().is_some()
+    }));
+    assert!(coord.cached_jdk_status().unwrap().is_ok());
+
+    let tree = read_project_tree(&root).unwrap();
+    let doc = Document::open(1, &main_path).unwrap();
+
+    let start = Instant::now();
+    let preflight = coord.prepare_run_preflight(
+        &doc,
+        std::slice::from_ref(&doc),
+        std::slice::from_ref(&tree),
+    );
+    let elapsed = start.elapsed();
+
+    assert!(
+        preflight.last_valid_snapshot.is_none(),
+        "prepare_run_preflight must not scan target/classes synchronously"
+    );
+    assert!(
+        elapsed < Duration::from_millis(50),
+        "prepare_run_preflight took {:?} — must stay strictly in-memory",
+        elapsed
+    );
 }

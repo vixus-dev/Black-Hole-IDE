@@ -137,6 +137,14 @@ pub struct CompileDiagnostic {
 
 #[derive(Clone, Debug)]
 pub enum RuntimeEvent {
+    JdkStatusUpdated {
+        status: Result<JdkInfo, String>,
+        is_custom: bool,
+    },
+    SnapshotDiscovered {
+        project_key: ProjectKey,
+        snapshot: SnapshotSummary,
+    },
     PreparationStarted {
         instance_id: RunInstanceId,
         project_key: ProjectKey,

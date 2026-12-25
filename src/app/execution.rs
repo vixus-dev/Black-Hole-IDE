@@ -97,7 +97,7 @@ impl BlackHoleApp {
     }
 
     pub(super) fn trigger_run(&mut self) {
-        if let Err(error) = self.exec.runtime.jdk_status() {
+        if let Some(Err(error)) = self.exec.runtime.cached_jdk_status() {
             self.failure(error);
             return;
         }
@@ -105,39 +105,99 @@ impl BlackHoleApp {
             self.failure("Abra ou selecione um arquivo Java antes de executar.".into());
             return;
         };
+        if self.ui.auto_save_run {
+            let dirty_ids = self.exec.runtime.dirty_project_doc_ids(
+                &active_doc,
+                &self.editor.documents,
+                &self.explorer.projects,
+            );
+            if !dirty_ids.is_empty() && !self.commit_dirty_documents_for_run(&dirty_ids) {
+                return;
+            }
+            let Some(refreshed_active) = self.editor.target_document().cloned() else {
+                return;
+            };
+            let preflight = self.exec.runtime.prepare_run_preflight(
+                &refreshed_active,
+                &self.editor.documents,
+                &self.explorer.projects,
+            );
+            self.begin_build_and_run(preflight);
+            return;
+        }
+
         let preflight = self.exec.runtime.prepare_run_preflight(
             &active_doc,
             &self.editor.documents,
             &self.explorer.projects,
         );
-
         if !preflight.dirty_doc_ids.is_empty() {
-            if self.ui.auto_save_run {
-                let dirty_ids = preflight.dirty_doc_ids.clone();
-                if !self.commit_dirty_documents_for_run(&dirty_ids) {
-                    return;
-                }
-                let Some(refreshed_active) = self.editor.target_document().cloned() else {
-                    return;
-                };
-                let fresh_preflight = self.exec.runtime.prepare_run_preflight(
-                    &refreshed_active,
-                    &self.editor.documents,
-                    &self.explorer.projects,
-                );
-                self.begin_build_and_run(fresh_preflight);
-            } else {
-                self.exec.pre_run_modal = Some(preflight);
+            if preflight.last_valid_snapshot.is_none() {
+                self.exec.runtime.request_snapshot_discovery(&preflight);
             }
+            self.exec.pre_run_modal = Some(preflight);
             return;
         }
 
         self.begin_build_and_run(preflight);
     }
 
+    pub(super) fn prewarm_active_project_snapshot(&self) {
+        if let Some(active_doc) = self.editor.target_document() {
+            let preflight = self.exec.runtime.prepare_run_preflight(
+                active_doc,
+                &self.editor.documents,
+                &self.explorer.projects,
+            );
+            self.exec.runtime.request_snapshot_discovery(&preflight);
+        } else if let Some(first_project) = self.explorer.projects.first() {
+            self.exec.runtime.prewarm_project_snapshot(
+                first_project.path.clone(),
+                None,
+                None,
+                Vec::new(),
+            );
+        }
+    }
+
     pub(super) fn process_runtime_events(&mut self) {
         for event in self.exec.runtime.poll_events() {
             match event {
+                RuntimeEvent::JdkStatusUpdated { status, is_custom } => {
+                    if self.exec.pending_jdk_apply {
+                        self.exec.pending_jdk_apply = false;
+                        match status {
+                            Ok(info) => {
+                                self.persist_active_workspace();
+                                self.ui.notification = Some((
+                                    format!(
+                                        "JDK {} ativo em {}",
+                                        info.version,
+                                        info.home.display()
+                                    ),
+                                    false,
+                                ));
+                            }
+                            Err(error) => self.failure(error),
+                        }
+                    } else if is_custom && let Err(error) = status {
+                        self.ui.notification = Some((
+                            format!("JDK configurado no workspace indisponível: {error}"),
+                            true,
+                        ));
+                    }
+                }
+                RuntimeEvent::SnapshotDiscovered {
+                    project_key,
+                    snapshot,
+                } => {
+                    if let Some(modal) = self.exec.pre_run_modal.as_mut()
+                        && modal.project_key == project_key
+                        && modal.last_valid_snapshot.is_none()
+                    {
+                        modal.last_valid_snapshot = Some(snapshot);
+                    }
+                }
                 RuntimeEvent::PreparationStarted {
                     instance_id,
                     project_key,
@@ -324,15 +384,23 @@ impl BlackHoleApp {
     }
 
     pub(super) fn apply_jdk_path(&mut self, custom: Option<PathBuf>) {
-        match self.exec.runtime.set_custom_jdk_home(custom) {
-            Ok(info) => {
-                self.persist_active_workspace();
-                self.ui.notification = Some((
-                    format!("JDK {} ativo em {}", info.version, info.home.display()),
-                    false,
-                ));
+        if self.exec.runtime.custom_jdk_home() == custom
+            && let Some(cached) = self.exec.runtime.cached_jdk_status()
+        {
+            self.exec.pending_jdk_apply = false;
+            match cached {
+                Ok(info) => {
+                    self.persist_active_workspace();
+                    self.ui.notification = Some((
+                        format!("JDK {} ativo em {}", info.version, info.home.display()),
+                        false,
+                    ));
+                }
+                Err(error) => self.failure(error),
             }
-            Err(error) => self.failure(error),
+            return;
         }
+        self.exec.pending_jdk_apply = true;
+        self.exec.runtime.set_custom_jdk_home_async(custom);
     }
 }

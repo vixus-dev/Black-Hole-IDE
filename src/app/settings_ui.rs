@@ -1007,8 +1007,8 @@ impl BlackHoleApp {
         ui.add_space(12.0);
 
         label(ui, "Caminho do JDK 21 (JAVA_HOME)", TEXT, 13.0);
-        match self.exec.runtime.jdk_status() {
-            Ok(info) => {
+        match self.exec.runtime.cached_jdk_status() {
+            Some(Ok(info)) => {
                 let mode = if self.exec.runtime.custom_jdk_home().is_some() {
                     "customizado"
                 } else {
@@ -1024,11 +1024,18 @@ impl BlackHoleApp {
                     .color(SUCCESS),
                 );
             }
-            Err(error) => {
+            Some(Err(error)) => {
                 ui.label(
                     RichText::new(format!("● {error}"))
                         .size(12.0)
                         .color(WARNING),
+                );
+            }
+            None => {
+                ui.label(
+                    RichText::new("● Verificando JDK em segundo plano…")
+                        .size(12.0)
+                        .color(SECONDARY),
                 );
             }
         }

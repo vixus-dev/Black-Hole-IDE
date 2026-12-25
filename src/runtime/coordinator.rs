@@ -14,25 +14,39 @@ use super::launcher::spawn_java_instance;
 use super::output::InstanceOutputBuffer;
 use super::process_job::RunningInstanceHandle;
 use super::snapshot_cache::{
-    discover_last_valid_snapshot_fast, find_reusable_black_hole_snapshot,
-    has_valid_main_class_in_classpath, import_reusable_external_build, jdk_max_class_major,
-    load_latest_snapshot_for_incremental, preload_disk_source_cache_from_latest_snapshot,
-    resolve_maven_cp_for_snapshot_run, source_hashes_match,
+    discover_last_valid_snapshot_cancellable, discover_last_valid_snapshot_fast,
+    find_reusable_black_hole_snapshot, has_valid_main_class_in_classpath,
+    import_reusable_external_build, jdk_max_class_major, load_latest_snapshot_for_incremental,
+    preload_disk_source_cache_from_latest_snapshot, resolve_maven_cp_for_snapshot_run,
+    source_hashes_match,
 };
 use super::timing::InstanceTimingSnapshot;
 use super::types::{
     BuildMode, JdkInfo, ProjectKey, RunInstanceId, RunPreflight, RunState, RunTargetPlan,
-    RuntimeEvent, SnapshotId, SnapshotSummary, StreamKind, WakeCallback,
+    RuntimeEvent, SnapshotId, SnapshotSummary, SourceInput, StreamKind, WakeCallback,
 };
 use super::{next_instance_id, next_sequence};
 use crate::documents::{Document, FileNode, same_file_path};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 
 enum WorkerCommand {
+    ProbeJdk {
+        seq: u64,
+        custom_jdk: Option<PathBuf>,
+        is_custom: bool,
+    },
+    DiscoverSnapshot {
+        generation: u64,
+        project_key: ProjectKey,
+        main_source_hint: Option<String>,
+        active_doc_path: Option<PathBuf>,
+        open_java_docs: Vec<SourceInput>,
+    },
     #[cfg_attr(not(test), allow(dead_code))]
     BuildAndRun {
         instance_id: RunInstanceId,
@@ -73,6 +87,9 @@ pub struct ExecutionCoordinator {
     worker_tx: Option<mpsc::Sender<WorkerCommand>>,
     worker_join: Option<thread::JoinHandle<()>>,
     waker: WakeCallback,
+    jdk_probe_seq: AtomicU64,
+    jdk_probe_done: Arc<(Mutex<u64>, Condvar)>,
+    discovery_gen: Arc<AtomicU64>,
 }
 
 impl ExecutionCoordinator {
@@ -90,33 +107,73 @@ impl ExecutionCoordinator {
             instances: HashMap::new(),
             events: VecDeque::new(),
         }));
+        let jdk_probe_done = Arc::new((Mutex::new(0u64), Condvar::new()));
+        let discovery_gen = Arc::new(AtomicU64::new(0));
         let (tx, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
         let worker_waker = Arc::clone(&waker);
+        let worker_probe_done = Arc::clone(&jdk_probe_done);
+        let worker_discovery_gen = Arc::clone(&discovery_gen);
         let handle = thread::Builder::new()
             .name("black-hole-launcher".to_owned())
-            .spawn(move || launcher_worker_loop(rx, worker_shared, worker_waker))
+            .spawn(move || {
+                launcher_worker_loop(
+                    rx,
+                    worker_shared,
+                    worker_waker,
+                    worker_probe_done,
+                    worker_discovery_gen,
+                )
+            })
             .expect("failed to spawn launcher worker thread");
+
+        let _ = tx.send(WorkerCommand::ProbeJdk {
+            seq: 1,
+            custom_jdk: None,
+            is_custom: false,
+        });
 
         Self {
             shared,
             worker_tx: Some(tx),
             worker_join: Some(handle),
             waker,
+            jdk_probe_seq: AtomicU64::new(1),
+            jdk_probe_done,
+            discovery_gen,
         }
     }
 
+    /// Retorna o status do JDK apenas a partir do cache em memória, sem bloquear a thread de UI
+    /// nem disparar subprocessos (`javac -version`).
+    pub fn cached_jdk_status(&self) -> Option<Result<JdkInfo, String>> {
+        self.shared
+            .lock()
+            .ok()
+            .and_then(|guard| guard.cached_jdk_status.clone())
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn jdk_status(&self) -> Result<JdkInfo, String> {
-        let (cached, custom) = match self.shared.lock() {
-            Ok(guard) => (
-                guard.cached_jdk_status.clone(),
-                guard.custom_jdk_home.clone(),
-            ),
-            Err(_) => (None, None),
-        };
-        if let Some(status) = cached {
+        if let Some(status) = self.cached_jdk_status() {
             return status;
         }
+        let target_seq = self.jdk_probe_seq.load(Ordering::Acquire);
+        if self.worker_tx.is_some() {
+            let (lock, cvar) = &*self.jdk_probe_done;
+            if let Ok(mut done) = lock.lock() {
+                while *done < target_seq {
+                    done = match cvar.wait(done) {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                }
+            }
+            if let Some(status) = self.cached_jdk_status() {
+                return status;
+            }
+        }
+        let custom = self.custom_jdk_home();
         let status = probe_jdk(custom.as_deref());
         if let Ok(mut guard) = self.shared.lock() {
             guard.cached_jdk_status = Some(status.clone());
@@ -131,13 +188,31 @@ impl ExecutionCoordinator {
             .and_then(|s| s.custom_jdk_home.clone())
     }
 
-    pub fn set_custom_jdk_home(&self, path: Option<PathBuf>) -> Result<JdkInfo, String> {
-        let status = probe_jdk(path.as_deref());
+    pub fn set_custom_jdk_home_async(&self, path: Option<PathBuf>) {
+        let is_custom = path.is_some();
         if let Ok(mut guard) = self.shared.lock() {
-            guard.custom_jdk_home = path;
-            guard.cached_jdk_status = Some(status.clone());
+            if guard.custom_jdk_home == path && guard.cached_jdk_status.is_some() {
+                return;
+            }
+            guard.custom_jdk_home = path.clone();
+            guard.cached_jdk_status = None;
         }
-        status
+        let seq = self.jdk_probe_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Some(tx) = &self.worker_tx
+            && tx
+                .send(WorkerCommand::ProbeJdk {
+                    seq,
+                    custom_jdk: path,
+                    is_custom,
+                })
+                .is_err()
+        {
+            let (lock, cvar) = &*self.jdk_probe_done;
+            if let Ok(mut done) = lock.lock() {
+                *done = u64::MAX;
+                cvar.notify_all();
+            }
+        }
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -157,6 +232,7 @@ impl ExecutionCoordinator {
             .unwrap_or_default()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn last_valid_snapshot(&self, project_key: &ProjectKey) -> Option<SnapshotSummary> {
         if let Some(cached) = self
             .shared
@@ -180,8 +256,32 @@ impl ExecutionCoordinator {
         Some(discovered)
     }
 
+    /// Retorna apenas o snapshot já em cache na memória (sem qualquer I/O em disco).
+    pub fn cached_last_valid_snapshot(&self, project_key: &ProjectKey) -> Option<SnapshotSummary> {
+        self.shared
+            .lock()
+            .ok()
+            .and_then(|s| s.last_valid_snapshots.get(project_key).cloned())
+    }
+
+    /// Retorna apenas os IDs de documentos sujos pertencentes ao projeto do documento ativo
+    /// (operação estritamente em memória).
+    pub fn dirty_project_doc_ids(
+        &self,
+        active_doc: &Document,
+        all_docs: &[Document],
+        projects: &[FileNode],
+    ) -> Vec<u64> {
+        let project_key = resolve_project_key(active_doc, projects);
+        all_docs
+            .iter()
+            .filter(|doc| doc.is_dirty() && doc_belongs_to_project(doc, &project_key))
+            .map(|doc| doc.id)
+            .collect()
+    }
+
     /// Monta apenas os metadados em memória para a thread de UI decidir sobre salvamento/modal,
-    /// sem varrer o disco nem ler todos os arquivos do projeto.
+    /// sem varrer o disco, ler `.class` ou validar classpath na thread de UI.
     pub fn prepare_run_preflight(
         &self,
         active_doc: &Document,
@@ -211,23 +311,7 @@ impl ExecutionCoordinator {
             None
         };
         let open_java_docs = collect_open_java_sources(&project_key, all_docs);
-        let last_valid_snapshot = self.last_valid_snapshot(&project_key).or_else(|| {
-            let discovered = discover_last_valid_snapshot_fast(
-                &project_key,
-                main_source_hint.as_deref(),
-                active_doc_path.as_deref(),
-                &open_java_docs,
-            )?;
-            if let Ok(mut guard) = self.shared.lock() {
-                guard
-                    .snapshots_by_id
-                    .insert(discovered.id, discovered.clone());
-                guard
-                    .last_valid_snapshots
-                    .insert(project_key.clone(), discovered.clone());
-            }
-            Some(discovered)
-        });
+        let last_valid_snapshot = self.cached_last_valid_snapshot(&project_key);
 
         RunPreflight {
             project_key,
@@ -241,7 +325,57 @@ impl ExecutionCoordinator {
         }
     }
 
+    /// Solicita ao worker em background (`black-hole-launcher`) a descoberta de snapshot válido
+    /// em disco (`.black-hole/build/snapshots` ou builds externos como `target/classes`), emitindo
+    /// `RuntimeEvent::SnapshotDiscovered` quando encontrado.
+    pub fn request_snapshot_discovery(&self, preflight: &RunPreflight) {
+        if !matches!(preflight.project_key, ProjectKey::Directory(_)) {
+            return;
+        }
+        if self
+            .cached_last_valid_snapshot(&preflight.project_key)
+            .is_some()
+        {
+            return;
+        }
+        let generation = self.discovery_gen.load(Ordering::Acquire);
+        if let Some(tx) = &self.worker_tx {
+            let _ = tx.send(WorkerCommand::DiscoverSnapshot {
+                generation,
+                project_key: preflight.project_key.clone(),
+                main_source_hint: preflight.main_source_hint.clone(),
+                active_doc_path: preflight.active_doc_path.clone(),
+                open_java_docs: preflight.open_java_docs.clone(),
+            });
+        }
+    }
+
+    /// Pré-aquece em background o cache de snapshot para um projeto aberto no explorador.
+    pub fn prewarm_project_snapshot(
+        &self,
+        project_root: PathBuf,
+        main_source_hint: Option<String>,
+        active_doc_path: Option<PathBuf>,
+        open_java_docs: Vec<SourceInput>,
+    ) {
+        let project_key = ProjectKey::Directory(jvm_safe_path(&project_root));
+        if self.cached_last_valid_snapshot(&project_key).is_some() {
+            return;
+        }
+        let generation = self.discovery_gen.load(Ordering::Acquire);
+        if let Some(tx) = &self.worker_tx {
+            let _ = tx.send(WorkerCommand::DiscoverSnapshot {
+                generation,
+                project_key,
+                main_source_hint,
+                active_doc_path: active_doc_path.as_deref().map(jvm_safe_path),
+                open_java_docs,
+            });
+        }
+    }
+
     pub fn start_background_build_and_run(&self, preflight: RunPreflight) -> RunInstanceId {
+        self.discovery_gen.fetch_add(1, Ordering::AcqRel);
         let instance_id = next_instance_id();
         let handle = Arc::new(RunningInstanceHandle::new_preparing());
 
@@ -352,6 +486,7 @@ impl ExecutionCoordinator {
     }
 
     pub fn start_snapshot_run(&self, snapshot_id: SnapshotId) -> Result<RunInstanceId, String> {
+        self.discovery_gen.fetch_add(1, Ordering::AcqRel);
         let (snapshot, custom_jdk) = {
             let guard = self
                 .shared
@@ -546,6 +681,11 @@ impl ExecutionCoordinator {
         if let Some(join) = self.worker_join.take() {
             let _ = join.join();
         }
+        let (lock, cvar) = &*self.jdk_probe_done;
+        if let Ok(mut done) = lock.lock() {
+            *done = u64::MAX;
+            cvar.notify_all();
+        }
         let final_handles: Vec<Arc<RunningInstanceHandle>> = if let Ok(guard) = self.shared.lock() {
             guard.instances.values().cloned().collect()
         } else {
@@ -585,9 +725,53 @@ fn launcher_worker_loop(
     rx: mpsc::Receiver<WorkerCommand>,
     shared: Arc<Mutex<SharedState>>,
     waker: WakeCallback,
+    jdk_probe_done: Arc<(Mutex<u64>, Condvar)>,
+    discovery_gen: Arc<AtomicU64>,
 ) {
     while let Ok(command) = rx.recv() {
         match command {
+            WorkerCommand::ProbeJdk {
+                seq,
+                custom_jdk,
+                is_custom,
+            } => {
+                let status = probe_jdk(custom_jdk.as_deref());
+                if let Ok(mut guard) = shared.lock()
+                    && guard.custom_jdk_home == custom_jdk
+                {
+                    guard.cached_jdk_status = Some(status.clone());
+                }
+                let (lock, cvar) = &*jdk_probe_done;
+                if let Ok(mut done) = lock.lock() {
+                    if seq > *done {
+                        *done = seq;
+                    }
+                    cvar.notify_all();
+                }
+                push_event(
+                    &shared,
+                    &waker,
+                    RuntimeEvent::JdkStatusUpdated { status, is_custom },
+                );
+            }
+            WorkerCommand::DiscoverSnapshot {
+                generation,
+                project_key,
+                main_source_hint,
+                active_doc_path,
+                open_java_docs,
+            } => {
+                handle_discover_snapshot(
+                    generation,
+                    project_key,
+                    main_source_hint,
+                    active_doc_path,
+                    open_java_docs,
+                    &shared,
+                    &waker,
+                    &discovery_gen,
+                );
+            }
             WorkerCommand::BuildAndRun {
                 instance_id,
                 plan,
@@ -630,6 +814,70 @@ fn launcher_worker_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn handle_discover_snapshot(
+    generation: u64,
+    project_key: ProjectKey,
+    main_source_hint: Option<String>,
+    active_doc_path: Option<PathBuf>,
+    open_java_docs: Vec<SourceInput>,
+    shared: &Arc<Mutex<SharedState>>,
+    waker: &WakeCallback,
+    discovery_gen: &Arc<AtomicU64>,
+) {
+    if discovery_gen.load(Ordering::Acquire) != generation {
+        return;
+    }
+    if let Some(cached) = shared
+        .lock()
+        .ok()
+        .and_then(|s| s.last_valid_snapshots.get(&project_key).cloned())
+        && cached.classes_dir.is_dir()
+        && cached.extra_classpath.iter().all(|p| p.exists())
+    {
+        push_event(
+            shared,
+            waker,
+            RuntimeEvent::SnapshotDiscovered {
+                project_key,
+                snapshot: cached,
+            },
+        );
+        return;
+    }
+
+    let cancelled = || discovery_gen.load(Ordering::Acquire) != generation;
+    let Some(discovered) = discover_last_valid_snapshot_cancellable(
+        &project_key,
+        main_source_hint.as_deref(),
+        active_doc_path.as_deref(),
+        &open_java_docs,
+        &cancelled,
+    ) else {
+        return;
+    };
+    if cancelled() {
+        return;
+    }
+
+    if let Ok(mut guard) = shared.lock() {
+        guard
+            .snapshots_by_id
+            .insert(discovered.id, discovered.clone());
+        guard
+            .last_valid_snapshots
+            .insert(project_key.clone(), discovered.clone());
+    }
+    push_event(
+        shared,
+        waker,
+        RuntimeEvent::SnapshotDiscovered {
+            project_key,
+            snapshot: discovered,
+        },
+    );
+}
+
 fn probe_jdk_and_cache(
     custom_jdk: Option<&std::path::Path>,
     shared: &Arc<Mutex<SharedState>>,
@@ -643,7 +891,9 @@ fn probe_jdk_and_cache(
         return Ok(cached.clone());
     }
     let status = probe_jdk(custom_jdk);
-    if let Ok(mut guard) = shared.lock() {
+    if let Ok(mut guard) = shared.lock()
+        && guard.custom_jdk_home.as_deref() == custom_jdk
+    {
         guard.cached_jdk_status = Some(status.clone());
     }
     status
@@ -1189,6 +1439,18 @@ fn handle_run_snapshot(
         }
     };
     if !snapshot.classes_dir.is_dir() {
+        if let Ok(mut guard) = shared.lock() {
+            guard.snapshots_by_id.remove(&snapshot.id);
+            if guard
+                .last_valid_snapshots
+                .get(&snapshot.project_key)
+                .is_some_and(|cached| {
+                    cached.id == snapshot.id || cached.classes_dir == snapshot.classes_dir
+                })
+            {
+                guard.last_valid_snapshots.remove(&snapshot.project_key);
+            }
+        }
         fail_instance(
             instance_id,
             format!(

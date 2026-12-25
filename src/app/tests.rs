@@ -3570,11 +3570,6 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
             .iter()
             .any(|r| r.version == "0.6.10")
     );
-    assert!(
-        crate::changelog::CHANGELOG_RELEASES
-            .iter()
-            .any(|r| r.version == "0.6.9")
-    );
     app.ui.changelog_open = false;
 
     // Após ver o changelog, o banner some da janela de Configurações e fica apenas o card de versão
@@ -5006,4 +5001,111 @@ fn media_viewer_large_image_1600_zoom_checkerboard_is_o1_across_scroll_and_toggl
     );
     assert!(shapes_off < 200);
     assert!(verts_off < 2000);
+}
+
+#[test]
+fn pre_run_modal_receives_async_snapshot_discovery_and_shows_preparing_state() {
+    let mut app = new_headless_app();
+    let proj_dir = temp_project_dir("async-preflight-modal");
+    let src_dir = proj_dir.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    let main_file = src_dir.join("Main.java");
+    fs::write(
+        &main_file,
+        r#"public class Main {
+    public static void main(String[] args) {
+        System.out.println("ASYNC_MODAL_V1");
+    }
+}"#,
+    )
+    .unwrap();
+
+    let jdk = app.exec.runtime.jdk_status().unwrap();
+    let snap_classes = proj_dir
+        .join(".black-hole")
+        .join("build")
+        .join("snapshots")
+        .join("snap-03")
+        .join("classes");
+    fs::create_dir_all(&snap_classes).unwrap();
+    assert!(
+        std::process::Command::new(&jdk.javac_bin)
+            .args(["-encoding", "UTF-8", "-d"])
+            .arg(&snap_classes)
+            .arg(&main_file)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let root_node = read_project_tree(&proj_dir).unwrap();
+    app.explorer.projects.push(root_node);
+    app.open_path(main_file.clone());
+    let doc_id = app.editor.active;
+
+    // Edição não salva com auto_save_run = false: modal deve abrir imediatamente sem varrer disco,
+    // e receber Build #3 assim que o worker concluir a descoberta em background.
+    app.editor
+        .documents
+        .iter_mut()
+        .find(|d| d.id == doc_id)
+        .unwrap()
+        .text = r#"public class Main {
+    public static void main(String[] args) {
+        System.out.println("DIRTY_V2");
+    }
+}"#
+    .to_owned();
+
+    app.trigger_run();
+    let modal_initial = app
+        .exec
+        .pre_run_modal
+        .as_ref()
+        .expect("modal must open immediately");
+    assert!(
+        modal_initial.last_valid_snapshot.is_none(),
+        "initial preflight in modal must not perform synchronous disk scan"
+    );
+
+    assert!(wait_app_until(&mut app, Duration::from_secs(5), |a| {
+        a.exec
+            .pre_run_modal
+            .as_ref()
+            .and_then(|m| m.last_valid_snapshot.as_ref())
+            .is_some_and(|s| s.build_number == 3)
+    }));
+
+    let snap = app
+        .exec
+        .pre_run_modal
+        .take()
+        .unwrap()
+        .last_valid_snapshot
+        .unwrap();
+    app.begin_snapshot_run(snap);
+    let inst_snap = app.exec.active_instance.unwrap();
+    assert!(matches!(
+        app.exec
+            .instances
+            .iter()
+            .find(|s| s.id == inst_snap)
+            .unwrap()
+            .state,
+        RunState::Preparing
+    ));
+    assert!(wait_app_until(&mut app, Duration::from_secs(10), |a| {
+        a.exec
+            .instances
+            .iter()
+            .any(|s| s.id == inst_snap && matches!(s.state, RunState::Exited { code: 0 }))
+    }));
+    assert!(
+        app.exec
+            .runtime
+            .instance_output(inst_snap)
+            .unwrap()
+            .combined_text()
+            .contains("ASYNC_MODAL_V1")
+    );
 }

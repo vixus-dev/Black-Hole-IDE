@@ -348,8 +348,7 @@ pub(super) fn collect_project_sources_from_inputs_cached(
                     )
                 })?;
                 let content_hash = fnv1a_64(text.as_bytes());
-                let package_name = parse_package_name(&text);
-                let has_main = has_main_method(&text);
+                let (package_name, has_main) = parse_package_and_has_main(&text);
                 if let Some(st) = stamp {
                     disk_cache.insert(
                         key,
@@ -629,8 +628,7 @@ pub(super) fn is_valid_java_identifier(segment: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
-pub(super) fn parse_package_name(source: &str) -> Option<String> {
-    let stripped = strip_comments_and_strings(source);
+fn parse_package_from_stripped(stripped: &str) -> Option<String> {
     for line in stripped.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("package ")
@@ -648,14 +646,30 @@ pub(super) fn parse_package_name(source: &str) -> Option<String> {
     None
 }
 
-fn has_main_method(source: &str) -> bool {
-    if !source.contains("main") {
-        return false;
-    }
-    let stripped = strip_comments_and_strings(source);
+fn has_main_in_stripped(stripped: &str) -> bool {
     let normalized = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     normalized.contains("static void main(String[]")
         || normalized.contains("static void main(String...")
         || normalized.contains("static void main(String []")
         || normalized.contains("void main()")
+}
+
+pub(super) fn parse_package_and_has_main(source: &str) -> (Option<String>, bool) {
+    let stripped = strip_comments_and_strings(source);
+    let package_name = parse_package_from_stripped(&stripped);
+    let has_main = source.contains("main") && has_main_in_stripped(&stripped);
+    (package_name, has_main)
+}
+
+pub(super) fn parse_package_name(source: &str) -> Option<String> {
+    let stripped = strip_comments_and_strings(source);
+    parse_package_from_stripped(&stripped)
+}
+
+fn has_main_method(source: &str) -> bool {
+    if !source.contains("main") {
+        return false;
+    }
+    let stripped = strip_comments_and_strings(source);
+    has_main_in_stripped(&stripped)
 }
