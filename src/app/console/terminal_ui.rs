@@ -5,7 +5,7 @@ use super::presentation::{
 };
 use crate::{
     icons::{self, Icon},
-    runtime::{RunState, StreamKind},
+    runtime::{RunInstanceId, RunState, StreamKind},
     settings::ShortcutAction,
     theme::{
         ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT,
@@ -15,9 +15,26 @@ use crate::{
 use eframe::egui::{
     self, Align, Color32, FontId, Key, Layout, RichText, Sense, Stroke, TextEdit, Vec2,
 };
+use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
+const TERMINAL_ROW_GALLEY_CACHE_LIMIT: usize = 512;
+
 impl BlackHoleApp {
+    fn sync_active_terminal_cache(&mut self, active_id: RunInstanceId, session_idx: usize) {
+        let known_rev = self.exec.instances[session_idx].cached_output_rev;
+        if let Some(fresh_buf) = self
+            .exec
+            .runtime
+            .instance_output_if_changed(active_id, known_rev)
+        {
+            let session = &mut self.exec.instances[session_idx];
+            session.cached_output_rev = Some(fresh_buf.revision());
+            session.cached_output = Arc::new(fresh_buf);
+        }
+    }
+
     pub(in crate::app) fn console_ui(&mut self, ui: &mut egui::Ui) {
         if self.exec.active_instance.is_none()
             || !self
@@ -30,9 +47,14 @@ impl BlackHoleApp {
         }
 
         let active_id = self.exec.active_instance;
-        let active_is_running = active_id
-            .and_then(|id| self.exec.instances.iter().find(|s| s.id == id))
-            .is_some_and(|s| matches!(s.state, RunState::Preparing | RunState::Running { .. }));
+        let active_session_idx =
+            active_id.and_then(|id| self.exec.instances.iter().position(|s| s.id == id));
+        let active_is_running = active_session_idx.is_some_and(|idx| {
+            matches!(
+                self.exec.instances[idx].state,
+                RunState::Preparing | RunState::Running { .. }
+            )
+        });
         let any_running = self
             .exec
             .instances
@@ -41,9 +63,13 @@ impl BlackHoleApp {
         if any_running {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
-        let active_has_output = active_id
-            .and_then(|id| self.exec.runtime.instance_output(id))
-            .is_some_and(|out| !out.is_empty());
+        if !self.ui.problems_open
+            && let (Some(id), Some(session_idx)) = (active_id, active_session_idx)
+        {
+            self.sync_active_terminal_cache(id, session_idx);
+        }
+        let active_has_output = active_session_idx
+            .is_some_and(|idx| !self.exec.instances[idx].cached_output.is_empty());
 
         let mut select_instance = None;
         let mut close_instance = None;
@@ -75,22 +101,18 @@ impl BlackHoleApp {
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
 
-                let term_title = if self.exec.instances.is_empty() {
-                    "Terminal".to_owned()
+                let term_title: Cow<'static, str> = if self.exec.instances.is_empty() {
+                    Cow::Borrowed("Terminal")
                 } else {
-                    format!("Terminal ({})", self.exec.instances.len())
+                    Cow::Owned(format!("Terminal ({})", self.exec.instances.len()))
                 };
                 let prob_count = self.exec.diagnostics.len();
-                let prob_title = if prob_count == 0 {
-                    if compact_header {
-                        "Prob.".to_owned()
-                    } else {
-                        "Problemas".to_owned()
-                    }
+                let prob_title: Cow<'static, str> = if prob_count == 0 {
+                    Cow::Borrowed(if compact_header { "Prob." } else { "Problemas" })
                 } else if compact_header {
-                    format!("Prob. ({prob_count})")
+                    Cow::Owned(format!("Prob. ({prob_count})"))
                 } else {
-                    format!("Problemas ({prob_count})")
+                    Cow::Owned(format!("Problemas ({prob_count})"))
                 };
                 let prob_color = if !self.exec.diagnostics.is_empty() {
                     ERROR
@@ -249,6 +271,10 @@ impl BlackHoleApp {
         }
         if clear_clicked && let Some(id) = self.exec.active_instance {
             self.exec.runtime.clear_instance_output(id);
+            if let Some(session_idx) = active_session_idx {
+                self.sync_active_terminal_cache(id, session_idx);
+            }
+            ui.ctx().request_repaint();
         }
 
         ui.add_space(8.0);
@@ -297,7 +323,7 @@ impl BlackHoleApp {
             return;
         };
 
-        let Some(session_idx) = self.exec.instances.iter().position(|s| s.id == active_id) else {
+        let Some(session_idx) = active_session_idx else {
             return;
         };
 
@@ -306,48 +332,26 @@ impl BlackHoleApp {
             .runtime
             .instance_timing(active_id)
             .unwrap_or_default();
-        let meta_left = {
-            let session = &self.exec.instances[session_idx];
-            let build_str = session
-                .build_number
-                .map(|b| format!("Build #{b}"))
-                .unwrap_or_else(|| "Build em preparação".to_owned());
-            let pid_str = session
-                .pid
-                .map(|pid| format!(" · PID {pid}"))
-                .unwrap_or_default();
-            format!(
-                "{} · {} · {}{}",
-                session.project_name, session.main_class, build_str, pid_str
-            )
-        };
-        let (status_badge, status_color) = match &self.exec.instances[session_idx].state {
-            RunState::Preparing => ("● Preparando compilação…".to_owned(), WARNING),
-            RunState::Running { .. } if timing.waiting_for_input => {
-                ("● Aguardando entrada".to_owned(), ACCENT)
-            }
-            RunState::Running { .. } => ("● Em execução".to_owned(), SUCCESS),
-            RunState::Exited { code: 0 } => ("● Concluído (código 0)".to_owned(), SUCCESS),
-            RunState::Exited { code } => (format!("● Finalizado (código {code})"), ERROR),
-            RunState::StoppedByUser => ("● Interrompido pelo usuário".to_owned(), WARNING),
-            RunState::Failed { reason } => (format!("● {reason}"), ERROR),
-        };
+        let (status_badge, status_color): (Cow<'static, str>, Color32) =
+            match &self.exec.instances[session_idx].state {
+                RunState::Preparing => (Cow::Borrowed("● Preparando compilação…"), WARNING),
+                RunState::Running { .. } if timing.waiting_for_input => {
+                    (Cow::Borrowed("● Aguardando entrada"), ACCENT)
+                }
+                RunState::Running { .. } => (Cow::Borrowed("● Em execução"), SUCCESS),
+                RunState::Exited { code: 0 } => (Cow::Borrowed("● Concluído (código 0)"), SUCCESS),
+                RunState::Exited { code } => {
+                    (Cow::Owned(format!("● Finalizado (código {code})")), ERROR)
+                }
+                RunState::StoppedByUser => (Cow::Borrowed("● Interrompido pelo usuário"), WARNING),
+                RunState::Failed { reason } => (Cow::Owned(format!("● {reason}")), ERROR),
+            };
         let is_running = matches!(
             self.exec.instances[session_idx].state,
             RunState::Running { .. }
         );
         let show_stdin_bar = is_running && timing.waiting_for_input;
-        let known_rev = self.exec.instances[session_idx].cached_output_rev;
-        if let Some(fresh_buf) = self
-            .exec
-            .runtime
-            .instance_output_if_changed(active_id, known_rev)
-        {
-            let session = &mut self.exec.instances[session_idx];
-            session.cached_output_rev = Some(fresh_buf.revision());
-            session.cached_output = std::sync::Arc::new(fresh_buf);
-        }
-        let output_buffer = std::sync::Arc::clone(&self.exec.instances[session_idx].cached_output);
+        let output_buffer = Arc::clone(&self.exec.instances[session_idx].cached_output);
 
         let total_w = ui.available_width();
         let narrow_console = total_w < 440.0;
@@ -364,20 +368,12 @@ impl BlackHoleApp {
                             for session in &self.exec.instances {
                                 let is_active = Some(session.id) == self.exec.active_instance;
                                 let pres = classify_terminal_tab(&session.state);
-                                let short_main = session
-                                    .main_class
-                                    .rsplit('.')
-                                    .next()
-                                    .unwrap_or(&session.main_class);
                                 let resp = ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new(format!(
-                                                "#{} {}",
-                                                session.id, short_main
-                                            ))
-                                            .size(11.0)
-                                            .color(if is_active { TEXT } else { SECONDARY }),
+                                            RichText::new(&session.tab_label)
+                                                .size(11.0)
+                                                .color(if is_active { TEXT } else { SECONDARY }),
                                         )
                                         .fill(if is_active { RAISED } else { SURFACE })
                                         .stroke(Stroke::new(
@@ -409,9 +405,8 @@ impl BlackHoleApp {
                 compact_body_h,
                 active_id,
                 session_idx,
-                &meta_left,
                 &timing,
-                &status_badge,
+                status_badge.as_ref(),
                 status_color,
                 is_running,
                 show_stdin_bar,
@@ -433,9 +428,8 @@ impl BlackHoleApp {
                     body_height,
                     active_id,
                     session_idx,
-                    &meta_left,
                     &timing,
-                    &status_badge,
+                    status_badge.as_ref(),
                     status_color,
                     is_running,
                     show_stdin_bar,
@@ -477,11 +471,6 @@ impl BlackHoleApp {
                                             let is_active =
                                                 Some(session.id) == self.exec.active_instance;
                                             let pres = classify_terminal_tab(&session.state);
-                                            let short_main = session
-                                                .main_class
-                                                .rsplit('.')
-                                                .next()
-                                                .unwrap_or(&session.main_class);
                                             let card_fill = match (is_active, pres.is_error) {
                                                 (true, true) => ERROR.gamma_multiply(0.18),
                                                 (true, false) => RAISED,
@@ -540,10 +529,7 @@ impl BlackHoleApp {
                                                                         .item_spacing
                                                                         .y = 1.;
                                                                     let title_text = RichText::new(
-                                                                        format!(
-                                                                            "#{} {}",
-                                                                            session.id, short_main
-                                                                        ),
+                                                                        &session.tab_label,
                                                                     )
                                                                     .size(12.)
                                                                     .color(if is_active {
@@ -660,15 +646,14 @@ impl BlackHoleApp {
         ui: &mut egui::Ui,
         main_w: f32,
         body_height: f32,
-        active_id: crate::runtime::RunInstanceId,
+        active_id: RunInstanceId,
         session_idx: usize,
-        meta_left: &str,
         timing: &crate::runtime::InstanceTimingSnapshot,
         status_badge: &str,
         status_color: Color32,
         is_running: bool,
         show_stdin_bar: bool,
-        output_buffer: &std::sync::Arc<crate::runtime::InstanceOutputBuffer>,
+        output_buffer: &Arc<crate::runtime::InstanceOutputBuffer>,
         send_line: &mut Option<String>,
     ) {
         let compact = main_w < 380.0;
@@ -683,6 +668,7 @@ impl BlackHoleApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
+                            let meta_left = self.exec.instances[session_idx].meta_left.as_str();
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(meta_left).size(11.5).color(SECONDARY),
@@ -744,6 +730,11 @@ impl BlackHoleApp {
                         let row_height = ui.fonts_mut(|f| f.row_height(&mono_font)).max(15.);
                         let truncated_offset = usize::from(output_buffer.is_truncated());
                         let total_rows = truncated_offset + output_buffer.row_count();
+                        let ppp = ui.ctx().pixels_per_point();
+                        let cached_rev = self.exec.instances[session_idx].cached_output_rev;
+                        self.exec.instances[session_idx]
+                            .row_galleys
+                            .sync_context(cached_rev, ppp);
                         egui::ScrollArea::both()
                             .id_salt(("terminal-output-scroll", active_id))
                             .max_height(inner_h)
@@ -751,19 +742,28 @@ impl BlackHoleApp {
                             .stick_to_bottom(true)
                             .show_rows(ui, row_height, total_rows, |ui, row_range| {
                                 ui.spacing_mut().item_spacing.y = 2.;
+                                let row_galleys =
+                                    &mut self.exec.instances[session_idx].row_galleys.galleys;
+                                if row_galleys.len() >= TERMINAL_ROW_GALLEY_CACHE_LIMIT {
+                                    row_galleys.clear();
+                                }
                                 for row_idx in row_range {
                                     if output_buffer.is_truncated() && row_idx == 0 {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "[sistema] Saída anterior truncada para preservar o limite da sessão",
+                                        let galley = if let Some(cached) = row_galleys.get(&0) {
+                                            Arc::clone(cached)
+                                        } else {
+                                            let created = ui.fonts_mut(|f| {
+                                                f.layout_no_wrap(
+                                                    "[sistema] Saída anterior truncada para preservar o limite da sessão"
+                                                        .to_owned(),
+                                                    FontId::monospace(12.5),
+                                                    SECONDARY,
                                                 )
-                                                .font(FontId::monospace(12.5))
-                                                .color(SECONDARY),
-                                            )
-                                            .wrap_mode(egui::TextWrapMode::Extend)
-                                            .selectable(true),
-                                        );
+                                            });
+                                            row_galleys.insert(0, Arc::clone(&created));
+                                            created
+                                        };
+                                        ui.add(egui::Label::new(galley).selectable(true));
                                         continue;
                                     }
                                     let Some((stream, text, complete_line)) =
@@ -771,47 +771,39 @@ impl BlackHoleApp {
                                     else {
                                         continue;
                                     };
-                                    if complete_line {
-                                        let (line_text, color) = match stream {
-                                            StreamKind::Stdout => {
-                                                (std::borrow::Cow::Borrowed(text), TEXT)
-                                            }
-                                            StreamKind::Stderr => {
-                                                (std::borrow::Cow::Borrowed(text), ERROR)
-                                            }
-                                            StreamKind::StdinEcho => {
-                                                (std::borrow::Cow::Owned(format!("> {text}")), ACCENT)
-                                            }
-                                            StreamKind::System => (
-                                                std::borrow::Cow::Owned(format!("[sistema] {text}")),
-                                                SECONDARY,
-                                            ),
-                                        };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(line_text.as_ref())
-                                                    .font(mono_font.clone())
-                                                    .color(color),
-                                            )
-                                            .wrap_mode(egui::TextWrapMode::Extend)
-                                            .selectable(true),
-                                        );
+                                    let galley = if let Some(cached) = row_galleys.get(&row_idx) {
+                                        Arc::clone(cached)
                                     } else {
-                                        let color = match stream {
-                                            StreamKind::Stderr => ERROR,
-                                            _ => TEXT,
+                                        let (line_text, color) = if complete_line {
+                                            match stream {
+                                                StreamKind::Stdout => (text.to_owned(), TEXT),
+                                                StreamKind::Stderr => (text.to_owned(), ERROR),
+                                                StreamKind::StdinEcho => {
+                                                    (format!("> {text}"), ACCENT)
+                                                }
+                                                StreamKind::System => {
+                                                    (format!("[sistema] {text}"), SECONDARY)
+                                                }
+                                            }
+                                        } else {
+                                            let color = match stream {
+                                                StreamKind::Stderr => ERROR,
+                                                _ => TEXT,
+                                            };
+                                            (text.to_owned(), color)
                                         };
+                                        let created = ui.fonts_mut(|f| {
+                                            f.layout_no_wrap(line_text, mono_font.clone(), color)
+                                        });
+                                        row_galleys.insert(row_idx, Arc::clone(&created));
+                                        created
+                                    };
+                                    if complete_line {
+                                        ui.add(egui::Label::new(galley).selectable(true));
+                                    } else {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 2.;
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(text)
-                                                        .font(mono_font.clone())
-                                                        .color(color),
-                                                )
-                                                .wrap_mode(egui::TextWrapMode::Extend)
-                                                .selectable(true),
-                                            );
+                                            ui.add(egui::Label::new(galley).selectable(true));
                                             if is_running {
                                                 let (cursor_rect, _) = ui.allocate_exact_size(
                                                     Vec2::new(7., 14.),

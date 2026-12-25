@@ -38,6 +38,9 @@ impl BlackHoleApp {
         build_number: Option<u64>,
     ) {
         if !self.exec.instances.iter().any(|s| s.id == id) {
+            let tab_label = TerminalSession::format_tab_label(id, &main_class);
+            let meta_left =
+                TerminalSession::format_meta_left(&project_name, &main_class, build_number, None);
             self.exec.instances.push(TerminalSession {
                 id,
                 project_name: project_name.clone(),
@@ -48,8 +51,11 @@ impl BlackHoleApp {
                 stdin_input: String::new(),
                 focus_stdin: false,
                 auto_stdin_sent: false,
+                tab_label,
+                meta_left,
                 cached_output: Arc::new(InstanceOutputBuffer::default()),
                 cached_output_rev: None,
+                row_galleys: Default::default(),
             });
         }
         if !self.exec.history.iter().any(|h| h.instance_id == id) {
@@ -212,6 +218,7 @@ impl BlackHoleApp {
                         self.exec.instances.iter_mut().find(|s| s.id == instance_id)
                     {
                         session.project_name = fallback_name.clone();
+                        session.refresh_labels();
                     }
                     if let Some(entry) = self
                         .exec
@@ -235,6 +242,7 @@ impl BlackHoleApp {
                         session.project_name = snapshot.project_name.clone();
                         session.main_class = snapshot.main_class.clone();
                         session.build_number = Some(snapshot.build_number);
+                        session.refresh_labels();
                     }
                     if let Some(entry) = self
                         .exec
@@ -272,6 +280,7 @@ impl BlackHoleApp {
                             session.build_number = Some(snap.build_number);
                         }
                         session.state = fail_state.clone();
+                        session.refresh_labels();
                     }
                     if let Some(entry) = self
                         .exec
@@ -301,6 +310,7 @@ impl BlackHoleApp {
                         session.build_number = Some(snapshot.build_number);
                         session.pid = Some(pid);
                         session.state = RunState::Running { pid };
+                        session.refresh_labels();
                     }
                     if let Some(entry) = self
                         .exec
@@ -351,6 +361,7 @@ impl BlackHoleApp {
                     {
                         if let RunState::Running { pid } = state {
                             session.pid = Some(pid);
+                            session.refresh_labels();
                         }
                         session.state = state.clone();
                     }

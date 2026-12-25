@@ -90,6 +90,8 @@ pub struct ExecutionCoordinator {
     jdk_probe_seq: AtomicU64,
     jdk_probe_done: Arc<(Mutex<u64>, Condvar)>,
     discovery_gen: Arc<AtomicU64>,
+    #[cfg(test)]
+    output_clone_count: std::sync::atomic::AtomicUsize,
 }
 
 impl ExecutionCoordinator {
@@ -141,6 +143,8 @@ impl ExecutionCoordinator {
             jdk_probe_seq: AtomicU64::new(1),
             jdk_probe_done,
             discovery_gen,
+            #[cfg(test)]
+            output_clone_count: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -590,6 +594,9 @@ impl ExecutionCoordinator {
             .ok()
             .and_then(|s| s.instances.get(&instance_id).cloned())?;
         let guard = handle.output.lock().ok()?;
+        #[cfg(test)]
+        self.output_clone_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(guard.clone())
     }
 
@@ -607,7 +614,45 @@ impl ExecutionCoordinator {
         if known_revision == Some(guard.revision()) {
             return None;
         }
+        #[cfg(test)]
+        self.output_clone_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(guard.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn output_clone_count(&self) -> usize {
+        self.output_clone_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn register_test_instance(&self) -> RunInstanceId {
+        let instance_id = next_instance_id();
+        let handle = Arc::new(RunningInstanceHandle::new_preparing());
+        if let Ok(mut guard) = self.shared.lock() {
+            guard.instances.insert(instance_id, handle);
+        }
+        instance_id
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_test_output_line(
+        &self,
+        instance_id: RunInstanceId,
+        stream: StreamKind,
+        line: &str,
+    ) {
+        let handle = self
+            .shared
+            .lock()
+            .ok()
+            .and_then(|s| s.instances.get(&instance_id).cloned());
+        if let Some(handle) = handle
+            && let Ok(mut out) = handle.output.lock()
+        {
+            out.push_line(stream, line);
+        }
     }
 
     pub fn instance_has_stdout(&self, instance_id: RunInstanceId) -> bool {
