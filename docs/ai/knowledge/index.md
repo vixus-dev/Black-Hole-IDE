@@ -1,5 +1,11 @@
 # Conhecimento do projeto
 
+## Planejamento `v0.7.0` (`epico-002`) e Backlog de Modularidade / Governança WWAI — 2026-12-25
+
+- **Épico `epico-002` (9 issues encadeadas no GitHub: `#12`–`#20`):** remoção dos mocks de criação de `Projeto Java` e `Projeto Maven` com Wizard (Simples/Avançado na 1ª aba), seleção de versão Java `1.8`–`25` (com autodetecção de JDKs + pasta manual e execução/classpath por projeto no Runtime), Classpath no Java Avançado (copiar para `lib/` ou referenciar), catálogo curado offline de Módulos Maven (`@Lombok` com `annotationProcessorPaths`, `.env`, Spring Boot, JUnit 5, JSON, JDBC + coordenadas manuais), preview ao vivo da árvore e do `pom.xml`, `.gitignore`/`README.md`/`git init`/`mvnw` assíncronos, Presets globais com Exportar/Importar `.bhpreset` e diálogo de Propriedades do Projeto pós-criação.
+- **Engenharia & Governança WWAI (2 issues adicionais: `#21`–`#22`):** [#21](https://github.com/vixus-dev/Black-Hole-IDE/issues/21) (`issue-core-011`) estabelece regras de modularidade/limites de tamanho por arquivo `.rs` e convenções para agentes WWAI no projeto consumidor (evitando monolitos de 4.000+ linhas e reduzindo consumo de tokens); [#22](https://github.com/vixus-dev/Black-Hole-IDE/issues/22) (`issue-core-012`) decompõe os maiores monolitos atuais (`tests.rs`, `workspace.rs`, `workspace_ui.rs`, `palette.rs`, `settings_ui.rs`).
+- **Roadmap futuro atualizado:** registrados em [06-modulos-futuros.md](../../ideias%20IDE/06-modulos-futuros.md) o **Criador Unificado Multilinguagem** e o **Marketplace Interativo de Dependências** (Maven Central, npm, PyPI, Cargo). Rastreabilidade completa em [work-items.md](work-items.md).
+
 ## Cache de AST/highlight no preview Markdown e redução de custo por frame no editor (`issue-interface-006` / GitHub #6) — 2026-12-25
 
 - **Entrega na `develop` (`v0.6.17`, PR #11 / branch `fix/issue-06-markdown-editor-cache`)**: implementada `tarefa-interface-006-01` cobrindo `CA-IS-01` a `CA-IS-03`.
