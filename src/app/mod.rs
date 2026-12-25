@@ -214,6 +214,9 @@ impl eframe::App for BlackHoleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.process_runtime_events();
+        self.editor
+            .media
+            .poll_and_sync(&ctx, &mut self.editor.documents);
         if self.exec.run_on_start {
             self.exec.run_on_start = false;
             self.exec.has_auto_run = true;

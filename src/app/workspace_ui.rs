@@ -490,6 +490,8 @@ impl BlackHoleApp {
 
         // Reabre abas existentes no disco sem falhar caso algum arquivo tenha sido movido
         self.editor.documents.clear();
+        self.editor.markdown_modes.clear();
+        self.editor.media.clear_panes();
         self.editor.tabs.clear();
         self.editor.active = 0;
         self.editor.line = 1;

@@ -1,4 +1,4 @@
-use super::media::{MediaViewerState, open_url_safely};
+use super::media::{InlineImageStatus, MediaViewerState, open_url_safely};
 use crate::{
     icons::{self, Icon},
     theme::{
@@ -466,32 +466,63 @@ fn render_markdown_image(
 ) {
     let resolved = if url.starts_with("http://") || url.starts_with("https://") {
         None
-    } else if let Some(base) = base_dir {
-        let candidate = base.join(url);
-        candidate.exists().then_some(candidate)
     } else {
-        None
+        base_dir.map(|base| base.join(url))
     };
 
-    if let Some(path) = resolved
-        && let Some(tex) = media.load_inline_image(ui.ctx(), &path)
-    {
-        let native = tex.size_vec2();
-        let target_w = native.x.min(max_width.max(120.0));
-        let scale = if native.x > 0.0 {
-            target_w / native.x
+    if let Some(path) = resolved {
+        let clip = ui.clip_rect().expand(400.0);
+        let cursor_y = ui.cursor().top();
+        let near_viewport = cursor_y <= clip.bottom() && cursor_y + 200.0 >= clip.top();
+        let status = if let Some(cached) = media.peek_inline_image(ui.ctx(), &path, near_viewport) {
+            cached
+        } else if near_viewport {
+            media.load_inline_image(ui.ctx(), &path)
         } else {
-            1.0
+            InlineImageStatus::Loading
         };
-        let display_size = Vec2::new(target_w, (native.y * scale).min(420.0));
-        ui.vertical(|ui| {
-            ui.image((tex.id(), display_size));
-            if !alt.is_empty() {
-                ui.add_space(4.0);
-                ui.label(RichText::new(alt).size(12.0).color(MUTED));
+
+        match status {
+            InlineImageStatus::Ready(tex) => {
+                let native = tex.size_vec2();
+                let target_w = native.x.min(max_width.max(120.0));
+                let scale = if native.x > 0.0 {
+                    target_w / native.x
+                } else {
+                    1.0
+                };
+                let display_size = Vec2::new(target_w, (native.y * scale).min(420.0));
+                ui.vertical(|ui| {
+                    ui.image((tex.id(), display_size));
+                    if !alt.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(alt).size(12.0).color(MUTED));
+                    }
+                });
+                return;
             }
-        });
-        return;
+            InlineImageStatus::Loading => {
+                egui::Frame::new()
+                    .fill(RAISED.gamma_multiply(0.5))
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(14.0).color(ACCENT));
+                            let caption = if alt.is_empty() { url } else { alt };
+                            ui.label(
+                                RichText::new(format!("Carregando imagem: {caption}"))
+                                    .size(12.0)
+                                    .color(SECONDARY),
+                            )
+                            .on_hover_text(url);
+                        });
+                    });
+                return;
+            }
+            InlineImageStatus::Unavailable => {}
+        }
     }
 
     egui::Frame::new()

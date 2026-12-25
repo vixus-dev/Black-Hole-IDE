@@ -27,6 +27,43 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.13",
+        date: "2026-12-24",
+        title: "Grade de transparência em GPU (O(1)) no visualizador de mídia",
+        summary: "Substituição do loop por célula em draw_checkerboard por textura 2×2 tiled em GPU recortada ao viewport visível, mantendo zoom até 1600% e scroll estáveis em O(1).",
+        banner_teaser: "Zoom de até 1600% e scroll suaves no visualizador de imagens com grade de transparência em GPU",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "Grade de transparência (draw_checkerboard) agora usa uma única textura 2×2 em GPU com TextureOptions::NEAREST_REPEAT e recorte pelo clip_rect visível, eliminando centenas de milhares de retângulos por frame em imagens grandes ou zoom de 1600%.",
+                "Cálculo de UVs ancorado à origem da imagem e normalizado por período garante que a grade permaneça travada aos pixels sem deslocar ou piscar durante o scroll.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.12",
+        date: "2026-12-24",
+        title: "Carregamento assíncrono e cache LRU de imagens",
+        summary: "Decodificação de imagens movida para background sem congelar a interface, troca instantânea entre Pixelado/Suave em memória e cache LRU assíncrono para imagens inline em Markdown.",
+        banner_teaser: "Abertura instantânea de imagens em background, filtro Pixelado/Suave sem re-ler disco e cache LRU no Markdown",
+        sections: &[
+            ChangelogSection {
+                title: "Melhorias de Desempenho",
+                items: &[
+                    "Visualizador de mídia agora decodifica imagens em thread worker assíncrona com controle de geração e estado de carregamento não bloqueante, eliminando travamentos ao abrir arquivos grandes.",
+                    "Alternar entre filtros Pixelado e Suave reaproveita o buffer RGBA em memória (zero-copy) sem re-ler nem re-decodificar o disco, eliminando também a dupla decodificação inicial em imagens <= 256 px.",
+                    "Imagens inline no preview de Markdown passam a ser carregadas de forma assíncrona sob demanda com cache LRU de evicção unitária, evitando limpeza total do cache em documentos com 24+ imagens.",
+                ],
+            },
+            ChangelogSection {
+                title: "Correções",
+                items: &[
+                    "Removidas chamadas síncronas de fs::metadata e exists() por frame na renderização de imagens e na abertura inicial de Document::open; o botão Recarregar atualiza sob demanda e limpa dimensões obsoletas em caso de erro.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
         version: "0.6.11",
         date: "2026-12-24",
         title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",
