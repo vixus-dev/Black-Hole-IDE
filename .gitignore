@@ -28,6 +28,8 @@ rustc-ice-*.txt
 .agents/
 .github
 .opencode
+AGENTS.md
+CLAUDE.md
 # wwai:start
 /.agents/wwai/
 # wwai:end
