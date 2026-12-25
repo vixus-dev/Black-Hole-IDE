@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 const DEFAULT_MAX_INLINE_MD_IMAGES: usize = 64;
+const CHECKERBOARD_CELL_SIZE: f32 = 8.0;
 
 #[derive(Clone, Debug)]
 struct MediaViewPrefs {
@@ -176,6 +177,7 @@ pub(super) struct MediaViewerState {
     pending_doc_metrics: Vec<(u64, u32, u32, u64)>,
     pane_decode_count: Arc<AtomicU64>,
     inline_decode_count: Arc<AtomicU64>,
+    checkerboard_tex: Option<TextureHandle>,
 }
 
 impl Default for MediaViewerState {
@@ -197,7 +199,16 @@ impl MediaViewerState {
             pending_doc_metrics: Vec::new(),
             pane_decode_count: Arc::new(AtomicU64::new(0)),
             inline_decode_count: Arc::new(AtomicU64::new(0)),
+            checkerboard_tex: None,
         }
+    }
+
+    fn checkerboard_texture_id(&mut self, ctx: &egui::Context) -> egui::TextureId {
+        let tex = self.checkerboard_tex.get_or_insert_with(|| {
+            let image = egui::ColorImage::new([2, 2], vec![RAISED, SURFACE, SURFACE, RAISED]);
+            ctx.load_texture("media:checkerboard", image, TextureOptions::NEAREST_REPEAT)
+        });
+        tex.id()
     }
 
     fn alloc_epoch(&mut self) -> u64 {
@@ -736,6 +747,8 @@ impl MediaViewerState {
                     }
                 };
 
+                let checker_tex_id = checkerboard.then(|| self.checkerboard_texture_id(ui.ctx()));
+
                 egui::ScrollArea::both()
                     .id_salt(("media-scroll", pane_id, doc_id))
                     .auto_shrink([false, false])
@@ -746,8 +759,8 @@ impl MediaViewerState {
                             ui.allocate_exact_size(Vec2::new(min_w, min_h), Sense::hover());
                         ui.painter().rect_filled(bg_rect, 0.0, EDITOR);
                         let img_rect = Rect::from_center_size(bg_rect.center(), draw_size);
-                        if checkerboard {
-                            draw_checkerboard(ui.painter(), img_rect);
+                        if let Some(tex_id) = checker_tex_id {
+                            draw_checkerboard(ui.painter(), img_rect, tex_id);
                         }
                         ui.painter().rect_stroke(
                             img_rect.expand(1.0),
@@ -803,6 +816,25 @@ impl MediaViewerState {
             prefs.pixelated = !prefs.pixelated;
             prefs.pixelated_user_override = true;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_zoom_for_test(&mut self, doc_id: u64, zoom: Option<f32>) {
+        if let Some(prefs) = self.prefs.get_mut(&doc_id) {
+            prefs.zoom = zoom.map(|z| z.clamp(0.1, 16.0));
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn toggle_checkerboard_for_test(&mut self, doc_id: u64) {
+        if let Some(prefs) = self.prefs.get_mut(&doc_id) {
+            prefs.checkerboard = !prefs.checkerboard;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn checkerboard_texture_id_for_test(&self) -> Option<egui::TextureId> {
+        self.checkerboard_tex.as_ref().map(TextureHandle::id)
     }
 
     #[cfg(test)]
@@ -971,28 +1003,27 @@ fn toolbar_btn(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -> e
     .on_hover_text(tooltip)
 }
 
-fn draw_checkerboard(painter: &egui::Painter, rect: Rect) {
-    let cell = 8.0_f32;
-    let light = RAISED;
-    let dark = SURFACE;
-    painter.rect_filled(rect, 0.0, dark);
-    let cols = (rect.width() / cell).ceil() as i32;
-    let rows = (rect.height() / cell).ceil() as i32;
-    for r in 0..rows {
-        for c in 0..cols {
-            if (r + c) % 2 == 0 {
-                let x0 = rect.left() + c as f32 * cell;
-                let y0 = rect.top() + r as f32 * cell;
-                let x1 = (x0 + cell).min(rect.right());
-                let y1 = (y0 + cell).min(rect.bottom());
-                painter.rect_filled(
-                    Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)),
-                    0.0,
-                    light,
-                );
-            }
-        }
+pub(super) fn draw_checkerboard(painter: &egui::Painter, rect: Rect, tex_id: egui::TextureId) {
+    if !rect.is_finite() {
+        return;
     }
+    let vis = rect.intersect(painter.clip_rect());
+    if !vis.is_finite() || !vis.is_positive() {
+        return;
+    }
+    let period = CHECKERBOARD_CELL_SIZE * 2.0;
+    let u0_raw = (vis.left() - rect.left()) / period;
+    let u_shift = u0_raw.floor();
+    let v0_raw = (vis.top() - rect.top()) / period;
+    let v_shift = v0_raw.floor();
+    let uv = Rect::from_min_max(
+        egui::pos2(u0_raw - u_shift, v0_raw - v_shift),
+        egui::pos2(
+            (vis.right() - rect.left()) / period - u_shift,
+            (vis.bottom() - rect.top()) / period - v_shift,
+        ),
+    );
+    painter.image(tex_id, vis, uv, egui::Color32::WHITE);
 }
 
 fn texture_options(pixelated: bool) -> TextureOptions {

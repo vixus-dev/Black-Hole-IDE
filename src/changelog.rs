@@ -27,6 +27,20 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.13",
+        date: "2026-12-24",
+        title: "Grade de transparência em GPU (O(1)) no visualizador de mídia",
+        summary: "Substituição do loop por célula em draw_checkerboard por textura 2×2 tiled em GPU recortada ao viewport visível, mantendo zoom até 1600% e scroll estáveis em O(1).",
+        banner_teaser: "Zoom de até 1600% e scroll suaves no visualizador de imagens com grade de transparência em GPU",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "Grade de transparência (draw_checkerboard) agora usa uma única textura 2×2 em GPU com TextureOptions::NEAREST_REPEAT e recorte pelo clip_rect visível, eliminando centenas de milhares de retângulos por frame em imagens grandes ou zoom de 1600%.",
+                "Cálculo de UVs ancorado à origem da imagem e normalizado por período garante que a grade permaneça travada aos pixels sem deslocar ou piscar durante o scroll.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.12",
         date: "2026-12-24",
         title: "Carregamento assíncrono e cache LRU de imagens",
