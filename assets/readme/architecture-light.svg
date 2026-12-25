@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="470" viewBox="0 0 920 470" role="img" aria-labelledby="title desc">
+  <title id="title">Arquitetura Conceitual da Black Hole IDE</title>
+  <desc id="desc">Diagrama de três camadas da Black Hole IDE para tema claro.</desc>
+  <defs>
+    <marker id="arrow-light" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0891b2"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="920" height="470" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+  <!-- Layer 1 -->
+  <rect x="28" y="24" width="864" height="106" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <rect x="28" y="24" width="4" height="106" rx="2" fill="#0891b2"/>
+  <text x="50" y="52" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" letter-spacing="0.8" fill="#0f172a">DESKTOP SHELL</text>
+  <text x="198" y="52" font-family="'Cascadia Code', ui-monospace, monospace" font-size="12" fill="#0891b2">Rust · egui / eframe · Glow</text>
+  <text x="872" y="52" text-anchor="end" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11" fill="#64748b">INTERFACE NATIVA</text>
+
+  <g font-family="'Segoe UI', -apple-system, sans-serif" font-size="12" font-weight="500" fill="#1e293b">
+    <rect x="50" y="70" width="136" height="38" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="118" y="94" text-anchor="middle">Editor &amp; 16× Splits</text>
+
+    <rect x="198" y="70" width="154" height="38" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="275" y="94" text-anchor="middle">Workspaces &amp; Clusters</text>
+
+    <rect x="364" y="70" width="156" height="38" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="442" y="94" text-anchor="middle">Explorador &amp; Paleta</text>
+
+    <rect x="532" y="70" width="166" height="38" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="615" y="94" text-anchor="middle">Terminal &amp; Problemas</text>
+
+    <rect x="710" y="70" width="162" height="38" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="791" y="94" text-anchor="middle">HUD, Temas &amp; Viewers</text>
+  </g>
+
+  <line x1="460" y1="130" x2="460" y2="168" stroke="#0891b2" stroke-width="1.6" marker-end="url(#arrow-light)" marker-start="url(#arrow-light)"/>
+  <rect x="366" y="138" width="188" height="22" rx="11" fill="#ecfeff" stroke="#a5f3fc"/>
+  <text x="460" y="153" text-anchor="middle" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11" fill="#0e7490">Commands &amp; Events</text>
+
+  <!-- Layer 2 -->
+  <rect x="28" y="172" width="864" height="114" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3"/>
+  <rect x="28" y="172" width="4" height="114" rx="2" fill="#0e7490"/>
+  <text x="50" y="200" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" letter-spacing="0.8" fill="#0f172a">CORE PLATFORM</text>
+  <text x="196" y="200" font-family="'Cascadia Code', ui-monospace, monospace" font-size="12" fill="#0e7490">Monólito Modular em Rust</text>
+  <text x="872" y="200" text-anchor="end" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11" fill="#64748b">ORQUESTRAÇÃO &amp; ESTADO</text>
+
+  <g font-family="'Segoe UI', -apple-system, sans-serif" font-size="12" font-weight="500" fill="#1e293b">
+    <rect x="50" y="218" width="194" height="46" rx="8" fill="#ecfeff" stroke="#67e8f9"/>
+    <text x="147" y="239" text-anchor="middle" font-weight="600" fill="#155e75">Universal Task Runner</text>
+    <text x="147" y="255" text-anchor="middle" font-size="11" fill="#475569">Paralelo · Sequencial · Stacks</text>
+
+    <rect x="256" y="218" width="146" height="46" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="329" y="239" text-anchor="middle">Process Manager</text>
+    <text x="329" y="255" text-anchor="middle" font-size="11" fill="#475569">Job Objects · Snapshots</text>
+
+    <rect x="414" y="218" width="140" height="46" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="484" y="239" text-anchor="middle">Event Bus</text>
+    <text x="484" y="255" text-anchor="middle" font-size="11" fill="#475569">Contratos desacoplados</text>
+
+    <rect x="566" y="218" width="148" height="46" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="640" y="239" text-anchor="middle">Provider Registry</text>
+    <text x="640" y="255" text-anchor="middle" font-size="11" fill="#475569">Plugins &amp; LSP / APIs</text>
+
+    <rect x="726" y="218" width="146" height="46" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="799" y="239" text-anchor="middle">Segurança &amp; Config</text>
+    <text x="799" y="255" text-anchor="middle" font-size="11" fill="#475569">Permissões · Logs</text>
+  </g>
+
+  <line x1="168" y1="286" x2="168" y2="322" stroke="#0891b2" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+  <line x1="460" y1="286" x2="460" y2="322" stroke="#0891b2" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+  <line x1="752" y1="286" x2="752" y2="322" stroke="#0891b2" stroke-width="1.5" marker-end="url(#arrow-light)"/>
+
+  <!-- Layer 3 -->
+  <rect x="28" y="326" width="276" height="120" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="46" y="352" font-family="'Segoe UI', -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#0e7490">LANGUAGE PROVIDERS</text>
+  <text x="46" y="376" font-family="'Cascadia Code', ui-monospace, monospace" font-size="12" fill="#0f172a">• Eclipse JDT LS (Java / LSP)</text>
+  <text x="46" y="397" font-family="'Cascadia Code', ui-monospace, monospace" font-size="12" fill="#475569">• TypeScript / JavaScript</text>
+  <text x="46" y="418" font-family="'Cascadia Code', ui-monospace, monospace" font-size="12" fill="#475569">• Python &amp; futuros LSPs</text>
+
+  <rect x="322" y="326" width="276" height="120" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="340" y="352" font-family="'Segoe UI', -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#15803d">RUNTIME EXECUTORS</text>
+  <text x="340" y="376" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11.5" fill="#0f172a">• JVM (JDK 21) · Maven · Gradle</text>
+  <text x="340" y="397" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11.5" fill="#475569">• Node.js · npm / Vite / Web</text>
+  <text x="340" y="418" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11.5" fill="#475569">• PowerShell (ConPTY) · Scripts</text>
+
+  <rect x="616" y="326" width="276" height="120" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="634" y="352" font-family="'Segoe UI', -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#b45309">INFRA, TOOLS &amp; IA</text>
+  <text x="634" y="376" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11.5" fill="#0f172a">• Docker · Compose · Podman</text>
+  <text x="634" y="397" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11.5" fill="#475569">• Git · SQL (JDBC+) · HTTP</text>
+  <text x="634" y="418" font-family="'Cascadia Code', ui-monospace, monospace" font-size="11.5" fill="#475569">• Agentes de IA · MCP · SAST</text>
+</svg>

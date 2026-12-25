@@ -4,6 +4,7 @@ version = "0.6.11"
 edition = "2024"
 rust-version = "1.95"
 description = "Black Hole IDE"
+license-file = "LICENSE"
 publish = false
 
 [dependencies]

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="200" viewBox="0 0 840 200" role="img" aria-labelledby="title desc">
+  <title id="title">Black Hole IDE</title>
+  <desc id="desc">Banner oficial da Black Hole IDE com emblema do horizonte de eventos e tipografia moderna para tema claro.</desc>
+  <defs>
+    <radialGradient id="bg-glow-light" cx="145" cy="100" r="126" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0ea5b7" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#0e7490" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="horizon-core-light" cx="122" cy="122" r="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#020617"/>
+      <stop offset="76%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#162a3d"/>
+    </radialGradient>
+    <linearGradient id="photon-ring-light" x1="74" y1="84" x2="182" y2="172" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9"/>
+      <stop offset="45%" stop-color="#0891b2"/>
+      <stop offset="100%" stop-color="#155e75"/>
+    </linearGradient>
+    <linearGradient id="disk-back-light" x1="18" y1="128" x2="238" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0e7490" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#0891b2" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#06b6d4" stop-opacity="0.9"/>
+      <stop offset="82%" stop-color="#0e7490" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#155e75" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="disk-front-light" x1="18" y1="128" x2="238" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0891b2" stop-opacity="0"/>
+      <stop offset="14%" stop-color="#06b6d4" stop-opacity="0.35"/>
+      <stop offset="30%" stop-color="#22d3ee" stop-opacity="1"/>
+      <stop offset="60%" stop-color="#0891b2" stop-opacity="0.95"/>
+      <stop offset="86%" stop-color="#155e75" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#164e63" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rule-grad-light" x1="252" y1="0" x2="760" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0891b2" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#0e7490" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#0e7490" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="824" height="184" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <circle cx="145" cy="100" r="126" fill="url(#bg-glow-light)"/>
+
+  <g transform="translate(52, 16) scale(0.66)">
+    <g transform="rotate(-20 128 128)">
+      <path d="M 18 128 A 110 29 0 0 1 238 128" fill="none" stroke="url(#disk-back-light)" stroke-width="9" stroke-linecap="round" opacity="0.85"/>
+      <path d="M 66 128 A 62 60 0 0 1 190 128" fill="none" stroke="#0891b2" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+      <path d="M 67 128 A 61 59 0 0 0 189 128" fill="none" stroke="#0e7490" stroke-width="5.5" stroke-linecap="round" opacity="0.55"/>
+      <circle cx="128" cy="128" r="52" fill="url(#horizon-core-light)"/>
+      <circle cx="128" cy="128" r="52.2" fill="none" stroke="url(#photon-ring-light)" stroke-width="3.2"/>
+      <path d="M 18 128 A 110 29 0 0 0 238 128" fill="none" stroke="url(#disk-front-light)" stroke-width="8" stroke-linecap="round"/>
+      <path d="M 38 142 A 104 26 0 0 0 218 142" fill="none" stroke="#cffafe" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+    </g>
+  </g>
+
+  <text x="252" y="96" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="48" font-weight="700" letter-spacing="2" fill="#0f172a">BLACK HOLE <tspan font-weight="300" letter-spacing="3" fill="#0891b2">IDE</tspan></text>
+
+  <rect x="252" y="114" width="500" height="1.5" rx="0.75" fill="url(#rule-grad-light)"/>
+
+  <text x="253" y="144" font-family="'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="500" letter-spacing="1.1" fill="#475569">NATIVE RUST IDE · UNIVERSAL TASK RUNNER · LOCAL-FIRST</text>
+</svg>
