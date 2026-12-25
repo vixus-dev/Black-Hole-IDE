@@ -1,0 +1,18 @@
+[package]
+name = "black-hole-ide"
+version = "0.6.17"
+edition = "2024"
+rust-version = "1.95"
+description = "Black Hole IDE"
+license-file = "LICENSE"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "accesskit"] }
+egui_extras = { version = "=0.37.0", default-features = false, features = ["syntect"] }
+rfd = { version = "=0.18.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+
+[profile.release]
+opt-level = 2
+

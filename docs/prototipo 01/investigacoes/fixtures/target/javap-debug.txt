@@ -1,0 +1,411 @@
+Compiled from "JavaDebugDelegateCommandHandler.java"
+public class com.microsoft.java.debug.plugin.internal.JavaDebugDelegateCommandHandler implements org.eclipse.jdt.ls.core.internal.IDelegateCommandHandler {
+  public static final java.lang.String FETCH_USER_DATA;
+
+  public static final java.lang.String DEBUG_STARTSESSION;
+
+  public static final java.lang.String RESOLVE_CLASSPATH;
+
+  public static final java.lang.String RESOLVE_MAINCLASS;
+
+  public static final java.lang.String BUILD_WORKSPACE;
+
+  public static final java.lang.String UPDATE_DEBUG_SETTINGS;
+
+  public static final java.lang.String VALIDATE_LAUNCHCONFIG;
+
+  public static final java.lang.String RESOLVE_MAINMETHOD;
+
+  public static final java.lang.String INFER_LAUNCH_COMMAND_LENGTH;
+
+  public static final java.lang.String CHECK_PROJECT_SETTINGS;
+
+  public static final java.lang.String RESOLVE_ELEMENT_AT_SELECTION;
+
+  public static final java.lang.String RESOLVE_BUILD_FILES;
+
+  public static final java.lang.String IS_ON_CLASSPATH;
+
+  public static final java.lang.String RESOLVE_JAVA_EXECUTABLE;
+
+  public static final java.lang.String FETCH_PLATFORM_SETTINGS;
+
+  public static final java.lang.String RESOLVE_CLASSFILTERS;
+
+  public static final java.lang.String RESOLVE_SOURCEURI;
+
+  public static final java.lang.String RESOLVE_INLINEVARIABLES;
+
+  public com.microsoft.java.debug.plugin.internal.JavaDebugDelegateCommandHandler();
+    Code:
+       0: aload_0
+       1: invokespecial #66                 // Method java/lang/Object."<init>":()V
+       4: return
+
+  public java.lang.Object executeCommand(java.lang.String, java.util.List<java.lang.Object>, org.eclipse.core.runtime.IProgressMonitor) throws java.lang.Exception;
+    Code:
+       0: aload_1
+       1: dup
+       2: astore        4
+       4: invokevirtual #79                 // Method java/lang/String.hashCode:()I
+       7: lookupswitch  { // 18
+
+           -2083455341: 160
+
+           -2022311859: 173
+
+           -1944540371: 186
+
+           -1752287088: 199
+
+           -1573622776: 212
+
+           -1527917972: 225
+
+           -1171347842: 238
+
+           -1064915080: 251
+
+            -601019333: 264
+
+            -406985019: 277
+
+            -352323878: 290
+
+            -332767591: 303
+
+            -284962371: 316
+
+             114436431: 329
+
+             758982076: 342
+
+             906869991: 355
+
+            1155477633: 368
+
+            2077997785: 381
+               default: 634
+          }
+     160: aload         4
+     162: ldc           #28                 // String vscode.java.validateLaunchConfig
+     164: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     167: ifne          504
+     170: goto          634
+     173: aload         4
+     175: ldc           #58                 // String vscode.java.resolveSourceUri
+     177: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     180: ifne          606
+     183: goto          634
+     186: aload         4
+     188: ldc           #43                 // String vscode.java.resolveBuildFiles
+     190: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     193: ifne          578
+     196: goto          634
+     199: aload         4
+     201: ldc           #49                 // String vscode.java.resolveJavaExecutable
+     203: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     206: ifne          592
+     209: goto          634
+     212: aload         4
+     214: ldc           #52                 // String vscode.java.fetchPlatformSettings
+     216: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     219: ifne          597
+     222: goto          634
+     225: aload         4
+     227: ldc           #46                 // String vscode.java.isOnClasspath
+     229: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     232: ifne          583
+     235: goto          634
+     238: aload         4
+     240: ldc           #31                 // String vscode.java.resolveMainMethod
+     242: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     245: ifne          516
+     248: goto          634
+     251: aload         4
+     253: ldc           #34                 // String vscode.java.inferLaunchCommandLength
+     255: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     258: ifne          522
+     261: goto          634
+     264: aload         4
+     266: ldc           #19                 // String vscode.java.resolveMainClass
+     268: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     271: ifne          433
+     274: goto          634
+     277: aload         4
+     279: ldc           #25                 // String vscode.java.updateDebugSettings
+     281: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     284: ifne          499
+     287: goto          634
+     290: aload         4
+     292: ldc           #61                 // String vscode.java.resolveInlineVariables
+     294: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     297: ifne          611
+     300: goto          634
+     303: aload         4
+     305: ldc           #16                 // String vscode.java.resolveClasspath
+     307: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     310: ifne          417
+     313: goto          634
+     316: aload         4
+     318: ldc           #13                 // String vscode.java.startDebugSession
+     320: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     323: ifne          394
+     326: goto          634
+     329: aload         4
+     331: ldc           #22                 // String vscode.java.buildWorkspace
+     333: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     336: ifne          449
+     339: goto          634
+     342: aload         4
+     344: ldc           #37                 // String vscode.java.checkProjectSettings
+     346: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     349: ifne          547
+     352: goto          634
+     355: aload         4
+     357: ldc           #55                 // String vscode.java.resolveClassFilters
+     359: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     362: ifne          601
+     365: goto          634
+     368: aload         4
+     370: ldc           #40                 // String vscode.java.resolveElementAtSelection
+     372: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     375: ifne          572
+     378: goto          634
+     381: aload         4
+     383: ldc           #10                 // String vscode.java.fetchUsageData
+     385: invokevirtual #85                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+     388: ifne          492
+     391: goto          634
+     394: invokestatic  #89                 // Method com/microsoft/java/debug/plugin/internal/JavaDebugServer.getInstance:()Lcom/microsoft/java/debug/plugin/internal/IDebugServer;
+     397: astore        5
+     399: aload         5
+     401: invokeinterface #95,  1           // InterfaceMethod com/microsoft/java/debug/plugin/internal/IDebugServer.start:()V
+     406: aload         5
+     408: invokeinterface #100,  1          // InterfaceMethod com/microsoft/java/debug/plugin/internal/IDebugServer.getPort:()I
+     413: invokestatic  #103                // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     416: areturn
+     417: new           #109                // class com/microsoft/java/debug/plugin/internal/ResolveClasspathsHandler
+     420: dup
+     421: invokespecial #111                // Method com/microsoft/java/debug/plugin/internal/ResolveClasspathsHandler."<init>":()V
+     424: astore        6
+     426: aload         6
+     428: aload_2
+     429: invokevirtual #112                // Method com/microsoft/java/debug/plugin/internal/ResolveClasspathsHandler.resolveClasspaths:(Ljava/util/List;)[[Ljava/lang/String;
+     432: areturn
+     433: new           #116                // class com/microsoft/java/debug/plugin/internal/ResolveMainClassHandler
+     436: dup
+     437: invokespecial #118                // Method com/microsoft/java/debug/plugin/internal/ResolveMainClassHandler."<init>":()V
+     440: astore        7
+     442: aload         7
+     444: aload_2
+     445: invokevirtual #119                // Method com/microsoft/java/debug/plugin/internal/ResolveMainClassHandler.resolveMainClass:(Ljava/util/List;)Ljava/lang/Object;
+     448: areturn
+     449: aconst_null
+     450: astore        8
+     452: aload_2
+     453: ifnull        485
+     456: aload_2
+     457: invokeinterface #123,  1          // InterfaceMethod java/util/List.isEmpty:()Z
+     462: ifne          485
+     465: aload_2
+     466: iconst_0
+     467: invokeinterface #129,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+     472: checkcast     #80                 // class java/lang/String
+     475: ldc           #133                // class com/microsoft/java/debug/plugin/internal/Compile$CompileParams
+     477: invokestatic  #135                // Method com/microsoft/java/debug/core/protocol/JsonUtils.fromJson:(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+     480: checkcast     #133                // class com/microsoft/java/debug/plugin/internal/Compile$CompileParams
+     483: astore        8
+     485: aload         8
+     487: aload_3
+     488: invokestatic  #141                // Method com/microsoft/java/debug/plugin/internal/Compile.compile:(Lcom/microsoft/java/debug/plugin/internal/Compile$CompileParams;Lorg/eclipse/core/runtime/IProgressMonitor;)Ljava/lang/Object;
+     491: areturn
+     492: invokestatic  #147                // Method com/microsoft/java/debug/core/UsageDataStore.getInstance:()Lcom/microsoft/java/debug/core/UsageDataStore;
+     495: invokevirtual #152                // Method com/microsoft/java/debug/core/UsageDataStore.fetchAll:()[Ljava/lang/Object;
+     498: areturn
+     499: aload_2
+     500: invokestatic  #156                // Method com/microsoft/java/debug/plugin/internal/DebugSettingUtils.configDebugSettings:(Ljava/util/List;)Ljava/lang/Object;
+     503: areturn
+     504: new           #116                // class com/microsoft/java/debug/plugin/internal/ResolveMainClassHandler
+     507: dup
+     508: invokespecial #118                // Method com/microsoft/java/debug/plugin/internal/ResolveMainClassHandler."<init>":()V
+     511: aload_2
+     512: invokevirtual #161                // Method com/microsoft/java/debug/plugin/internal/ResolveMainClassHandler.validateLaunchConfig:(Ljava/util/List;)Ljava/lang/Object;
+     515: areturn
+     516: aload_2
+     517: aload_3
+     518: invokestatic  #164                // Method com/microsoft/java/debug/plugin/internal/ResolveMainMethodHandler.resolveMainMethods:(Ljava/util/List;Lorg/eclipse/core/runtime/IProgressMonitor;)Ljava/lang/Object;
+     521: areturn
+     522: aload_2
+     523: iconst_0
+     524: invokeinterface #129,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+     529: checkcast     #80                 // class java/lang/String
+     532: ldc           #170                // class com/microsoft/java/debug/core/protocol/Requests$LaunchArguments
+     534: invokestatic  #135                // Method com/microsoft/java/debug/core/protocol/JsonUtils.fromJson:(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+     537: checkcast     #170                // class com/microsoft/java/debug/core/protocol/Requests$LaunchArguments
+     540: invokestatic  #172                // Method com/microsoft/java/debug/plugin/internal/LaunchCommandHandler.getLaunchCommandLength:(Lcom/microsoft/java/debug/core/protocol/Requests$LaunchArguments;)I
+     543: invokestatic  #103                // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     546: areturn
+     547: aload_2
+     548: iconst_0
+     549: invokeinterface #129,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+     554: checkcast     #80                 // class java/lang/String
+     557: ldc           #178                // class com/microsoft/java/debug/plugin/internal/ProjectSettingsChecker$ProjectSettingsCheckerParams
+     559: invokestatic  #135                // Method com/microsoft/java/debug/core/protocol/JsonUtils.fromJson:(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+     562: checkcast     #178                // class com/microsoft/java/debug/plugin/internal/ProjectSettingsChecker$ProjectSettingsCheckerParams
+     565: invokestatic  #180                // Method com/microsoft/java/debug/plugin/internal/ProjectSettingsChecker.check:(Lcom/microsoft/java/debug/plugin/internal/ProjectSettingsChecker$ProjectSettingsCheckerParams;)Z
+     568: invokestatic  #186                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     571: areturn
+     572: aload_2
+     573: aload_3
+     574: invokestatic  #191                // Method com/microsoft/java/debug/plugin/internal/ResolveElementHandler.resolveElementAtSelection:(Ljava/util/List;Lorg/eclipse/core/runtime/IProgressMonitor;)Ljava/lang/Object;
+     577: areturn
+     578: aload_0
+     579: invokevirtual #196                // Method getBuildFiles:()Ljava/util/List;
+     582: areturn
+     583: aload_0
+     584: aload_2
+     585: invokevirtual #200                // Method isOnClasspath:(Ljava/util/List;)Z
+     588: invokestatic  #186                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     591: areturn
+     592: aload_2
+     593: invokestatic  #204                // Method com/microsoft/java/debug/plugin/internal/ResolveJavaExecutableHandler.resolveJavaExecutable:(Ljava/util/List;)Ljava/lang/String;
+     596: areturn
+     597: invokestatic  #210                // Method com/microsoft/java/debug/plugin/internal/PlatformSettings.getPlatformSettings:()Ljava/util/Map;
+     600: areturn
+     601: aload_2
+     602: invokestatic  #216                // Method com/microsoft/java/debug/plugin/internal/JavaClassFilter.resolveClassFilters:(Ljava/util/List;)[Ljava/lang/String;
+     605: areturn
+     606: aload_2
+     607: invokestatic  #222                // Method com/microsoft/java/debug/plugin/internal/ResolveSourceMappingHandler.resolveSourceUri:(Ljava/util/List;)Ljava/lang/String;
+     610: areturn
+     611: aload_2
+     612: iconst_0
+     613: invokeinterface #129,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+     618: checkcast     #80                 // class java/lang/String
+     621: ldc           #227                // class com/microsoft/java/debug/plugin/internal/InlineValueHandler$InlineParams
+     623: invokestatic  #135                // Method com/microsoft/java/debug/core/protocol/JsonUtils.fromJson:(Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;
+     626: checkcast     #227                // class com/microsoft/java/debug/plugin/internal/InlineValueHandler$InlineParams
+     629: aload_3
+     630: invokestatic  #229                // Method com/microsoft/java/debug/plugin/internal/InlineValueHandler.resolveInlineVariables:(Lcom/microsoft/java/debug/plugin/internal/InlineValueHandler$InlineParams;Lorg/eclipse/core/runtime/IProgressMonitor;)[Lcom/microsoft/java/debug/plugin/internal/InlineValueHandler$InlineVariable;
+     633: areturn
+     634: new           #235                // class java/lang/UnsupportedOperationException
+     637: dup
+     638: ldc           #237                // String Java debug plugin doesn\'t support the command \'%s\'.
+     640: iconst_1
+     641: anewarray     #3                  // class java/lang/Object
+     644: dup
+     645: iconst_0
+     646: aload_1
+     647: aastore
+     648: invokestatic  #239                // Method java/lang/String.format:(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;
+     651: invokespecial #243                // Method java/lang/UnsupportedOperationException."<init>":(Ljava/lang/String;)V
+     654: athrow
+
+  private java.util.List<java.lang.String> getBuildFiles();
+    Code:
+       0: new           #265                // class java/util/ArrayList
+       3: dup
+       4: invokespecial #267                // Method java/util/ArrayList."<init>":()V
+       7: astore_1
+       8: invokestatic  #268                // Method org/eclipse/core/resources/ResourcesPlugin.getWorkspace:()Lorg/eclipse/core/resources/IWorkspace;
+      11: invokeinterface #274,  1          // InterfaceMethod org/eclipse/core/resources/IWorkspace.getRoot:()Lorg/eclipse/core/resources/IWorkspaceRoot;
+      16: invokestatic  #280                // Method com/microsoft/java/debug/plugin/internal/JdtUtils.listJavaProjects:(Lorg/eclipse/core/resources/IWorkspaceRoot;)Ljava/util/List;
+      19: astore_2
+      20: aload_2
+      21: invokeinterface #286,  1          // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+      26: astore        4
+      28: goto          146
+      31: aload         4
+      33: invokeinterface #290,  1          // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      38: checkcast     #296                // class org/eclipse/jdt/core/IJavaProject
+      41: astore_3
+      42: aconst_null
+      43: astore        5
+      45: aload_3
+      46: invokeinterface #298,  1          // InterfaceMethod org/eclipse/jdt/core/IJavaProject.getProject:()Lorg/eclipse/core/resources/IProject;
+      51: invokestatic  #302                // Method org/eclipse/jdt/ls/core/internal/ProjectUtils.isMavenProject:(Lorg/eclipse/core/resources/IProject;)Z
+      54: ifeq          76
+      57: aload_3
+      58: invokeinterface #298,  1          // InterfaceMethod org/eclipse/jdt/core/IJavaProject.getProject:()Lorg/eclipse/core/resources/IProject;
+      63: ldc_w         #308                // String pom.xml
+      66: invokeinterface #310,  2          // InterfaceMethod org/eclipse/core/resources/IProject.getFile:(Ljava/lang/String;)Lorg/eclipse/core/resources/IFile;
+      71: astore        5
+      73: goto          104
+      76: aload_3
+      77: invokeinterface #298,  1          // InterfaceMethod org/eclipse/jdt/core/IJavaProject.getProject:()Lorg/eclipse/core/resources/IProject;
+      82: invokestatic  #316                // Method org/eclipse/jdt/ls/core/internal/ProjectUtils.isGradleProject:(Lorg/eclipse/core/resources/IProject;)Z
+      85: ifeq          104
+      88: aload_3
+      89: invokeinterface #298,  1          // InterfaceMethod org/eclipse/jdt/core/IJavaProject.getProject:()Lorg/eclipse/core/resources/IProject;
+      94: ldc_w         #319                // String build.gradle
+      97: invokeinterface #310,  2          // InterfaceMethod org/eclipse/core/resources/IProject.getFile:(Ljava/lang/String;)Lorg/eclipse/core/resources/IFile;
+     102: astore        5
+     104: aload         5
+     106: ifnull        146
+     109: aload         5
+     111: invokeinterface #321,  1          // InterfaceMethod org/eclipse/core/resources/IFile.exists:()Z
+     116: ifeq          146
+     119: aload         5
+     121: invokeinterface #326,  1          // InterfaceMethod org/eclipse/core/resources/IFile.getLocationURI:()Ljava/net/URI;
+     126: ifnull        146
+     129: aload_1
+     130: aload         5
+     132: invokeinterface #326,  1          // InterfaceMethod org/eclipse/core/resources/IFile.getLocationURI:()Ljava/net/URI;
+     137: invokestatic  #330                // Method org/eclipse/jdt/ls/core/internal/ResourceUtils.fixURI:(Ljava/net/URI;)Ljava/lang/String;
+     140: invokeinterface #336,  2          // InterfaceMethod java/util/List.add:(Ljava/lang/Object;)Z
+     145: pop
+     146: aload         4
+     148: invokeinterface #339,  1          // InterfaceMethod java/util/Iterator.hasNext:()Z
+     153: ifne          31
+     156: aload_1
+     157: areturn
+
+  private boolean isOnClasspath(java.util.List<java.lang.Object>) throws com.microsoft.java.debug.core.DebugException;
+    Code:
+       0: aload_1
+       1: invokeinterface #353,  1          // InterfaceMethod java/util/List.size:()I
+       6: iconst_1
+       7: if_icmpge     21
+      10: new           #350                // class com/microsoft/java/debug/core/DebugException
+      13: dup
+      14: ldc_w         #356                // String No file uri is specified.
+      17: invokespecial #358                // Method com/microsoft/java/debug/core/DebugException."<init>":(Ljava/lang/String;)V
+      20: athrow
+      21: aload_1
+      22: iconst_0
+      23: invokeinterface #129,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+      28: checkcast     #80                 // class java/lang/String
+      31: astore_2
+      32: aload_2
+      33: invokestatic  #359                // Method org/eclipse/jdt/ls/core/internal/JDTUtils.resolveCompilationUnit:(Ljava/lang/String;)Lorg/eclipse/jdt/core/ICompilationUnit;
+      36: astore_3
+      37: aload_3
+      38: ifnull        64
+      41: aload_3
+      42: invokeinterface #365,  1          // InterfaceMethod org/eclipse/jdt/core/ICompilationUnit.getResource:()Lorg/eclipse/core/resources/IResource;
+      47: ifnull        64
+      50: aload_3
+      51: invokeinterface #365,  1          // InterfaceMethod org/eclipse/jdt/core/ICompilationUnit.getResource:()Lorg/eclipse/core/resources/IResource;
+      56: invokeinterface #371,  1          // InterfaceMethod org/eclipse/core/resources/IResource.exists:()Z
+      61: ifne          78
+      64: new           #350                // class com/microsoft/java/debug/core/DebugException
+      67: dup
+      68: aload_2
+      69: invokedynamic #374,  0            // InvokeDynamic #0:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+      74: invokespecial #358                // Method com/microsoft/java/debug/core/DebugException."<init>":(Ljava/lang/String;)V
+      77: athrow
+      78: aload_3
+      79: invokeinterface #378,  1          // InterfaceMethod org/eclipse/jdt/core/ICompilationUnit.getJavaProject:()Lorg/eclipse/jdt/core/IJavaProject;
+      84: astore        4
+      86: aload         4
+      88: ifnull        104
+      91: aload         4
+      93: aload_3
+      94: invokeinterface #382,  2          // InterfaceMethod org/eclipse/jdt/core/IJavaProject.isOnClasspath:(Lorg/eclipse/jdt/core/IJavaElement;)Z
+      99: ifne          104
+     102: iconst_0
+     103: ireturn
+     104: iconst_1
+     105: ireturn
+}

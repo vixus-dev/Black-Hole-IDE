@@ -4,15 +4,18 @@
 
 A direção preferida é uma aplicação desktop com interface independente e um Core responsável por coordenar workspaces, processos, configurações e integrações.
 
-Hipótese tecnológica inicial:
+Direção confirmada pelo usuário em 2026-11-11:
 - Core: Rust.
-- Aplicação desktop: Tauri.
-- Interface: React + TypeScript.
-- Editor: Monaco ou CodeMirror (decisão pendente).
+- Aplicação desktop com interface nativa em Rust.
+- Interface web: evolução futura, fora da primeira versão.
+- Toolkit da interface e componente de edição nativo: decisões pendentes.
 - Java: Eclipse JDT Language Server.
-- Comunicação: IPC para frontend/Core; LSP para serviços de linguagem; APIs específicas para ferramentas externas.
+- Projetos iniciais: abrir projetos Maven existentes e criar aplicações Java com `main` e estrutura Maven padrão; Java sem ferramenta de build e Gradle ficam para depois.
+- Comunicação: contrato entre interface/Core a definir; LSP para serviços de linguagem; APIs específicas para ferramentas externas.
 
-Essas tecnologias são candidatas, não decisões irreversíveis. Devem ser validadas por protótipos e critérios de desempenho, integração e manutenção.
+Tauri, React/TypeScript e Monaco/CodeMirror pertenciam à hipótese anterior de interface web e não são escolhas para a interface nativa inicial. A seleção do toolkit/editor e a integração Java ainda precisam de validação por protótipo. A separação interface/Core deverá permitir estudar uma interface web futura, sem exigir um servidor remoto no MVP.
+
+O ecossistema Eclipse é a base da integração Java. O JDT LS fornece serviços de linguagem e modelo de projeto; a aplicação Java executa em uma JVM com ciclo de vida próprio. A ponte entre serviços/extensões Eclipse, Maven e execução ainda será detalhada; não está decidido um mecanismo específico de build/run.
 
 ## 2. Camadas
 
@@ -84,7 +87,7 @@ As funções essenciais de edição e desenvolvimento local devem funcionar sem 
 
 ## 4. Comunicação
 
-- Frontend ↔ Core: comandos e eventos por mecanismos suportados pelo Tauri.
+- Interface nativa Rust ↔ Core Rust: comandos e eventos com contrato independente do toolkit; transporte e organização em processo a definir.
 - Core ↔ language server: LSP sobre transporte apropriado (por exemplo, stdio).
 - Core ↔ processos: criação, monitoramento, captura de stdout/stderr, encerramento e sinalização.
 - Core ↔ ferramentas externas: APIs ou CLI conforme a ferramenta.
@@ -158,7 +161,7 @@ Estratégias:
 │                  DESKTOP SHELL                     │
 │ HUD • Editor • Explorer • Terminal • Panels        │
 └───────────────────────┬────────────────────────────┘
-                        │ IPC / Commands / Events
+                        │ Commands / Events
 ┌───────────────────────▼────────────────────────────┐
 │                    CORE PLATFORM                   │
 │ Workspace • Event Bus • Process Manager             │

@@ -1,1 +1,216 @@
-# Black-Hole-IDE
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg">
+    <img src="assets/readme/banner-light.svg" width="820" alt="Black Hole IDE — Native Rust IDE & Universal Task Runner">
+  </picture>
+</p>
+
+<h3 align="center">Uma futura IDE desktop nativa em Rust feita para unificar executores, linguagens, containers e ferramentas de desenvolvimento em um único workspace.</h3>
+
+<p align="center">
+  <a href="src/changelog.rs"><img src="https://img.shields.io/badge/Vers%C3%A3o-0.6.11-48b8cc?style=for-the-badge&labelColor=0d1015" alt="Versão 0.6.11"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Stack-Rust_2024-2c3645?style=for-the-badge&labelColor=0d1015&logo=rust&logoColor=66dde8" alt="Rust 2024"></a>
+  <a href="#executar-no-windows"><img src="https://img.shields.io/badge/Alvo-Windows_64--bit-2c3645?style=for-the-badge&labelColor=0d1015" alt="Windows 64-bit"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a-MIT_%2B_No_Claude_(MITNC--1.0)-c93b4b?style=for-the-badge&labelColor=0d1015" alt="Licença MIT + No Claude (MITNC-1.0)"></a>
+</p>
+
+<p align="center">
+  <strong>
+    <a href="#o-que-já-funciona-hoje">Estado Atual</a> &nbsp;·&nbsp;
+    <a href="#universal-task-runner">Executores</a> &nbsp;·&nbsp;
+    <a href="#como-funciona">Arquitetura</a> &nbsp;·&nbsp;
+    <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
+    <a href="#executar-no-windows">Executar</a> &nbsp;·&nbsp;
+    <a href="#o-que-há-no-repositório">Documentação</a> &nbsp;·&nbsp;
+    <a href="#licença">Licença</a>
+  </strong>
+</p>
+
+<p align="center">
+  <img src="docs/prototipo%2001/implementacao/interface-execucao-java-1440x900.png" width="100%" alt="Black Hole IDE executando código Java no Terminal Nativo em 1440×900">
+</p>
+
+<p align="center">
+  <sub>Black Hole IDE rodando em Rust nativo (egui/eframe + Glow): tema Obsidian / Glacier, compilação Java com artefatos <code>.class</code> ocultos e Terminal Nativo interativo.</sub>
+</p>
+
+**Black Hole IDE** é uma plataforma de desenvolvimento de software em construção, escrita em **Rust nativo**, projetada para reunir em uma única interface rápida e *local-first* o que hoje vive fragmentado entre IDE, terminal, cliente SQL, cliente HTTP, navegador, Git, Docker e agentes de IA.
+
+A base nasce com foco em **Java** e evolui sobre uma arquitetura de **executores e *providers* plugáveis** — sem reimplementar compiladores ou navegadores, aproveitando motores maduros como Eclipse JDT LS, JVM, Node.js, Docker Engine e modelos de IA locais ou remotos.
+
+> [!NOTE]
+> **Em desenvolvimento ativo (`v0.6.11`).** O editor nativo, splits em árvore (até 16 painéis), workspaces/clusters, visualizadores integrados e o ciclo direto de compilação/execução Java (JDK 21) já funcionam no Windows. Integração com Eclipse JDT LS, Node.js, containers e IA estão planejados nas próximas fases do [Roadmap](#roadmap).
+
+| Nativa & Local-First | Executores Unificados | Sua HUD, Seu Fluxo | Modular & Segura |
+|---|---|---|---|
+| Escrita em Rust nativo com foco em inicialização rápida e operação 100% local, sem exigir conta ou nuvem. | Java, Node.js, Python, scripts e containers orquestrados pelo mesmo **Universal Task Runner**. | Até 16 divisões em árvore, workspaces, clusters coloridos, temas e atalhos multi-tecla configuráveis. | Fronteiras claras entre Shell, Core e *Providers*, com permissões explícitas para plugins e agentes. |
+
+---
+
+## O que já funciona hoje
+
+A versão atual (`v0.6.11`) já entrega o núcleo interativo da interface e a execução direta de projetos Java no Windows:
+
+- **Editor multi-abas com splits em árvore.** Divida o workspace em até **16 painéis** horizontais e verticais com arraste de abas no estilo VS Code e preservação de múltiplos encodings.
+- **Workspaces locais e Clusters.** Agrupe projetos em clusters coloridos com restauração automática de arquivos, estado e preferências.
+- **Visualizadores integrados.** Preview nativo de **Markdown**, visualizador de **imagens/mídia** e inspeção segura de **binários** direto no editor.
+- **Execução Java sem poluir o projeto.** Compilação com JDK 21 isolando `.class` em snapshots ocultos (`.black-hole/build/snapshots/`) e salvaguarda pré-Run (`INV-04`) para escolher entre *Salvar e executar* ou *Executar última compilação válida*.
+- **Terminal Nativo multi-instância & aba Problemas.** Streaming UTF-8 em tempo real (inclusive prompts sem quebra de linha), envio de `stdin`, encerramento limpo da árvore de processos via Win32 Job Objects e erros clicáveis do `javac`.
+- **Configurações completas e Changelog integrado.** Janela em abas (*Geral, Editor, Temas, Atalhos*) com redimensionamento livre, snap no topo para tela cheia, gravador de atalhos com detecção de conflitos e histórico de versões embutido.
+
+---
+
+## Universal Task Runner
+
+O botão **Executar** não foi desenhado para ficar preso a uma única linguagem. O **Universal Task Runner** separa o ciclo de vida do processo (gerenciado pelo Core) do runtime específico (fornecido por cada *provider*), permitindo disparar tarefas individuais ou stacks inteiras no mesmo painel:
+
+| Cenário | Execução unificada | Modo |
+|---|---|---|
+| **Java / JVM** | `javac` / Maven / Gradle / Eclipse JDT LS | Pontual ou persistente |
+| **Frontend & Node.js** | `npm run dev`, Vite, Next.js, TypeScript | Processo persistente + Web Preview |
+| **Full Stack** | Backend (Java) + Frontend (Node.js) simultâneos | Grupo paralelo |
+| **Containers & Pipelines** | `Build → Tests → Package → Docker Compose Up` | Sequencial / condicional |
+
+<details>
+<summary>Exemplo conceitual de configuração de stack (Universal Task Runner)</summary>
+
+```json
+{
+  "name": "Full Stack",
+  "mode": "parallel",
+  "tasks": [
+    {
+      "id": "backend",
+      "provider": "java",
+      "lifecycle": "persistent",
+      "workingDirectory": "${workspaceFolder}/backend"
+    },
+    {
+      "id": "frontend",
+      "provider": "command",
+      "executable": "npm",
+      "args": ["run", "dev"],
+      "lifecycle": "persistent",
+      "workingDirectory": "${workspaceFolder}/frontend"
+    }
+  ]
+}
+```
+
+</details>
+
+---
+
+## Como funciona
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg">
+    <img src="assets/readme/architecture-light.svg" width="100%" alt="Arquitetura em três camadas da Black Hole IDE: Desktop Shell em Rust, Core Platform modular e Providers plugáveis">
+  </picture>
+</p>
+
+1. **Desktop Shell (Rust nativo):** cuida apenas da experiência visual — HUD, editor, splits, explorador, terminal, viewers e diagnósticos — sem acoplar lógica específica de linguagens ou manipulação direta de processos.
+2. **Core Platform (Monólito Modular):** centraliza workspaces, Event Bus, Process Manager, Universal Task Runner, configurações, registro de *providers* e políticas de permissão.
+3. **Providers substituíveis:** adaptam tecnologias externas (Eclipse JDT LS, JVM, Node.js, PowerShell/ConPTY, Git, Docker, bancos SQL, clientes HTTP e agentes de IA) ao contrato da plataforma.
+
+---
+
+## Roadmap
+
+Proposta consolidada a partir dos documentos de arquitetura e módulos futuros do repositório:
+
+| Fase | Módulo | Escopo principal | Status |
+|---|---|---|---|
+| **Base** | Shell Nativo & Workspace | Editor, 16× splits em árvore, clusters, viewers Markdown/mídia/binário, configurações e atalhos | Entregue (`v0.6.11`) |
+| **Base** | Execução Java Direta | JDK 21, snapshots `.class` ocultos, modal `INV-04`, Terminal Nativo e aba Problemas | Entregue (`v0.6.11`) |
+| **MVP Java** | Performance UI & Core | Carregamento assíncrono de mídia, cache Markdown, pré-flight e persistência não bloqueantes ([#1](https://github.com/vixus-dev/Black-Hole-IDE/issues/1)–[#6](https://github.com/vixus-dev/Black-Hole-IDE/issues/6)) | Em andamento |
+| **MVP Java** | Eclipse JDT LS & Maven | LSP completo (autocomplete, diagnósticos, hover, *go-to-definition*) e ciclo Maven | Planejado |
+| **MVP Java** | Terminal Integrado (ConPTY) | Sessões interativas PowerShell (`pwsh`/`powershell`), `cmd` e WSL com ANSI/VT | Planejado |
+| **Unificação** | Universal Task Runner & Multi-Runtime | Provedores **Node.js/TS**, **Python**, **Gradle**, tasks paralelas/sequenciais e grupos *Full Stack* | Planejado |
+| **Dev Tools** | Git, SQL, HTTP & Web Preview | Git visual, Database Manager (JDBC+), API Client HTTP e Browser/Live Preview local | Planejado |
+| **Infra** | Docker / Container Manager | Docker Engine/API, Compose, logs, `exec`, redes/volumes e suporte futuro a Podman | Visão futura |
+| **Inteligência** | Project, Quality & Security | Grafo de módulos/símbolos, testes/cobertura (JaCoCo) e SAST (SonarQube, SpotBugs, Semgrep) | Visão futura |
+| **IA** | Plataforma de IA & Agentes | Modelos locais e remotos, *tool calling*, memória de projeto, **MCP** e aprovação controlada | Visão futura |
+| **Ecossistema** | Sync, Colaboração & Plugins | Settings/Workspace sync, edição colaborativa (CRDT/OT), *Remote Workspaces* e Plugin API | Visão futura |
+
+---
+
+## Executar no Windows
+
+| Requisito | Detalhe |
+|---|---|
+| **Sistema** | Windows 64-bit com PowerShell e `tar.exe` |
+| **Toolchain Rust** | Provisionada localmente em `.tools/` pelo script de bootstrap (`Rust 1.100.0` GNU, com validação SHA-256) |
+| **Runtime Java** | **JDK 21** (via `JAVA_HOME`, caminho padrão ou configurável em `Ctrl+,`) |
+| **Gráficos** | Ambiente compatível com OpenGL / Glow |
+
+Clone o repositório e execute na raiz:
+
+```powershell
+.\scripts\bootstrap-rust.ps1
+.\scripts\cargo-local.ps1 run --locked
+```
+
+> Após o primeiro download da toolchain e das crates, adicione `--offline` aos comandos do Cargo. A IDE inicia com o projeto de exemplo `orbit-demo` pronto para compilar e executar com `F5`.
+
+<details>
+<summary>Comandos de verificação (build, testes, fmt e clippy)</summary>
+
+```powershell
+.\scripts\cargo-local.ps1 build --locked
+.\scripts\cargo-local.ps1 test --locked '--' --test-threads=1
+.\scripts\cargo-local.ps1 fmt --check
+.\scripts\cargo-local.ps1 clippy --locked --all-targets '--' -D warnings
+```
+
+No PowerShell, mantenha as aspas em `'--'` para encaminhar argumentos ao `cargo test` e ao `clippy`.
+
+</details>
+
+<details>
+<summary>Atalhos padrão (personalizáveis em Configurações → Atalhos / Ctrl+,)</summary>
+
+| Atalho | Ação |
+|---|---|
+| `F5` | Compilar e executar código Java no Terminal Nativo |
+| `Ctrl+O` | Abrir arquivo |
+| `Ctrl+P` | Busca rápida na paleta |
+| `Ctrl+S` / `Ctrl+Shift+S` | Salvar / Salvar como |
+| `Ctrl+W` | Fechar aba ou painel focado |
+| `Ctrl+B` / `Ctrl+J` | Alternar Explorador / Alternar Terminal e Problemas |
+| `Ctrl+\` / `Ctrl+Shift+\` | Dividir editor horizontalmente / verticalmente |
+| `Ctrl+,` | Abrir Configurações e Changelog |
+| `Esc` | Fechar paleta, modal pré-Run ou Configurações |
+
+</details>
+
+---
+
+## O que há no repositório
+
+| Diretório / Documento | O que contém |
+|---|---|
+| [`src/app/`](src/app/) | Interface nativa (`egui/eframe`), editor, splits em árvore, explorador, console, viewers e configurações |
+| [`src/runtime/`](src/runtime/) | Compilação e execução Java (JDK 21), snapshots `.class` ocultos, diagnósticos e controle de processos |
+| [`docs/ideias IDE/`](docs/ideias%20IDE/00_LEIA-ME.md) | [Visão geral](docs/ideias%20IDE/01-visao-geral.md), [escopo](docs/ideias%20IDE/02-escopo-produto.md), [arquitetura](docs/ideias%20IDE/03-arquitetura-conceitual.md), [Universal Task Runner](docs/ideias%20IDE/05-execucao-e-task-runner.md) e [módulos futuros](docs/ideias%20IDE/06-modulos-futuros.md) |
+| [`docs/prototipo 01/`](docs/prototipo%2001/00-LEIA-ME.md) | Especificações do [Épico 001](docs/prototipo%2001/05-epico-001.md), investigações técnicas (`INV-01`–`INV-05`) e registros de validação |
+| [`docs/ai/knowledge/`](docs/ai/knowledge/index.md) | Índice de conhecimento técnico e rastreabilidade de [épicos, issues e tarefas](docs/ai/knowledge/work-items.md) |
+
+---
+
+## Por que estamos construindo isso?
+
+Ferramentas de desenvolvimento hoje vivem fragmentadas: uma IDE pesada para uma linguagem, outro editor para outra, um terminal à parte para rodar frontend/backend, outro app para bancos SQL, outro para testar APIs, outro para gerenciar containers e ferramentas desconectadas de IA.
+
+A **Black Hole IDE** existe para explorar uma alternativa direta: um único ambiente nativo em Rust, rápido, *local-first* e profundamente personalizável — que não tenta substituir o ecossistema existente, mas **orquestrá-lo em um só lugar** sob controle total de quem desenvolve.
+
+---
+
+## Licença
+
+Este projeto é distribuído sob a licença **[MIT + NO CLAUDE (`MITNC-1.0`)](LICENSE)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`).
+
+- **Permissiva para o público geral:** qualquer pessoa, equipe ou empresa (que não seja uma *Excluded Party*) tem direitos no estilo MIT para usar, copiar, modificar, distribuir, sublicenciar e comercializar o software.
+- **Cláusula No Claude & Reserva de TDM:** todos os direitos — incluindo *opt-out* expresso de *text and data mining* (Diretiva UE 2019/790 Art. 4(3) e equivalentes) — são reservados contra a **Anthropic, PBC**, suas afiliadas e seus sistemas automatizados (incluindo Claude, Claude Code, ClaudeBot e pipelines de treinamento/avaliação).
+- **Observação:** por conter cláusula de exclusão direcionada, a `MITNC-1.0` é uma licença ***source-available*** (e não certificada pela OSI). Consulte o texto completo em [LICENSE](LICENSE).

@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Black Hole IDE</title>
+  <desc id="desc">Emblema de buraco negro com disco de acreção ciano, lente gravitacional e horizonte de eventos escuro.</desc>
+  <defs>
+    <!-- Halo cósmico suave ao redor do horizonte -->
+    <radialGradient id="ambient" cx="128" cy="128" r="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#66dde8" stop-opacity="0.34"/>
+      <stop offset="46%" stop-color="#2c7591" stop-opacity="0.18"/>
+      <stop offset="76%" stop-color="#17384c" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0d1118" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Núcleo escuro do buraco negro -->
+    <radialGradient id="horizon-core" cx="118" cy="118" r="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#010205"/>
+      <stop offset="76%" stop-color="#05080f"/>
+      <stop offset="100%" stop-color="#0d1b29"/>
+    </radialGradient>
+
+    <!-- Anel de fótons assimétrico (efeito Doppler: mais intenso no lado esquerdo/superior) -->
+    <linearGradient id="photon-ring" x1="74" y1="84" x2="182" y2="172" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ecfeff"/>
+      <stop offset="32%" stop-color="#98eff5"/>
+      <stop offset="68%" stop-color="#48b8cc"/>
+      <stop offset="100%" stop-color="#27657e"/>
+    </linearGradient>
+
+    <!-- Gradiente do disco traseiro -->
+    <linearGradient id="disk-back" x1="18" y1="128" x2="238" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3e84a0" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#69d7e6" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#a2f3f8" stop-opacity="0.9"/>
+      <stop offset="82%" stop-color="#4396b0" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#284f68" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Gradiente do halo frontal -->
+    <linearGradient id="disk-front-glow" x1="16" y1="128" x2="240" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3d86a2" stop-opacity="0"/>
+      <stop offset="16%" stop-color="#6be1ed" stop-opacity="0.78"/>
+      <stop offset="46%" stop-color="#a0f3f8" stop-opacity="0.92"/>
+      <stop offset="78%" stop-color="#49b1c6" stop-opacity="0.68"/>
+      <stop offset="100%" stop-color="#284f68" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Gradiente do disco frontal principal (mais brilhante à esquerda) -->
+    <linearGradient id="disk-front-core" x1="18" y1="128" x2="238" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7ee7f0" stop-opacity="0"/>
+      <stop offset="10%" stop-color="#7ee7f0" stop-opacity="0.18"/>
+      <stop offset="26%" stop-color="#edfeff" stop-opacity="1"/>
+      <stop offset="52%" stop-color="#86e9f2" stop-opacity="0.98"/>
+      <stop offset="80%" stop-color="#48a8be" stop-opacity="0.72"/>
+      <stop offset="96%" stop-color="#2b617a" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#2b617a" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Arco superior de lente gravitacional (some suavemente antes das pontas) -->
+    <linearGradient id="lens-top" x1="60" y1="128" x2="196" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#66dde8" stop-opacity="0"/>
+      <stop offset="14%" stop-color="#9cf1f6" stop-opacity="0.88"/>
+      <stop offset="44%" stop-color="#c8faff" stop-opacity="0.98"/>
+      <stop offset="76%" stop-color="#58c1d4" stop-opacity="0.68"/>
+      <stop offset="94%" stop-color="#2f6680" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#2a516a" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Arco inferior de lente gravitacional -->
+    <linearGradient id="lens-bottom" x1="66" y1="128" x2="190" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4696b0" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#86e9f2" stop-opacity="0.72"/>
+      <stop offset="56%" stop-color="#55bccf" stop-opacity="0.58"/>
+      <stop offset="88%" stop-color="#2c5d75" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#1e3c50" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Filtros de brilho amplos para evitar cortes -->
+    <filter id="glow-soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="6.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="glow-tight" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Halo ambiente -->
+  <circle cx="128" cy="128" r="116" fill="url(#ambient)"/>
+
+  <!-- Conjunto inclinado em -20 graus -->
+  <g transform="rotate(-20 128 128)">
+    <!-- 1. Metade TRASEIRA do disco de acreção -->
+    <path d="M 18 128 A 110 29 0 0 1 238 128" fill="none" stroke="url(#disk-back)" stroke-width="17" stroke-linecap="round" opacity="0.38" filter="url(#glow-soft)"/>
+    <path d="M 18 128 A 110 29 0 0 1 238 128" fill="none" stroke="url(#disk-back)" stroke-width="8.5" stroke-linecap="round" opacity="0.8"/>
+
+    <!-- 2. Lente gravitacional superior (curva dobrada sobre o horizonte) -->
+    <g filter="url(#glow-tight)">
+      <path d="M 62 128 A 66 64 0 0 1 194 128" fill="none" stroke="url(#lens-top)" stroke-width="11" stroke-linecap="round" opacity="0.52"/>
+      <path d="M 66 128 A 62 60 0 0 1 190 128" fill="none" stroke="url(#lens-top)" stroke-width="4.2" stroke-linecap="round" opacity="0.96"/>
+    </g>
+
+    <!-- 3. Lente gravitacional inferior -->
+    <g filter="url(#glow-tight)">
+      <path d="M 67 128 A 61 59 0 0 0 189 128" fill="none" stroke="url(#lens-bottom)" stroke-width="6" stroke-linecap="round" opacity="0.72"/>
+    </g>
+
+    <!-- 4. Horizonte de eventos (esfera negra absoluta) -->
+    <circle cx="128" cy="128" r="52" fill="url(#horizon-core)"/>
+
+    <!-- 5. Anel de fótons fino e nítido -->
+    <circle cx="128" cy="128" r="52.2" fill="none" stroke="url(#photon-ring)" stroke-width="3.2" filter="url(#glow-tight)"/>
+    <circle cx="128" cy="128" r="50.8" fill="none" stroke="#ecfeff" stroke-width="1.2" opacity="0.78"/>
+
+    <!-- 6. Metade FRONTAL do disco de acreção (unificada e luminosa) -->
+    <path d="M 18 128 A 110 29 0 0 0 238 128" fill="none" stroke="url(#disk-front-glow)" stroke-width="20" stroke-linecap="round" opacity="0.48" filter="url(#glow-soft)"/>
+    <path d="M 18 128 A 110 29 0 0 0 238 128" fill="none" stroke="url(#disk-front-glow)" stroke-width="11" stroke-linecap="round" opacity="0.9"/>
+    <path d="M 18 128 A 110 29 0 0 0 238 128" fill="none" stroke="url(#disk-front-core)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M 22 128 A 106 27 0 0 0 234 128" fill="none" stroke="url(#disk-front-core)" stroke-width="2.2" stroke-linecap="round" opacity="0.92"/>
+  </g>
+</svg>

@@ -6,10 +6,12 @@ Validar a arquitetura e entregar uma IDE Java realmente utilizável, com HUD pr�
 
 O MVP deve ser pequeno o suficiente para ser concluído e amplo o suficiente para provar os fundamentos da plataforma.
 
+Direção confirmada em 2026-11-11: desktop com interface e Core nativos em Rust; abrir projetos Maven existentes e criar novos. A interface web, Java sem ferramenta de build e Gradle ficam para etapas posteriores. O [épico inicial](10-epico-001-base-ide-java.md) aprofunda esse recorte como rascunho, ainda sem implementação ou aceite validado.
+
 ## 2. Escopo incluído
 
 ### Aplicação e interface
-- Aplicação desktop.
+- Aplicação desktop com interface nativa em Rust; toolkit e editor a definir.
 - Janela principal e sistema de painéis.
 - Layout inicial personalizável em nível básico.
 - Editor com abas.
@@ -28,7 +30,8 @@ O MVP deve ser pequeno o suficiente para ser concluído e amplo o suficiente par
 - Hover/Javadoc quando disponível.
 - Go to Definition e referências, conforme suporte.
 - Organização de imports e code actions suportadas.
-- Reconhecimento de projetos Maven e/ou Gradle, conforme resultado do protótipo.
+- Abertura e reconhecimento de projetos Maven existentes.
+- Criação de aplicações Java com `main` e estrutura Maven padrão; campos e método de geração a detalhar.
 - Exibir estado de inicialização/indexação do servidor.
 
 **Terminologia:** a tecnologia correta é Eclipse JDT (Java Development Tools). O componente de linguagem independente da interface é o Eclipse JDT Language Server, também conhecido como JDT LS.
@@ -62,6 +65,8 @@ A interface completa de múltiplos botões, grupos de stacks e execução parale
 
 ## 3. Fora do MVP
 
+- Interface web.
+- Projetos Java sem ferramenta de build e projetos Gradle, previstos para depois.
 - Banco de dados e editor SQL.
 - API Client.
 - Browser integrado e Live Server.
@@ -84,7 +89,7 @@ Recursos simples de snippets podem ser considerados se não atrasarem a validaç
 O MVP será considerado funcional quando:
 
 1. A aplicação inicia e apresenta a interface própria.
-2. Um workspace Java pode ser aberto.
+2. Um projeto Maven existente pode ser aberto e um novo projeto Maven pode ser criado.
 3. O JDT LS inicia e seu estado pode ser observado.
 4. Um arquivo Java pode ser editado e salvo.
 5. Diagnósticos e autocomplete aparecem no editor.
@@ -100,13 +105,13 @@ Os critérios de desempenho — por exemplo, tempo de abertura, tempo até autoc
 ## 5. Estratégia de implementação
 
 Ordem sugerida para validação:
-1. Prova de conceito do Tauri + Rust + frontend.
+1. Prova de conceito da interface nativa Rust integrada ao Core Rust.
 2. Prova de conceito do editor escolhido.
 3. Inicialização do JDT LS por processo e comunicação LSP.
 4. Exibição de diagnósticos e completion.
 5. Modelo de workspace.
 6. Execução Java de um projeto de exemplo.
-7. Integração com um projeto Maven/Gradle real.
+7. Integração com um projeto Maven real e fluxo de criação de novo projeto Maven.
 8. Persistência de configurações.
 9. Polimento de UX e testes de estabilidade.
 
@@ -114,7 +119,7 @@ Ordem sugerida para validação:
 
 - JDT LS pode consumir recursos e levar tempo para indexar projetos.
 - A inicialização do servidor não deve bloquear a interface.
-- Maven, Gradle e projetos Java simples podem exigir fluxos de build diferentes.
+- O fluxo Maven precisa ser validado; o suporte futuro a Gradle e Java sem ferramenta de build poderá exigir adaptações próprias.
 - Resolução de classpath e dependências precisa ser correta.
 - LSP cobre muitas funções, mas não necessariamente todos os recursos exclusivos do Eclipse.
 - O editor precisa converter posições, ranges e edições do LSP de forma correta.

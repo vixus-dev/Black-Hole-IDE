@@ -148,3 +148,18 @@ Tecnologias CRDT/OT, como Yjs, podem ser avaliadas para edição colaborativa. N
 - Scratch files.
 - Diagramas.
 - Integração com pipelines e deployment.
+
+## 11. Terminal Integrado e PowerShell
+**Objetivo:** expandir o Terminal Nativo de execução de processos da IDE para oferecer sessões completas de shell do sistema operacional, com suporte de primeira classe ao PowerShell no Windows.
+
+Contexto de evolução:
+- No Protótipo 01 (2ª fatia), a IDE introduziu o **Terminal Nativo Java**, focado na compilação (`javac`) e execução isolada de processos JVM (`java`) com captura em tempo real de `stdout`/`stderr` (incluindo prompts parciais sem quebra de linha), envio de `stdin` por linha e controle de ciclo de vida por instância.
+- O módulo futuro de Terminal Integrado complementará esse console de execução com um emulador de terminal interativo conectado a shells do sistema.
+
+Capacidades planejadas:
+- Sessões interativas do **PowerShell** (`pwsh.exe` / `powershell.exe`) e seleção de perfis de shell (`cmd.exe`, WSL ou shells POSIX em outras plataformas).
+- Uso de pseudo-console nativo do Windows (**Win32 ConPTY**) para suportar aplicações interativas de terminal, cores/sequências ANSI/VT, histórico de comandos, autocompletar do shell e redimensionamento dinâmico de colunas/linhas.
+- Múltiplas abas e divisão de painéis, coexistindo no painel inferior com as abas de execução de aplicações Java.
+- Abertura automática no diretório raiz do projeto ou módulo ativo do workspace.
+- Injeção controlada de variáveis de ambiente do projeto (como `JAVA_HOME` configurado na IDE e `PATH` de ferramentas locais) apenas na sessão do terminal, sem alterar variáveis globais do sistema.
+- Execução assistida de comandos de build e ferramentas (Maven, Git, scripts PowerShell) com links clicáveis na saída para navegar diretamente a arquivos e linhas no editor.

@@ -1,0 +1,290 @@
+//! Registro estruturado do histórico de versões (Changelog) da Black Hole IDE.
+//!
+//! Novos lançamentos devem ser adicionados ao topo de [`CHANGELOG_RELEASES`]
+//! para aparecerem automaticamente no banner de novidades e no pop-up de Changelog.
+
+/// Versão atual da aplicação lida em tempo de compilação do `Cargo.toml`.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Categoria de alterações dentro de uma versão do changelog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangelogSection {
+    pub title: &'static str,
+    pub items: &'static [&'static str],
+}
+
+/// Entrada completa de uma versão lançada da IDE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangelogRelease {
+    pub version: &'static str,
+    pub date: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub banner_teaser: &'static str,
+    pub sections: &'static [ChangelogSection],
+}
+
+/// Histórico de versões ordenado da mais recente para a mais antiga.
+pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
+    ChangelogRelease {
+        version: "0.6.17",
+        date: "2026-12-25",
+        title: "Cache de AST/highlight no Markdown e editor otimizado",
+        summary: "Cache por documento para AST e blocos de código destacados no preview Markdown (sem re-parsing por frame e com atualização imediata no modo Dividido), além de cache de Ln/Col e culling vertical da gutter no editor de texto.",
+        banner_teaser: "Preview de Markdown sem re-parsing por frame e rolagem fluida em arquivos extensos no editor",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "Preview de Markdown agora cacheia estatísticas da barra, AST parseada (Arc<Vec<MdBlock>>) e galleys de highlight de blocos de código por (doc_id, fingerprint, font_size, DPI), eliminando re-parsing, re-highlight e clonagem do texto a cada frame estático e refletindo edições no modo Dividido no mesmo frame.",
+                "Editor de texto agora cacheia contagem de linhas e posição Ln/Col do cursor por (pane_id, doc_id, fingerprint, char_index), recalculando apenas quando o cursor ou o texto mudam.",
+                "Gutter do editor agora pinta apenas os números de linha lógicos que interceptam ui.clip_rect().y_range() (com parada antecipada após a área visível) e o salto por linha/coluna usa as coordenadas reais da galley.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.16",
+        date: "2026-12-25",
+        title: "Persistência assíncrona do workspace e árvore não bloqueante",
+        summary: "Gravação do manifesto do workspace desacoplada da thread de UI com fila coalescida e flush garantido no fechamento, varredura de projetos em background com filtro configurável de pastas de build/IDE e expansão de ancestrais por prefixo.",
+        banner_teaser: "Troca de abas sem travamentos de disco e atualização não bloqueante da árvore de projetos",
+        sections: &[
+            ChangelogSection {
+                title: "Melhorias de Desempenho",
+                items: &[
+                    "Persistência de workspace.dat agora usa worker dedicado com debounce e coalescência por workspace, eliminando file.sync_all() na thread de UI ao abrir, trocar ou fechar abas e alternar painéis, com flush síncrono garantido ao fechar a janela.",
+                    "Montagem e atualização da árvore de projetos (WorkspaceTreeWorker) agora rodam em background com cancelamento cooperativo por geração, mantendo a interface responsiva em repositórios grandes.",
+                    "Expansão automática de ancestrais no Explorador (expand_ancestors_for_file) passou a podar subárvores fora do prefixo normalizado do arquivo sem percorrer projetos ou pastas não relacionadas.",
+                ],
+            },
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Nova opção em Configurações → Geral para esconder pastas de build e IDE (build, out, dist, .gradle, .idea) por padrão sem ocultar pacotes legítimos dentro de src/.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.6.15",
+        date: "2026-12-25",
+        title: "Terminal Nativo sem clonagem de buffer por frame",
+        summary: "Eliminada a clonagem completa do buffer de saída do Terminal Nativo a cada frame durante execuções ativas e adicionados caches de rótulos e galleys por revisão para reduzir alocações na thread de UI.",
+        banner_teaser: "Terminal Nativo mais leve durante execuções com milhares de linhas de saída",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "console_ui agora sincroniza cached_output uma única vez via instance_output_if_changed antes de avaliar o botão Limpar, removendo a chamada redundante a instance_output(id) por frame.",
+                "Rótulos de abas e metadados das sessões do Terminal Nativo passam a ser pré-formatados em TerminalSession, com badges de status sem alocação para estados comuns.",
+                "Linhas visíveis do Terminal reutilizam Arc<egui::Galley> por revisão e pixels_per_point sem realocar ou reformatar texto quando a saída não mudou.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.14",
+        date: "2026-12-25",
+        title: "Pré-flight de execução em memória sem varredura na UI",
+        summary: "Eliminada a varredura síncrona de disco, leitura de arquivos .class e sondagem bloqueante de JDK na thread de UI durante o pré-flight de execução, movendo a descoberta de snapshots para o worker em segundo plano.",
+        banner_teaser: "Botão Executar e modal pré-Run instantâneos mesmo em projetos Java/Maven grandes",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "prepare_run_preflight agora opera estritamente em memória sobre o cache de snapshots e documentos abertos, eliminando varreduras recursivas em target/classes, bin e .black-hole na thread de UI.",
+                "Descoberta de snapshots válidos em disco movida para a thread worker (black-hole-launcher) com evento reativo RuntimeEvent::SnapshotDiscovered para atualizar o modal INV-04 em segundo plano e pré-aquecimento ao abrir projetos.",
+                "Status do JDK (cached_jdk_status) é sondado em background no worker sem disparar javac -version na thread de UI, e trigger_run evita chamada duplicada a prepare_run_preflight quando auto_save_run está ativo.",
+                "Análise de package e método main em arquivos Java do disco consolidada em passagem única de remoção de comentários e strings (parse_package_and_has_main).",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.13",
+        date: "2026-12-24",
+        title: "Grade de transparência em GPU (O(1)) no visualizador de mídia",
+        summary: "Substituição do loop por célula em draw_checkerboard por textura 2×2 tiled em GPU recortada ao viewport visível, mantendo zoom até 1600% e scroll estáveis em O(1).",
+        banner_teaser: "Zoom de até 1600% e scroll suaves no visualizador de imagens com grade de transparência em GPU",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "Grade de transparência (draw_checkerboard) agora usa uma única textura 2×2 em GPU com TextureOptions::NEAREST_REPEAT e recorte pelo clip_rect visível, eliminando centenas de milhares de retângulos por frame em imagens grandes ou zoom de 1600%.",
+                "Cálculo de UVs ancorado à origem da imagem e normalizado por período garante que a grade permaneça travada aos pixels sem deslocar ou piscar durante o scroll.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.12",
+        date: "2026-12-24",
+        title: "Carregamento assíncrono e cache LRU de imagens",
+        summary: "Decodificação de imagens movida para background sem congelar a interface, troca instantânea entre Pixelado/Suave em memória e cache LRU assíncrono para imagens inline em Markdown.",
+        banner_teaser: "Abertura instantânea de imagens em background, filtro Pixelado/Suave sem re-ler disco e cache LRU no Markdown",
+        sections: &[
+            ChangelogSection {
+                title: "Melhorias de Desempenho",
+                items: &[
+                    "Visualizador de mídia agora decodifica imagens em thread worker assíncrona com controle de geração e estado de carregamento não bloqueante, eliminando travamentos ao abrir arquivos grandes.",
+                    "Alternar entre filtros Pixelado e Suave reaproveita o buffer RGBA em memória (zero-copy) sem re-ler nem re-decodificar o disco, eliminando também a dupla decodificação inicial em imagens <= 256 px.",
+                    "Imagens inline no preview de Markdown passam a ser carregadas de forma assíncrona sob demanda com cache LRU de evicção unitária, evitando limpeza total do cache em documentos com 24+ imagens.",
+                ],
+            },
+            ChangelogSection {
+                title: "Correções",
+                items: &[
+                    "Removidas chamadas síncronas de fs::metadata e exists() por frame na renderização de imagens e na abertura inicial de Document::open; o botão Recarregar atualiza sob demanda e limpa dimensões obsoletas em caso de erro.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.6.11",
+        date: "2026-12-24",
+        title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",
+        summary: "Configurações com comportamento de janela normal (arraste pela barra e snap no topo), opções para exibir/ocultar .class e .black-hole, atalhos com Ctrl+Enter/múltiplas teclas e ajuste visual no Changelog.",
+        banner_teaser: "Snap no topo para tela cheia, opções de .class/.black-hole e atalhos como Ctrl+Enter",
+        sections: &[
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Janela de Configurações com comportamento completo de janela: arraste pela barra superior, snap ao bater no topo para tela cheia e arraste para baixo para restaurar.",
+                    "Novas opções em Geral para controlar se arquivos .class e a pasta .black-hole ficam ocultos no Explorador e na busca rápida.",
+                    "Gravador de atalhos agora suporta Ctrl+Enter, combinações com modificadores e acordes com múltiplas teclas.",
+                ],
+            },
+            ChangelogSection {
+                title: "Correções",
+                items: &[
+                    "Corrigido o recorte da borda direita dos cards dentro do modal de Changelog ao exibir a barra de rolagem.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.6.10",
+        date: "2026-12-24",
+        title: "Configurações ajustáveis, compactas e aviso dispensável",
+        summary: "Janela de Configurações redimensionável e maximizável, espaçamento mais compacto, barra de categorias retrátil e aviso de versão dispensável.",
+        banner_teaser: "Janela ajustável e maximizável, categorias retráteis e aviso de versão com fechar",
+        sections: &[
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Janela de Configurações agora pode ser redimensionada livremente, maximizada e restaurada.",
+                    "Painel lateral de Categorias ajustável por arraste no divisor e retrátil/expansível por botão.",
+                    "Aviso de nova versão nas Configurações conta com botão 'X' para dispensar e some automaticamente após ser fechado ou visualizado.",
+                ],
+            },
+            ChangelogSection {
+                title: "Melhorias",
+                items: &[
+                    "Espaçamento interno, margens e cabeçalho das Configurações reduzidos para maior aproveitamento de tela.",
+                    "Histórico completo de versões permanece acessível pelo card da versão na barra lateral.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.6.9",
+        date: "2026-12-24",
+        title: "Configurações em abas, Atalhos personalizáveis e Changelog",
+        summary: "Nova janela de Configurações organizada por abas, preview visual de tema, editor de atalhos e histórico integrado de versões.",
+        banner_teaser: "Configurações em abas, preview de tema, atalhos editáveis e histórico de versões",
+        sections: &[
+            ChangelogSection {
+                title: "Novidades",
+                items: &[
+                    "Nova janela de Configurações dividida em abas laterais (Geral, Editor, Temas e Atalhos).",
+                    "Banner de nova versão no topo das Configurações com pop-up de Changelog para acompanhar cada atualização.",
+                    "Aba Temas com card de preview visual do tema Obsidian / Glacier, paleta e prévias futuras.",
+                    "Aba Atalhos permitindo gravar, personalizar, detectar conflitos e restaurar teclas (como Ctrl+S e F5/F11).",
+                    "Botões 'Salvar' (mantém a janela aberta) e 'Salvar e aplicar' (salva e fecha as Configurações).",
+                ],
+            },
+            ChangelogSection {
+                title: "Melhorias",
+                items: &[
+                    "Removido o marcador numérico '06' da barra lateral esquerda; versão e novidades agora ficam nas Configurações.",
+                    "Tooltips da barra superior, explorador, console e abas exibem dinamicamente os atalhos configurados.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.6.8",
+        date: "2026-12-24",
+        title: "Identidade visual Black Hole IDE e visualizador ampliado",
+        summary: "Nova identidade visual com logo oficial, suporte a Markdown, mídia/binários e múltiplos encodings.",
+        banner_teaser: "Logo oficial da IDE, visualizador Markdown e suporte multi-encoding",
+        sections: &[ChangelogSection {
+            title: "Novidades",
+            items: &[
+                "Título oficial da janela atualizado para 'Black Hole IDE' com ícone e logo vetorial SVG.",
+                "Visualizador integrado de arquivos Markdown, imagens/mídia e inspeção segura de binários.",
+                "Detecção e preservação de múltiplos encodings de texto e caminhos relativos no explorador.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.7",
+        date: "2026-12-24",
+        title: "Arraste de abas estilo VS Code e atualização do Explorador",
+        summary: "Melhorias no fluxo de divisão de painéis por arraste e sincronização manual da árvore de arquivos.",
+        banner_teaser: "Overlay de drag-and-drop para splits e refresh do Explorador",
+        sections: &[ChangelogSection {
+            title: "Novidades",
+            items: &[
+                "Overlay visual de arraste de abas no estilo VS Code para dividir ou mover painéis.",
+                "Ação de atualização (refresh) da árvore de projetos no Explorador.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.6",
+        date: "2026-12-23",
+        title: "Split em árvore (16 divisões), Workspaces e Clusters",
+        summary: "Gerenciamento completo de workspaces locais, clusters de projetos e divisão flexível do editor.",
+        banner_teaser: "Até 16 divisões no editor, Workspaces e Clusters",
+        sections: &[ChangelogSection {
+            title: "Novidades",
+            items: &[
+                "Layout em árvore no editor com suporte a até 16 painéis divididos horizontal e verticalmente.",
+                "Workspaces locais com restauração automática de arquivos, preferências e clusters coloridos.",
+            ],
+        }],
+    },
+];
+
+/// Retorna a entrada do changelog correspondente à versão atual da IDE (ou a mais recente).
+pub fn latest_release() -> &'static ChangelogRelease {
+    CHANGELOG_RELEASES
+        .iter()
+        .find(|entry| entry.version == APP_VERSION)
+        .unwrap_or(&CHANGELOG_RELEASES[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_release_matches_cargo_version() {
+        let latest = latest_release();
+        assert_eq!(latest.version, APP_VERSION);
+        assert!(!latest.sections.is_empty());
+        assert!(
+            latest
+                .sections
+                .iter()
+                .all(|section| !section.items.is_empty())
+        );
+    }
+
+    #[test]
+    fn changelog_versions_are_unique_and_non_empty() {
+        let mut seen = std::collections::HashSet::new();
+        for release in CHANGELOG_RELEASES {
+            assert!(!release.version.trim().is_empty());
+            assert!(
+                seen.insert(release.version),
+                "versão duplicada no changelog: {}",
+                release.version
+            );
+        }
+    }
+}

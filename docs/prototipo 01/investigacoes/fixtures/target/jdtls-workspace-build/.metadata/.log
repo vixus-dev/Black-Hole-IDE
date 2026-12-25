@@ -1,0 +1,355 @@
+!SESSION 2026-11-12 11:41:39.759 -----------------------------------------------
+eclipse.buildId=unknown
+java.version=25.0.4.1
+java.vendor=Eclipse Adoptium
+BootLoader constants: OS=win32, ARCH=x86_64, WS=win32, NL=pt_BR
+Command-line arguments:  -data C:\Users\vixus\Desktop\Black-Hole-IDE\docs\prototipo 01\investigacoes\fixtures\target\jdtls-workspace-build
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:41.344
+!MESSAGE class org.eclipse.jdt.ls.core.internal.JavaLanguageServerPlugin is started
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:41.532
+!MESSAGE Started org.eclipse.buildship.core 36ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:41.533
+!MESSAGE Started org.eclipse.m2e.core 0ms
+
+!ENTRY org.eclipse.buildship.core 2 0 2026-11-12 11:41:41.649
+!MESSAGE Could not load Gradle version information
+!STACK 0
+java.io.UncheckedIOException: Cannot download published Gradle versions.
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.downloadVersionInformation(PublishedGradleVersions.java:167)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.tryToDownloadAndCacheVersions(PublishedGradleVersions.java:151)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.create(PublishedGradleVersions.java:111)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersionsWrapper$LoadVersionsJob.run(PublishedGradleVersionsWrapper.java:73)
+	at org.eclipse.core.internal.jobs.Worker.run(Worker.java:63)
+Caused by: java.net.UnknownHostException: services.gradle.org
+	at java.base/sun.nio.ch.NioSocketImpl.connect(Unknown Source)
+	at java.base/java.net.SocksSocketImpl.connect(Unknown Source)
+	at java.base/java.net.Socket.connect(Unknown Source)
+	at java.base/sun.security.ssl.SSLSocketImpl.connect(Unknown Source)
+	at java.base/sun.net.NetworkClient.doConnect(Unknown Source)
+	at java.base/sun.net.www.http.HttpClient.openServer(Unknown Source)
+	at java.base/sun.net.www.http.HttpClient.openServer(Unknown Source)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(Unknown Source)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(Unknown Source)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(Unknown Source)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(Unknown Source)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(Unknown Source)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.downloadVersionInformation(PublishedGradleVersions.java:164)
+	... 4 more
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:41.681
+!MESSAGE Main thread is waiting
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:41.694
+!MESSAGE >> initialize
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:41.699
+!MESSAGE Initializing JDT Language Server (Standard)
+	- Version: 1.63.0-SNAPSHOT (OSGi 1.63.0.202610161533)
+	- Git Commit: d98abba - CHANGELOG for 1.63.0
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.303
+!MESSAGE ProjectRegistryRefreshJob finished 770ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.417
+!MESSAGE Setting runtime JavaSE-21-C:\Program Files\Java\jdk-21.0.10 as default global VM
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.428
+!MESSAGE Default VM Install changed from  1794494502382-C:\Users\vixus\.vscode\extensions\redhat.java-1.58.0-win32-x64\jre\25.0.4.1-win32-x86_64 to 1794494502408-C:\Program Files\Java\jdk-21.0.10
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.455
+!MESSAGE Setting C:\Program Files\Java\jdk-21.0.10 as 'JavaSE-21' environment (id:1794494502408)
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.458
+!MESSAGE JVM Runtimes changed, saving new configuration
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.486
+!MESSAGE Static Commands: []
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.486
+!MESSAGE Non-Static Commands: [java.project.import, java.project.changeImportedProjects, java.navigate.openTypeHierarchy, java.project.resolveStackTraceLocation, java.edit.handlePasteEvent, java.edit.stringFormatting, java.project.getSettings, java.project.resolveWorkspaceSymbol, java.project.upgradeGradle, java.project.createModuleInfo, java.vm.getAllInstalls, java.edit.organizeImports, java.project.refreshDiagnostics, java.getFullyQualifiedName, java.project.removeFromSourcePath, java.project.listSourcePaths, java.project.updateSettings, java.project.getAll, java.reloadBundles, java.project.isTestFile, java.project.resolveText, java.project.getClasspaths, java.navigate.resolveTypeHierarchy, java.getTroubleshootingInfo, java.edit.smartSemicolonDetection, java.project.updateSourceAttachment, java.project.updateClassPaths, java.decompile, java.protobuf.generateSources, java.project.resolveSourceAttachment, java.project.updateJdk, java.project.addToSourcePath, java.completion.onDidSelect]
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.488
+!MESSAGE Static Commands: []
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.489
+!MESSAGE Non-Static Commands: [vscode.java.checkProjectSettings, vscode.java.isOnClasspath, vscode.java.fetchUsageData, vscode.java.validateLaunchConfig, vscode.java.resolveInlineVariables, vscode.java.resolveClassFilters, vscode.java.resolveMainMethod, vscode.java.resolveClasspath, vscode.java.resolveBuildFiles, vscode.java.resolveMainClass, vscode.java.updateDebugSettings, vscode.java.resolveSourceUri, vscode.java.fetchPlatformSettings, vscode.java.buildWorkspace, vscode.java.startDebugSession, vscode.java.inferLaunchCommandLength, vscode.java.resolveElementAtSelection, vscode.java.resolveJavaExecutable]
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.499
+!MESSAGE RepositoryRegistryUpdateJob finished 0ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.510
+!MESSAGE >> initialized
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.521
+!MESSAGE Importers: GradleProjectImporter, MavenProjectImporter, EclipseProjectImporter, InvisibleProjectImporter
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:42.534
+!MESSAGE Importing Maven project(s)
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:44.012
+!MESSAGE Progressive import: reporting 1 new project(s)
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:44.015
+!MESSAGE Workspace initialized in 1518ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:44.049
+!MESSAGE >> initialization job finished
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:44.352
+!MESSAGE >> build jobs finished
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:44.353
+!MESSAGE >> registerWatchers'
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:44.620
+!MESSAGE Reconciled 1. Took 0 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:45.358
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:45.362
+!MESSAGE 0 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:45.366
+!MESSAGE Validated 1. Took 94 ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:41:54.539
+!MESSAGE Starting com.microsoft.java.debug.plugin
+
+!ENTRY java-debug 1 0 2026-11-12 11:41:54.638
+!MESSAGE Time cost for ECJ: 6ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:41:54.644
+!MESSAGE Time cost for ECJ: 2ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:54.712
+!MESSAGE Reconciled 1. Took 1 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:55.133
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:55.133
+!MESSAGE 1 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:41:55.134
+!MESSAGE Validated 1. Took 20 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:10.666
+!MESSAGE Reconciled 1. Took 0 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:11.082
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:11.083
+!MESSAGE 0 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:11.083
+!MESSAGE Validated 1. Took 16 ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:42:18.667
+!MESSAGE Time cost for ECJ: 4ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:18.812
+!MESSAGE >> shutdown
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:18.815
+!MESSAGE >> exit
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:18.869
+!MESSAGE Shutdown received... waking up main thread
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:18.877
+!MESSAGE class org.eclipse.jdt.ls.core.internal.JavaLanguageServerPlugin is stopping:
+!SESSION 2026-11-12 11:42:54.548 -----------------------------------------------
+eclipse.buildId=unknown
+java.version=25.0.4.1
+java.vendor=Eclipse Adoptium
+BootLoader constants: OS=win32, ARCH=x86_64, WS=win32, NL=pt_BR
+Command-line arguments:  -data C:\Users\vixus\Desktop\Black-Hole-IDE\docs\prototipo 01\investigacoes\fixtures\target\jdtls-workspace-build
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.286
+!MESSAGE class org.eclipse.jdt.ls.core.internal.JavaLanguageServerPlugin is started
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.450
+!MESSAGE Started org.eclipse.buildship.core 35ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.451
+!MESSAGE Started org.eclipse.m2e.core 1ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.457
+!MESSAGE ProjectRegistryRefreshJob finished 4ms
+
+!ENTRY org.eclipse.buildship.core 2 0 2026-11-12 11:42:56.592
+!MESSAGE Could not load Gradle version information
+!STACK 0
+java.io.UncheckedIOException: Cannot download published Gradle versions.
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.downloadVersionInformation(PublishedGradleVersions.java:167)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.tryToDownloadAndCacheVersions(PublishedGradleVersions.java:151)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.create(PublishedGradleVersions.java:111)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersionsWrapper$LoadVersionsJob.run(PublishedGradleVersionsWrapper.java:73)
+	at org.eclipse.core.internal.jobs.Worker.run(Worker.java:63)
+Caused by: java.net.UnknownHostException: services.gradle.org
+	at java.base/sun.nio.ch.NioSocketImpl.connect(Unknown Source)
+	at java.base/java.net.SocksSocketImpl.connect(Unknown Source)
+	at java.base/java.net.Socket.connect(Unknown Source)
+	at java.base/sun.security.ssl.SSLSocketImpl.connect(Unknown Source)
+	at java.base/sun.net.NetworkClient.doConnect(Unknown Source)
+	at java.base/sun.net.www.http.HttpClient.openServer(Unknown Source)
+	at java.base/sun.net.www.http.HttpClient.openServer(Unknown Source)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(Unknown Source)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(Unknown Source)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(Unknown Source)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(Unknown Source)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(Unknown Source)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(Unknown Source)
+	at org.eclipse.buildship.core.internal.util.gradle.PublishedGradleVersions.downloadVersionInformation(PublishedGradleVersions.java:164)
+	... 4 more
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.636
+!MESSAGE Main thread is waiting
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.648
+!MESSAGE >> initialize
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:56.652
+!MESSAGE Initializing JDT Language Server (Standard)
+	- Version: 1.63.0-SNAPSHOT (OSGi 1.63.0.202610161533)
+	- Git Commit: d98abba - CHANGELOG for 1.63.0
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.331
+!MESSAGE Static Commands: []
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.332
+!MESSAGE Non-Static Commands: [java.project.import, java.project.changeImportedProjects, java.navigate.openTypeHierarchy, java.project.resolveStackTraceLocation, java.edit.handlePasteEvent, java.edit.stringFormatting, java.project.getSettings, java.project.resolveWorkspaceSymbol, java.project.upgradeGradle, java.project.createModuleInfo, java.vm.getAllInstalls, java.edit.organizeImports, java.project.refreshDiagnostics, java.getFullyQualifiedName, java.project.removeFromSourcePath, java.project.listSourcePaths, java.project.updateSettings, java.project.getAll, java.reloadBundles, java.project.isTestFile, java.project.resolveText, java.project.getClasspaths, java.navigate.resolveTypeHierarchy, java.getTroubleshootingInfo, java.edit.smartSemicolonDetection, java.project.updateSourceAttachment, java.project.updateClassPaths, java.decompile, java.protobuf.generateSources, java.project.resolveSourceAttachment, java.project.updateJdk, java.project.addToSourcePath, java.completion.onDidSelect]
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.334
+!MESSAGE Static Commands: []
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.334
+!MESSAGE Non-Static Commands: [vscode.java.checkProjectSettings, vscode.java.isOnClasspath, vscode.java.fetchUsageData, vscode.java.validateLaunchConfig, vscode.java.resolveInlineVariables, vscode.java.resolveClassFilters, vscode.java.resolveMainMethod, vscode.java.resolveClasspath, vscode.java.resolveBuildFiles, vscode.java.resolveMainClass, vscode.java.updateDebugSettings, vscode.java.resolveSourceUri, vscode.java.fetchPlatformSettings, vscode.java.buildWorkspace, vscode.java.startDebugSession, vscode.java.inferLaunchCommandLength, vscode.java.resolveElementAtSelection, vscode.java.resolveJavaExecutable]
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.357
+!MESSAGE >> initialized
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.410
+!MESSAGE RepositoryRegistryUpdateJob finished 66ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.431
+!MESSAGE Importers: GradleProjectImporter, MavenProjectImporter, EclipseProjectImporter, InvisibleProjectImporter
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.438
+!MESSAGE Importing Maven project(s)
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.462
+!MESSAGE Progressive import: reporting 1 new project(s)
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.468
+!MESSAGE Workspace initialized in 122ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.477
+!MESSAGE >> initialization job finished
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.492
+!MESSAGE >> build jobs finished
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:57.494
+!MESSAGE >> registerWatchers'
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:58.426
+!MESSAGE Reconciled 1. Took 2 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:59.121
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:59.124
+!MESSAGE 0 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:42:59.126
+!MESSAGE Validated 1. Took 97 ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:43:09.374
+!MESSAGE Starting com.microsoft.java.debug.plugin
+
+!ENTRY java-debug 1 0 2026-11-12 11:43:09.480
+!MESSAGE Time cost for ECJ: 10ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:43:09.487
+!MESSAGE Time cost for ECJ: 2ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:09.560
+!MESSAGE Reconciled 1. Took 3 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:10.050
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:10.051
+!MESSAGE 1 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:10.052
+!MESSAGE Validated 1. Took 40 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:25.516
+!MESSAGE Reconciled 1. Took 3 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:25.936
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:25.936
+!MESSAGE 0 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:25.938
+!MESSAGE Validated 1. Took 19 ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:43:33.509
+!MESSAGE Time cost for ECJ: 5ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:33.637
+!MESSAGE Reconciled 1. Took 0 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:34.101
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:34.103
+!MESSAGE 1 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:34.103
+!MESSAGE Validated 1. Took 15 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:34.736
+!MESSAGE Reconciled 1. Took 0 ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:35.152
+!MESSAGE begin problem for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:35.152
+!MESSAGE 1 problems reported for /Eco.java
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:35.153
+!MESSAGE Validated 1. Took 14 ms
+
+!ENTRY java-debug 1 0 2026-11-12 11:43:41.642
+!MESSAGE Time cost for ECJ: 3ms
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:41.647
+!MESSAGE >> shutdown
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:41.650
+!MESSAGE >> exit
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:41.726
+!MESSAGE Shutdown received... waking up main thread
+
+!ENTRY org.eclipse.jdt.ls.core 1 0 2026-11-12 11:43:41.734
+!MESSAGE class org.eclipse.jdt.ls.core.internal.JavaLanguageServerPlugin is stopping:
