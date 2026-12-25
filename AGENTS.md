@@ -18,6 +18,12 @@ Preserve as regras deste projeto e os limites reais do executor. Esta ponte não
 - Faça stage e commit apenas das alterações pertencentes ao escopo do prompt atual (preserve alterações locais preexistentes e não relacionadas). Não execute `git push` sem solicitação explícita.
 - Siga o padrão de mensagens já usado no repositório (Conventional Commits em português, ex.: `feat(...): ...`, `fix(...): ...`, `docs(...): ...`, `chore(...): ...`).
 
+### Regra do WWAI — incremento de versão ao finalizar issue
+
+- **Ao finalizar e validar uma issue, incrementar `+1` no 3º dígito (PATCH) da versão do projeto** (ex.: se a versão atual for `1.0.0` e uma issue for finalizada, ela sobe para `1.0.1`; se for `0.6.9`, sobe para `0.6.10`).
+- Atualize a versão em `Cargo.toml`, `Cargo.lock` (pacote `black-hole-ide`) e registre a entrega correspondente no topo de `CHANGELOG_RELEASES` em `src/changelog.rs`.
+- O incremento se aplica ao concluir uma issue (e não a cada tarefa intermediária), mantendo o 1º e o 2º dígitos inalterados, salvo instrução explícita do usuário para alterá-los.
+
 ### Permissões dos agentes WWAI (Antigravity)
 
 - Os 44 arquivos locais em `.agents/agents/*.md` (ignorados pelo Git) foram atualizados neste projeto com `tools` explícitos e `commandExecutionPolicy: sandbox` conforme o perfil de cada papel:
