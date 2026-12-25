@@ -3529,12 +3529,20 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     out_cl.textures_delta.clear();
     let cl_texts = collect_texts(&out_cl.shapes);
     assert!(cl_texts.iter().any(|t| t.contains("Changelog")));
-    assert!(cl_texts.iter().any(|t| t.contains("0.6.11")));
-    assert!(cl_texts.iter().any(|t| t.contains("0.6.10")));
+    assert!(
+        cl_texts
+            .iter()
+            .any(|t| t.contains(crate::changelog::APP_VERSION))
+    );
     assert!(
         crate::changelog::CHANGELOG_RELEASES
             .iter()
-            .any(|r| r.version == "0.6.9")
+            .any(|r| r.version == "0.6.11")
+    );
+    assert!(
+        crate::changelog::CHANGELOG_RELEASES
+            .iter()
+            .any(|r| r.version == "0.6.10")
     );
     app.ui.changelog_open = false;
 
@@ -3551,10 +3559,9 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
             .any(|t| t.contains("Nova versão") || t.contains("VERSÃO ATUAL")),
         "banner de changelog deve sumir após abrir o changelog: {after_texts:?}"
     );
+    let expected_brand = format!("Black Hole IDE v{}", crate::changelog::APP_VERSION);
     assert!(
-        after_texts
-            .iter()
-            .any(|t| t.contains("Black Hole IDE v0.6.11")),
+        after_texts.iter().any(|t| t.contains(&expected_brand)),
         "card da versão deve permanecer na barra lateral: {after_texts:?}"
     );
 
@@ -3731,7 +3738,11 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
         !collapsed_texts.iter().any(|t| t == "Categorias"),
         "com categorias retraídas, título 'Categorias' deve ocultar-se: {collapsed_texts:?}"
     );
-    assert!(collapsed_texts.iter().any(|t| t == "0.6.11"));
+    assert!(
+        collapsed_texts
+            .iter()
+            .any(|t| t == crate::changelog::APP_VERSION)
+    );
 
     app.ui.settings_sidebar_collapsed = false;
     let mut expanded_out = ctx.run_ui(raw.clone(), |ui| {
@@ -3996,4 +4007,174 @@ fn settings_multikey_shortcuts_ctrl_enter_and_visibility_filters_work() {
             .format_label(),
         "Ctrl+K+S"
     );
+}
+
+#[test]
+fn terminal_console_avoids_per_frame_output_clones_and_updates_clear_button() {
+    let mut app = new_headless_app();
+    let inst_id = app.exec.runtime.register_test_instance();
+    app.register_instance_session(
+        inst_id,
+        "demo".to_owned(),
+        "com.demo.Main".to_owned(),
+        Some(1),
+    );
+    app.exec.instances[0].state = RunState::Running { pid: 4242 };
+    app.exec.instances[0].pid = Some(4242);
+    app.exec.instances[0].refresh_labels();
+    assert_eq!(app.exec.instances[0].tab_label, format!("#{inst_id} Main"));
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1024., 360.));
+
+    let run_console_frame = |app: &mut BlackHoleApp, events: Vec<egui::Event>| {
+        let raw_input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            app.console_ui(ui);
+        });
+        out.textures_delta.clear();
+        out
+    };
+
+    let find_text_rect =
+        |shapes: &[egui::epaint::ClippedShape], label: &str| -> Option<egui::Rect> {
+            for clipped in shapes {
+                if let egui::Shape::Text(text_shape) = &clipped.shape
+                    && text_shape.galley.text() == label
+                {
+                    return Some(egui::Rect::from_min_size(
+                        text_shape.pos,
+                        text_shape.galley.size(),
+                    ));
+                }
+            }
+            None
+        };
+
+    // 1. Frame inicial sem saída: sincroniza rev 0 uma única vez; botão Limpar desabilitado
+    let out_empty = run_console_frame(&mut app, Vec::new());
+    let clones_after_first = app.exec.runtime.output_clone_count();
+    assert_eq!(clones_after_first, 1);
+    assert!(app.exec.instances[0].cached_output.is_empty());
+
+    // 20 frames consecutivos sem mudança de revisão -> zero clones adicionais
+    for _ in 0..20 {
+        let _ = run_console_frame(&mut app, Vec::new());
+    }
+    assert_eq!(
+        app.exec.runtime.output_clone_count(),
+        clones_after_first,
+        "frames ociosos não devem clonar InstanceOutputBuffer"
+    );
+
+    // Clicar em Limpar enquanto vazio não deve alterar nem clonar
+    let clear_rect = find_text_rect(&out_empty.shapes, "Limpar")
+        .expect("botão Limpar deve ser renderizado no cabeçalho do terminal");
+    let _ = run_console_frame(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(clear_rect.center()),
+            egui::Event::PointerButton {
+                pos: clear_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: clear_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(app.exec.runtime.output_clone_count(), clones_after_first);
+
+    // 2. Inserir 2.000 linhas de saída -> exatamente 1 clone para atualizar cached_output
+    for i in 0..2_000 {
+        app.exec.runtime.push_test_output_line(
+            inst_id,
+            crate::runtime::StreamKind::Stdout,
+            &format!("linha-terminal-{i}"),
+        );
+    }
+    let out_populated = run_console_frame(&mut app, Vec::new());
+    assert_eq!(
+        app.exec.runtime.output_clone_count(),
+        clones_after_first + 1,
+        "deve clonar apenas uma vez ao detectar nova revisão"
+    );
+    assert!(!app.exec.instances[0].cached_output.is_empty());
+    assert_eq!(app.exec.instances[0].cached_output.row_count(), 2_000);
+    assert!(
+        !app.exec.instances[0].row_galleys.galleys.is_empty(),
+        "linhas visíveis devem popular o cache de galleys"
+    );
+
+    let cached_buf_ptr = Arc::clone(&app.exec.instances[0].cached_output);
+    let first_cached_galley_entry = app.exec.instances[0]
+        .row_galleys
+        .galleys
+        .iter()
+        .next()
+        .map(|(&idx, g)| (idx, Arc::clone(g)))
+        .expect("ao menos uma linha visível deve estar em cache");
+
+    // 20 frames consecutivos em execução com 2.000 linhas e revisão estável -> zero clones e reuso de Arc/Galleys
+    for _ in 0..20 {
+        let _ = run_console_frame(&mut app, Vec::new());
+    }
+    assert_eq!(
+        app.exec.runtime.output_clone_count(),
+        clones_after_first + 1,
+        "20 frames sem nova saída não devem clonar InstanceOutputBuffer"
+    );
+    assert!(Arc::ptr_eq(
+        &cached_buf_ptr,
+        &app.exec.instances[0].cached_output
+    ));
+    let reused_galley = app.exec.instances[0]
+        .row_galleys
+        .galleys
+        .get(&first_cached_galley_entry.0)
+        .expect("galley em cache deve permanecer disponível sem nova revisão");
+    assert!(
+        Arc::ptr_eq(&first_cached_galley_entry.1, reused_galley),
+        "galley da linha visível deve ser reutilizado sem realocação"
+    );
+
+    // 3. Clicar no botão Limpar habilitado limpa imediatamente o buffer em cache e desabilita o botão
+    let clear_rect = find_text_rect(&out_populated.shapes, "Limpar")
+        .expect("botão Limpar deve estar presente com saída");
+    let _ = run_console_frame(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(clear_rect.center()),
+            egui::Event::PointerButton {
+                pos: clear_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: clear_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert!(
+        app.exec.instances[0].cached_output.is_empty(),
+        "clicar em Limpar deve limpar cached_output imediatamente"
+    );
+    let clones_after_clear = app.exec.runtime.output_clone_count();
+    let _ = run_console_frame(&mut app, Vec::new());
+    assert_eq!(app.exec.runtime.output_clone_count(), clones_after_clear);
+    assert!(app.exec.instances[0].cached_output.is_empty());
 }

@@ -28,6 +28,24 @@ pub(super) enum PendingClose {
     Window,
 }
 
+#[derive(Default)]
+pub(super) struct TerminalRowGalleyCache {
+    pub(super) rev: Option<u64>,
+    pub(super) pixels_per_point_bits: u32,
+    pub(super) galleys: HashMap<usize, Arc<egui::Galley>>,
+}
+
+impl TerminalRowGalleyCache {
+    pub(super) fn sync_context(&mut self, rev: Option<u64>, pixels_per_point: f32) {
+        let ppp_bits = pixels_per_point.to_bits();
+        if self.rev != rev || self.pixels_per_point_bits != ppp_bits {
+            self.rev = rev;
+            self.pixels_per_point_bits = ppp_bits;
+            self.galleys.clear();
+        }
+    }
+}
+
 pub(super) struct TerminalSession {
     pub(super) id: RunInstanceId,
     pub(super) project_name: String,
@@ -38,8 +56,49 @@ pub(super) struct TerminalSession {
     pub(super) stdin_input: String,
     pub(super) focus_stdin: bool,
     pub(super) auto_stdin_sent: bool,
+    pub(super) tab_label: String,
+    pub(super) meta_left: String,
     pub(super) cached_output: Arc<InstanceOutputBuffer>,
     pub(super) cached_output_rev: Option<u64>,
+    pub(super) row_galleys: TerminalRowGalleyCache,
+}
+
+impl TerminalSession {
+    pub(super) fn format_tab_label(id: RunInstanceId, main_class: &str) -> String {
+        let short_main = main_class.rsplit('.').next().unwrap_or(main_class);
+        format!("#{id} {short_main}")
+    }
+
+    pub(super) fn format_meta_left(
+        project_name: &str,
+        main_class: &str,
+        build_number: Option<u64>,
+        pid: Option<u32>,
+    ) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::with_capacity(project_name.len() + main_class.len() + 32);
+        let _ = write!(out, "{project_name} · {main_class} · ");
+        match build_number {
+            Some(b) => {
+                let _ = write!(out, "Build #{b}");
+            }
+            None => out.push_str("Build em preparação"),
+        }
+        if let Some(pid) = pid {
+            let _ = write!(out, " · PID {pid}");
+        }
+        out
+    }
+
+    pub(super) fn refresh_labels(&mut self) {
+        self.tab_label = Self::format_tab_label(self.id, &self.main_class);
+        self.meta_left = Self::format_meta_left(
+            &self.project_name,
+            &self.main_class,
+            self.build_number,
+            self.pid,
+        );
+    }
 }
 
 #[derive(Clone, Debug)]

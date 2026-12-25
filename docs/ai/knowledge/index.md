@@ -1,5 +1,13 @@
 # Conhecimento do projeto
 
+## Terminal Nativo sem clonagem por frame (`issue-interface-005` / GitHub #4) — 2026-12-25
+
+- **Entrega local (`v0.6.12`, branch `fix/issue-04-terminal-output-clone`, derivada de `develop`)**: implementada `tarefa-interface-005-01` cobrindo `CA-IS-01` a `CA-IS-03`.
+- **Mudanças principais**:
+  - `console_ui` ([terminal_ui.rs](../../../src/app/console/terminal_ui.rs)) removeu a chamada por frame a `ExecutionCoordinator::instance_output(id)` e passou a sincronizar `cached_output` via `instance_output_if_changed` uma única vez antes de avaliar o botão `Limpar` (`!cached_output.is_empty()` em O(1)). Ao clicar em `Limpar`, `sync_active_terminal_cache` ressincroniza imediatamente o cache e solicita repaint.
+  - `TerminalSession` ([state.rs](../../../src/app/state.rs), atualizado em [execution.rs](../../../src/app/execution.rs)) passou a manter `tab_label`, `meta_left` e `TerminalRowGalleyCache` (cache de `Arc<egui::Galley>` por índice de linha, invalidado por `(cached_output_rev, pixels_per_point)` e limitado a 512 entradas), eliminando alocações por frame em abas, badges estáticos (`Cow<'static, str>`) e linhas visíveis quando não há mudança de revisão.
+- **Testes automatizados**: `terminal_console_avoids_per_frame_output_clones_and_updates_clear_button` ([src/app/tests.rs](../../../src/app/tests.rs)) valida 0 clones adicionais em 20 frames consecutivos (com terminal vazio e com 2.000 linhas), reuso de `Arc<InstanceOutputBuffer>` e `Arc<egui::Galley>`, e atualização do botão `Limpar` antes/depois de limpar. A issue remota [#4](https://github.com/vixus-dev/Black-Hole-IDE/issues/4) permanece aberta até publicação/merge explícito.
+
 ## Backlog e issues de desempenho (GitHub) — 2026-12-24
 
 - Registro rastreável de áreas, épicos, issues e tarefas em [work-items.md](work-items.md).

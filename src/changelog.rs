@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.12",
+        date: "2026-12-25",
+        title: "Terminal Nativo sem clonagem de buffer por frame",
+        summary: "Eliminada a clonagem completa do buffer de saída do Terminal Nativo a cada frame durante execuções ativas e adicionados caches de rótulos e galleys por revisão para reduzir alocações na thread de UI.",
+        banner_teaser: "Terminal Nativo mais leve durante execuções com milhares de linhas de saída",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "console_ui agora sincroniza cached_output uma única vez via instance_output_if_changed antes de avaliar o botão Limpar, removendo a chamada redundante a instance_output(id) por frame.",
+                "Rótulos de abas e metadados das sessões do Terminal Nativo passam a ser pré-formatados em TerminalSession, com badges de status sem alocação para estados comuns.",
+                "Linhas visíveis do Terminal reutilizam Arc<egui::Galley> por revisão e pixels_per_point sem realocar ou reformatar texto quando a saída não mudou.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.11",
         date: "2026-12-24",
         title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",
