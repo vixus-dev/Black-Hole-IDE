@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.19",
+        date: "2026-12-25",
+        title: "Modularização dos monolitos em submódulos coesos",
+        summary: "Decomposição estrutural dos seis maiores arquivos monolíticos da IDE em submódulos semânticos dentro do orçamento de linhas, preservando integralmente contratos públicos, fronteiras e suíte de testes.",
+        banner_teaser: "Arquitetura modular em submódulos coesos com 100% da suíte preservada",
+        sections: &[ChangelogSection {
+            title: "Engenharia e Refatoração",
+            items: &[
+                "Decompostos src/workspace.rs em src/workspace/ (13 submódulos) e src/runtime/tests.rs em src/runtime/tests/ (6 submódulos), mantendo fronteiras sem dependência de egui/crate::app.",
+                "Decompostos src/app/workspace_ui.rs (14 submódulos), src/app/palette.rs (10 submódulos), src/app/settings_ui.rs (6 submódulos) e src/app/tests.rs (15 submódulos), todos abaixo de 600 linhas.",
+                "Atualizada a catraca descendente em scripts/modularity-baseline.json (legacy_frozen reduzido de 21 para 15 arquivos) com fmt, clippy e 130 testes preservados.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.18",
         date: "2026-12-25",
         title: "Regras de modularidade de código e governança WWAI",
