@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.18",
+        date: "2026-12-25",
+        title: "Regras de modularidade de código e governança WWAI",
+        summary: "Estabelecidas diretrizes objetivas de tamanho por arquivo Rust, arquitetura por submódulos semânticos, baseline congelado para monolitos legados e auditoria automatizada em PowerShell.",
+        banner_teaser: "Governança modular com limites por arquivo e verificação automática pré-MR",
+        sections: &[ChangelogSection {
+            title: "Engenharia e Governança",
+            items: &[
+                "Documentadas em AGENTS.md e docs/ai/knowledge/code-modularity.md a faixa alvo de 250–600 linhas, zona de atenção (601–800) e teto rígido de 800 linhas para arquivos .rs (com exceção nominal declarativa de src/changelog.rs até 1.500 linhas).",
+                "Definida a convenção <modulo>/mod.rs + submódulos semânticos (incluindo tests/mod.rs + submódulos por domínio), fronteiras de dependência entre domínio e egui/crate::app e catraca descendente para os 21 monolitos legados congelados em scripts/modularity-baseline.json.",
+                "Adicionado o verificador somente leitura scripts/check-modularity.ps1 (modos WorkingTree e Diff contra develop, compatível com Windows PowerShell 5.1) e os critérios objetivos do gate único pré-MR do Jacquin.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.17",
         date: "2026-12-25",
         title: "Cache de AST/highlight no Markdown e editor otimizado",
