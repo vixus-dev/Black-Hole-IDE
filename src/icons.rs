@@ -58,7 +58,7 @@ pub enum Icon {
 pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let side = rect.width().min(rect.height()).max(1.0);
     let scale = side / BASE_ICON_BOX;
-    let stroke_w = (1.4 * scale.sqrt()).clamp(1.15, 2.0);
+    let stroke_w = (1.5 * scale.sqrt()).clamp(1.2, 2.0);
     let stroke = Stroke::new(stroke_w, color);
     let c = rect.center();
     let p = |x: f32, y: f32| Pos2::new(c.x + x * scale, c.y + y * scale);
@@ -81,8 +81,7 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-7.5, -4.0), (-7.5, 8.0), (3.5, 8.0)]);
         }
         Icon::Search => {
-            let search_stroke = Stroke::new((1.5 * scale.sqrt()).clamp(1.15, 2.1), color);
-            painter.circle_stroke(p(-2.0, -2.0), 5.0 * scale, search_stroke);
+            painter.circle_stroke(p(-2.0, -2.0), 5.0 * scale, stroke);
             line(&[(1.5, 1.5), (7.0, 7.0)]);
         }
         Icon::Console => {
@@ -152,34 +151,25 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(0.0, 0.0), (0.0, 7.5)]);
         }
         Icon::Workspace => {
-            // Galáxia espiral: núcleo luminoso + dois braços espirais inclinados + estrelas sutis
-            let arm_stroke = Stroke::new((1.35 * scale.sqrt()).clamp(1.05, 1.95), color);
-            let tilt: f32 = -0.38;
+            // Anel orbital inclinado + disco de horizonte e núcleo central nítido
+            let tilt: f32 = -0.42;
             let (sin_t, cos_t) = tilt.sin_cos();
-            for arm in 0..2 {
-                let base_angle = arm as f32 * std::f32::consts::PI;
-                let pts: Vec<Pos2> = (0..=14)
-                    .map(|step| {
-                        let t = step as f32 / 14.0;
-                        let theta = base_angle + t * 2.75;
-                        let r = 1.6 + t * 6.2;
-                        let lx = r * theta.cos();
-                        let ly = r * theta.sin() * 0.72;
-                        let rx = lx * cos_t - ly * sin_t;
-                        let ry = lx * sin_t + ly * cos_t;
-                        p(rx, ry)
-                    })
-                    .collect();
-                painter.add(egui::Shape::line(pts, arm_stroke));
-            }
-            painter.circle_filled(c, (1.85 * scale).max(1.1), color);
-            let star_r = (0.85 * scale).max(0.6);
-            painter.circle_filled(p(-6.4, -4.6), star_r, color);
-            painter.circle_filled(p(6.4, 4.6), star_r, color);
+            let ring_pts: Vec<Pos2> = (0..=24)
+                .map(|step| {
+                    let theta = step as f32 * std::f32::consts::TAU / 24.0;
+                    let lx = 7.6 * theta.cos();
+                    let ly = 2.8 * theta.sin();
+                    let rx = lx * cos_t - ly * sin_t;
+                    let ry = lx * sin_t + ly * cos_t;
+                    p(rx, ry)
+                })
+                .collect();
+            painter.add(egui::Shape::line(ring_pts, stroke));
+            painter.circle_stroke(c, 4.2 * scale, stroke);
+            painter.circle_filled(c, (1.8 * scale).max(1.2), color);
         }
         Icon::Cluster => {
             // Três cubos isométricos agrupados bem próximos entre si
-            let cube_stroke = Stroke::new((1.15 * scale.sqrt()).clamp(0.95, 1.65), color);
             let draw_cube = |cx: f32, cy: f32, r: f32| {
                 let dx = r * 0.866;
                 let dy = r * 0.5;
@@ -192,18 +182,9 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                     (cx - dx, cy - dy),
                     (cx, cy - r),
                 ];
-                painter.add(egui::Shape::line(
-                    hex.iter().map(|&(x, y)| p(x, y)).collect(),
-                    cube_stroke,
-                ));
-                painter.add(egui::Shape::line(
-                    vec![p(cx - dx, cy - dy), p(cx, cy), p(cx + dx, cy - dy)],
-                    cube_stroke,
-                ));
-                painter.add(egui::Shape::line(
-                    vec![p(cx, cy), p(cx, cy + r)],
-                    cube_stroke,
-                ));
+                line(&hex);
+                line(&[(cx - dx, cy - dy), (cx, cy), (cx + dx, cy - dy)]);
+                line(&[(cx, cy), (cx, cy + r)]);
             };
             draw_cube(0.0, -3.55, 3.45);
             draw_cube(-3.55, 2.55, 3.45);
@@ -389,50 +370,25 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-5.5, 0.5), (-1.5, 4.5), (6.0, -4.2)]);
         }
         Icon::FileJava => {
-            // Vapor laranja-avermelhado inspirado na logo clássica do Java
-            let steam_stroke = Stroke::new(
-                (1.5 * scale.sqrt()).clamp(1.15, 2.1),
-                Color32::from_rgb(232, 93, 53),
-            );
-            let cup_stroke = Stroke::new((1.45 * scale.sqrt()).clamp(1.15, 2.0), color);
-            let steam_line = |points: &[(f32, f32)]| {
-                painter.add(egui::Shape::line(
-                    points.iter().map(|&(x, y)| p(x, y)).collect(),
-                    steam_stroke,
-                ));
-            };
-            let cup_line = |points: &[(f32, f32)]| {
-                painter.add(egui::Shape::line(
-                    points.iter().map(|&(x, y)| p(x, y)).collect(),
-                    cup_stroke,
-                ));
-            };
             // Duas ondas de vapor acima da xícara
-            steam_line(&[(-0.8, -1.2), (-2.2, -3.6), (-0.4, -5.6), (-1.0, -7.8)]);
-            steam_line(&[(2.0, -1.4), (0.8, -3.4), (2.6, -5.4)]);
-            // Corpo da xícara + alça + pires em azul/ciano
-            cup_line(&[
+            line(&[(-0.8, -1.2), (-2.2, -3.6), (-0.4, -5.6), (-1.0, -7.8)]);
+            line(&[(2.0, -1.4), (0.8, -3.4), (2.6, -5.4)]);
+            // Corpo da xícara + alça + pires
+            line(&[
                 (-5.0, 0.8),
                 (3.2, 0.8),
                 (2.2, 4.8),
                 (-4.0, 4.8),
                 (-5.0, 0.8),
             ]);
-            cup_line(&[(3.2, 1.3), (5.8, 1.5), (5.5, 3.6), (2.6, 4.0)]);
-            cup_line(&[(-6.6, 7.0), (-2.0, 7.6), (2.8, 7.6), (6.2, 6.8)]);
+            line(&[(3.2, 1.3), (5.8, 1.5), (5.5, 3.6), (2.6, 4.0)]);
+            line(&[(-6.6, 7.0), (-2.0, 7.6), (2.8, 7.6), (6.2, 6.8)]);
         }
         Icon::FileXml => {
-            // Símbolo </> em destaque (inspirado no ícone XML laranja)
-            let xml_stroke = Stroke::new((1.55 * scale.sqrt()).clamp(1.2, 2.1), color);
-            let xml_line = |points: &[(f32, f32)]| {
-                painter.add(egui::Shape::line(
-                    points.iter().map(|&(x, y)| p(x, y)).collect(),
-                    xml_stroke,
-                ));
-            };
-            xml_line(&[(-3.6, -3.5), (-7.2, 0.0), (-3.6, 3.5)]);
-            xml_line(&[(1.6, -5.2), (-1.6, 5.2)]);
-            xml_line(&[(3.6, -3.5), (7.2, 0.0), (3.6, 3.5)]);
+            // Símbolo </>
+            line(&[(-3.6, -3.5), (-7.2, 0.0), (-3.6, 3.5)]);
+            line(&[(1.6, -5.2), (-1.6, 5.2)]);
+            line(&[(3.6, -3.5), (7.2, 0.0), (3.6, 3.5)]);
         }
         Icon::FileJson => {
             // Chaves { }

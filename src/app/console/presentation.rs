@@ -1,8 +1,8 @@
 use crate::{
     runtime::RunState,
-    theme::{ACCENT, BORDER, ERROR, SECONDARY, SUCCESS, TEXT, WARNING},
+    theme::{ACCENT, BORDER, EDITOR, ERROR, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING},
 };
-use eframe::egui::{self, Color32, FontId, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Sense, Stroke, StrokeKind, Vec2};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,79 +72,60 @@ pub(in crate::app) fn format_elapsed(duration: Duration) -> String {
     }
 }
 
-pub(super) fn draw_slanted_guide_tab(
+pub(super) fn draw_console_tab(
     ui: &mut egui::Ui,
     title: &str,
     active: bool,
-    is_first: bool,
     height: f32,
-    slant: f32,
     text_color: Color32,
 ) -> egui::Response {
     let font_id = FontId::proportional(12.5);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font_id, text_color));
-    let left_pad = if is_first { 14.0 } else { 18.0 };
-    let right_pad = 18.0;
-    let width = (left_pad + galley.size().x + right_pad).max(94.0);
+    let pad_x = 16.0;
+    let width = (pad_x * 2.0 + galley.size().x).max(96.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = resp.hovered();
 
-    let left_top_x = if is_first {
-        rect.left()
-    } else {
-        rect.left() + slant * 0.5
-    };
-    let left_bot_x = if is_first {
-        rect.left()
-    } else {
-        rect.left() - slant * 0.5
-    };
-    let right_top_x = rect.right() + slant * 0.5;
-    let right_bot_x = rect.right() - slant * 0.5;
-
-    let poly = vec![
-        egui::pos2(left_top_x, rect.top() + 1.),
-        egui::pos2(right_top_x, rect.top() + 1.),
-        egui::pos2(right_bot_x, rect.bottom() - 1.),
-        egui::pos2(left_bot_x, rect.bottom() - 1.),
-    ];
     let fill = if active {
-        Color32::from_rgb(31, 51, 66)
+        EDITOR
     } else if hovered {
-        Color32::from_rgb(26, 40, 52)
+        SURFACE
     } else {
         Color32::TRANSPARENT
     };
     if fill != Color32::TRANSPARENT {
-        ui.painter()
-            .add(egui::Shape::convex_polygon(poly, fill, Stroke::NONE));
+        let tab_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left(), rect.top() + 1.0),
+            egui::pos2(rect.right(), rect.bottom() - 1.0),
+        );
+        ui.painter().rect(
+            tab_rect,
+            CornerRadius {
+                nw: 4,
+                ne: 4,
+                sw: 0,
+                se: 0,
+            },
+            fill,
+            Stroke::NONE,
+            StrokeKind::Inside,
+        );
     }
 
     if active {
-        ui.painter().line_segment(
-            [
-                egui::pos2(left_bot_x, rect.bottom() - 1.),
-                egui::pos2(right_bot_x, rect.bottom() - 1.),
-            ],
+        ui.painter().hline(
+            (rect.left() + 1.0)..=(rect.right() - 1.0),
+            rect.bottom() - 1.0,
             Stroke::new(2.0, ACCENT),
         );
     }
 
-    // Diagonal '/' guide separating tabs (matching the slanted guide design).
-    ui.painter().line_segment(
-        [
-            egui::pos2(right_top_x, rect.top() + 1.),
-            egui::pos2(right_bot_x, rect.bottom() - 1.),
-        ],
-        Stroke::new(
-            1.3,
-            if active || hovered {
-                ACCENT.gamma_multiply(0.75)
-            } else {
-                BORDER
-            },
-        ),
+    let div_x = rect.right().floor() + 0.5;
+    ui.painter().vline(
+        div_x,
+        (rect.top() + 1.0)..=(rect.bottom() - 1.0),
+        Stroke::new(1.0, BORDER),
     );
 
     let effective_color = if active || hovered {
@@ -156,9 +137,10 @@ pub(super) fn draw_slanted_guide_tab(
     } else {
         text_color
     };
-    let text_x =
-        rect.left() + left_pad + (rect.width() - left_pad - right_pad - galley.size().x) * 0.5;
-    let text_pos = egui::pos2(text_x, rect.center().y - galley.size().y * 0.5);
+    let text_pos = egui::pos2(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5,
+    );
     ui.painter().galley(text_pos, galley, effective_color);
 
     resp

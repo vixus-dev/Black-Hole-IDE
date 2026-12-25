@@ -1,11 +1,12 @@
 use super::super::BlackHoleApp;
 use super::super::split::SplitDragPayload;
 use super::presentation::{
-    TerminalTabStatusKind, classify_terminal_tab, draw_slanted_guide_tab, format_elapsed,
+    TerminalTabStatusKind, classify_terminal_tab, draw_console_tab, format_elapsed,
 };
 use crate::{
     icons::{self, Icon},
     runtime::{RunState, StreamKind},
+    settings::ShortcutAction,
     theme::{
         ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT,
         WARNING, label,
@@ -49,8 +50,7 @@ impl BlackHoleApp {
         let mut stop_clicked = false;
         let mut clear_clicked = false;
 
-        let header_h = 30.0;
-        let slant = 10.0;
+        let header_h = 32.0;
         let header_rect =
             egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), header_h));
         ui.painter().hline(
@@ -100,13 +100,11 @@ impl BlackHoleApp {
                     SECONDARY
                 };
 
-                let term_resp = draw_slanted_guide_tab(
+                let term_resp = draw_console_tab(
                     ui,
                     &term_title,
                     !self.ui.problems_open,
-                    true,
                     header_h,
-                    slant,
                     if !self.ui.problems_open {
                         TEXT
                     } else {
@@ -120,16 +118,9 @@ impl BlackHoleApp {
                     self.ui.problems_open = false;
                 }
 
-                let prob_resp = draw_slanted_guide_tab(
-                    ui,
-                    &prob_title,
-                    self.ui.problems_open,
-                    false,
-                    header_h,
-                    slant,
-                    prob_color,
-                )
-                .on_hover_text("Arrastar para mover ou dividir o Terminal");
+                let prob_resp =
+                    draw_console_tab(ui, &prob_title, self.ui.problems_open, header_h, prob_color)
+                        .on_hover_text("Arrastar para mover ou dividir o Terminal");
                 if prob_resp.drag_started() {
                     start_console_drag = true;
                 } else if prob_resp.clicked() {
@@ -160,33 +151,80 @@ impl BlackHoleApp {
                         }
                         let stop_fg = if active_is_running { ERROR } else { SECONDARY };
                         let stop_fill = if active_is_running {
-                            Color32::from_rgb(52, 28, 34)
+                            ERROR.gamma_multiply(0.18)
                         } else {
                             SURFACE
                         };
                         let stop_stroke = if active_is_running { ERROR } else { BORDER };
-                        let stop_label = if compact_header { "  " } else { "   Parar" };
-                        let stop_w = if compact_header { 28. } else { 68. };
-                        let stop_btn = egui::Button::new(
-                            RichText::new(stop_label).size(11.5).strong().color(stop_fg),
-                        )
-                        .fill(stop_fill)
-                        .stroke(Stroke::new(1., stop_stroke))
-                        .corner_radius(5)
-                        .min_size(Vec2::new(stop_w, 24.));
-                        let stop_resp = ui
-                            .add_enabled(active_is_running, stop_btn)
+                        let icon_sz = 12.0;
+                        let pad_x = 8.0;
+                        let icon_gap = 6.0;
+                        let stop_galley = ui.fonts_mut(|f| {
+                            f.layout_no_wrap(
+                                if compact_header {
+                                    String::new()
+                                } else {
+                                    "Parar".to_owned()
+                                },
+                                FontId::proportional(12.0),
+                                stop_fg,
+                            )
+                        });
+                        let stop_w = if compact_header {
+                            28.0
+                        } else {
+                            (pad_x * 2.0 + icon_sz + icon_gap + stop_galley.size().x)
+                                .ceil()
+                                .max(64.0)
+                        };
+                        let mut stop_resp = ui
+                            .add_enabled_ui(active_is_running, |ui| {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(stop_w, 24.0), Sense::click());
+                                let bg = if active_is_running && resp.hovered() {
+                                    ERROR.gamma_multiply(0.28)
+                                } else {
+                                    stop_fill
+                                };
+                                ui.painter().rect(
+                                    rect,
+                                    4.0,
+                                    bg,
+                                    Stroke::new(1.0, stop_stroke),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if compact_header {
+                                    let icon_rect = egui::Rect::from_center_size(
+                                        rect.center(),
+                                        Vec2::splat(icon_sz),
+                                    );
+                                    icons::draw(ui.painter(), icon_rect, Icon::Stop, stop_fg);
+                                } else {
+                                    let content_w = icon_sz + icon_gap + stop_galley.size().x;
+                                    let start_x = rect.center().x - content_w * 0.5;
+                                    let icon_rect = egui::Rect::from_center_size(
+                                        egui::pos2(start_x + icon_sz * 0.5, rect.center().y),
+                                        Vec2::splat(icon_sz),
+                                    );
+                                    icons::draw(ui.painter(), icon_rect, Icon::Stop, stop_fg);
+                                    ui.painter().galley(
+                                        egui::pos2(
+                                            start_x + icon_sz + icon_gap,
+                                            rect.center().y - stop_galley.size().y * 0.5,
+                                        ),
+                                        stop_galley,
+                                        stop_fg,
+                                    );
+                                }
+                                resp
+                            })
+                            .inner;
+                        if active_is_running {
+                            stop_resp = stop_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        }
+                        let stop_resp = stop_resp
                             .on_hover_text("Encerrar processo Java desta instância")
-                            .on_disabled_hover_text("Este processo já foi finalizado.");
-                        let stop_icon_rect = egui::Rect::from_center_size(
-                            if compact_header {
-                                stop_resp.rect.center()
-                            } else {
-                                egui::pos2(stop_resp.rect.left() + 14., stop_resp.rect.center().y)
-                            },
-                            Vec2::splat(12.),
-                        );
-                        icons::draw(ui.painter(), stop_icon_rect, Icon::Stop, stop_fg);
+                            .on_disabled_hover_text("Este processo já foi finalizado");
                         if stop_resp.clicked() {
                             stop_clicked = true;
                         }
@@ -213,7 +251,7 @@ impl BlackHoleApp {
             self.exec.runtime.clear_instance_output(id);
         }
 
-        ui.add_space(6.);
+        ui.add_space(8.0);
         let body_height = ui.available_height().max(100.);
 
         if self.ui.problems_open {
@@ -222,15 +260,39 @@ impl BlackHoleApp {
         }
 
         let Some(active_id) = self.exec.active_instance else {
+            let run_key = self
+                .ui
+                .preferences
+                .shortcuts
+                .get(ShortcutAction::Run)
+                .format_label();
+            let frame_w = ui.available_width().max(32.0);
+            let frame_h = body_height.max(32.0);
             egui::Frame::new()
                 .fill(EDITOR)
                 .stroke(Stroke::new(1., BORDER))
-                .corner_radius(6)
+                .corner_radius(4)
+                .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
-                    ui.set_min_size(Vec2::new(
-                        (ui.available_width() - 2.).max(0.),
-                        (body_height - 2.).max(0.),
-                    ));
+                    let inner_w = (frame_w - 34.0).max(0.0);
+                    let inner_h = (frame_h - 34.0).max(0.0);
+                    ui.set_min_size(Vec2::new(inner_w, inner_h));
+                    ui.centered_and_justified(|ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            icons::draw_inline(ui, Icon::Console, 20.0, MUTED);
+                            ui.add_space(4.0);
+                            label(ui, "Nenhuma execução ativa", TEXT, 13.0);
+                            label(
+                                ui,
+                                format!(
+                                    "Pressione {run_key} ou clique em Executar para compilar e rodar o projeto Java"
+                                ),
+                                SECONDARY,
+                                12.0,
+                            );
+                        });
+                    });
                 });
             return;
         };
@@ -392,25 +454,25 @@ impl BlackHoleApp {
                     Layout::top_down(Align::Min),
                     |ui| {
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(17, 25, 34))
+                            .fill(EDITOR)
                             .stroke(Stroke::new(1., BORDER))
-                            .corner_radius(6)
-                            .inner_margin(egui::Margin::same(6))
+                            .corner_radius(4)
+                            .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
-                                let inner_w = (right_w - 14.).max(140.);
-                                let inner_h = (body_height - 14.).max(40.);
+                                let inner_w = (right_w - 18.).max(140.);
+                                let inner_h = (body_height - 18.).max(40.);
                                 ui.set_min_size(Vec2::new(inner_w, inner_h));
                                 ui.set_max_size(Vec2::new(inner_w, inner_h));
                                 ui.horizontal(|ui| {
-                                    ui.add_space(2.);
-                                    label(ui, "EXECUÇÕES", MUTED, 10.);
+                                    ui.add_space(4.0);
+                                    label(ui, "Execuções", MUTED, 12.0);
                                 });
-                                ui.add_space(4.);
+                                ui.add_space(4.0);
                                 egui::ScrollArea::vertical()
                                     .id_salt("terminal-instances-right-tabs")
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing.y = 5.;
+                                        ui.spacing_mut().item_spacing.y = 4.0;
                                         for session in &self.exec.instances {
                                             let is_active =
                                                 Some(session.id) == self.exec.active_instance;
@@ -421,9 +483,9 @@ impl BlackHoleApp {
                                                 .next()
                                                 .unwrap_or(&session.main_class);
                                             let card_fill = match (is_active, pres.is_error) {
-                                                (true, true) => Color32::from_rgb(48, 29, 38),
+                                                (true, true) => ERROR.gamma_multiply(0.18),
                                                 (true, false) => RAISED,
-                                                (false, true) => Color32::from_rgb(34, 22, 29),
+                                                (false, true) => ERROR.gamma_multiply(0.10),
                                                 (false, false) => SURFACE,
                                             };
                                             let card_stroke = if pres.is_error {
@@ -436,14 +498,14 @@ impl BlackHoleApp {
                                             let shown = egui::Frame::new()
                                                 .fill(card_fill)
                                                 .stroke(card_stroke)
-                                                .corner_radius(5)
-                                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                                .corner_radius(4)
+                                                .inner_margin(egui::Margin::symmetric(8, 4))
                                                 .show(ui, |ui| {
                                                     let content_w = ui.available_width().max(110.);
                                                     ui.set_min_width(content_w);
                                                     ui.horizontal(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = 6.;
-                                                        let body_w = (content_w - 22.).max(70.);
+                                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                                        let body_w = (content_w - 24.).max(70.);
                                                         let body_resp = ui.allocate_ui_with_layout(
                                                             Vec2::new(body_w, 32.),
                                                             Layout::left_to_right(Align::Center),
@@ -455,7 +517,7 @@ impl BlackHoleApp {
                                                                     body_w, 32.,
                                                                 ));
                                                                 ui.spacing_mut().item_spacing.x =
-                                                                    7.;
+                                                                    8.0;
                                                                 let status_icon = match pres.kind {
                                                                     TerminalTabStatusKind::Active => {
                                                                         Icon::StatusActive
@@ -620,7 +682,7 @@ impl BlackHoleApp {
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.;
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(meta_left).size(11.5).color(SECONDARY),
@@ -665,17 +727,17 @@ impl BlackHoleApp {
                         });
                     });
 
-                ui.add_space(5.);
+                ui.add_space(4.0);
                 let stdin_reserved = if show_stdin_bar { 46.0 } else { 0.0 };
                 let output_height = (ui.available_height() - stdin_reserved).max(52.);
 
                 egui::Frame::new()
                     .fill(EDITOR)
                     .stroke(Stroke::new(1., BORDER))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
-                        let inner_h = (output_height - 14.).max(36.);
+                        let inner_h = (output_height - 18.).max(36.);
                         ui.set_min_height(inner_h);
                         ui.set_max_height(inner_h);
                         let mono_font = FontId::monospace(13.);
@@ -694,7 +756,7 @@ impl BlackHoleApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(
-                                                    "[sistema] Saída anterior truncada para preservar o limite da sessão.",
+                                                    "[sistema] Saída anterior truncada para preservar o limite da sessão",
                                                 )
                                                 .font(FontId::monospace(12.5))
                                                 .color(SECONDARY),
@@ -765,12 +827,12 @@ impl BlackHoleApp {
                     });
 
                 if show_stdin_bar {
-                    ui.add_space(6.);
+                    ui.add_space(8.0);
                     egui::Frame::new()
                         .fill(SURFACE)
                         .stroke(Stroke::new(1., ACCENT.gamma_multiply(0.55)))
-                        .corner_radius(6)
-                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(12, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.;

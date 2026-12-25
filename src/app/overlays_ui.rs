@@ -5,12 +5,13 @@ use crate::{
     documents::same_normalized_path,
     icons::{self, Icon},
     runtime::ProjectKey,
-    theme::{ACCENT, BORDER, CANVAS, ERROR, MUTED, RAISED, SECONDARY, TEXT, WARNING, label},
+    theme::{
+        ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING,
+        label,
+    },
     workspace::CLUSTER_COLOR_PRESETS,
 };
-use eframe::egui::{
-    self, Align, Color32, FontId, Key, Layout, RichText, Sense, Stroke, TextEdit, Vec2,
-};
+use eframe::egui::{self, Align, FontId, Key, Layout, RichText, Sense, Stroke, TextEdit, Vec2};
 use std::path::PathBuf;
 
 impl BlackHoleApp {
@@ -136,11 +137,11 @@ impl BlackHoleApp {
                                     ui.set_width(left_inner_w);
                                     ui.set_max_width(left_inner_w);
 
-                                    label(ui, "IDENTIFICAÇÃO", MUTED, 11.0);
-                                    ui.add_space(3.0);
+                                    label(ui, "Identificação", MUTED, 12.0);
+                                    ui.add_space(4.0);
                                     let name_resp = ui.add(
                                         TextEdit::singleline(&mut dialog.name_input)
-                                            .hint_text("Ex.: Exercicios Faculdade, Aulas Faculdade")
+                                            .hint_text("Nome do cluster")
                                             .desired_width(left_inner_w - 4.0),
                                     );
                                     if name_resp.changed() {
@@ -153,7 +154,7 @@ impl BlackHoleApp {
                                     }
 
                                     ui.add_space(8.0);
-                                    label(ui, "ESCOPO DO CLUSTER", MUTED, 11.0);
+                                    label(ui, "Escopo do cluster", MUTED, 12.0);
                                     ui.add_space(4.0);
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -170,7 +171,7 @@ impl BlackHoleApp {
                                                 }),
                                         )
                                         .fill(if global_selected {
-                                            Color32::from_rgb(26, 62, 76)
+                                            ACCENT.gamma_multiply(0.18)
                                         } else {
                                             RAISED
                                         })
@@ -200,7 +201,7 @@ impl BlackHoleApp {
                                                 }),
                                         )
                                         .fill(if local_selected {
-                                            Color32::from_rgb(44, 52, 68)
+                                            WARNING.gamma_multiply(0.16)
                                         } else {
                                             RAISED
                                         })
@@ -218,16 +219,16 @@ impl BlackHoleApp {
                                             dialog.is_local = true;
                                         }
                                     });
-                                    ui.add_space(2.0);
+                                    ui.add_space(4.0);
                                     let scope_hint = if dialog.is_local {
-                                        "Local: existe apenas neste workspace e não pode ser importado ou exportado."
+                                        "Local: existe apenas neste workspace e não pode ser importado ou exportado"
                                     } else {
-                                        "Global: disponível para importação em outros workspaces e exportável."
+                                        "Global: disponível para importação em outros workspaces e exportável"
                                     };
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(scope_hint)
-                                                .size(10.8)
+                                                .size(12.0)
                                                 .color(if dialog.is_local {
                                                     WARNING
                                                 } else {
@@ -238,7 +239,7 @@ impl BlackHoleApp {
                                     );
 
                                     ui.add_space(8.0);
-                                    label(ui, "PALETAS PRONTAS", MUTED, 11.0);
+                                    label(ui, "Paletas prontas", MUTED, 12.0);
                                     ui.add_space(4.0);
                                     let chip_gap_x = 6.0;
                                     let chip_w = (left_inner_w - chip_gap_x - 4.0) * 0.5;
@@ -288,12 +289,12 @@ impl BlackHoleApp {
                                                     if is_selected || chip_resp.hovered() {
                                                         TEXT
                                                     } else {
-                                                        Color32::from_rgb(206, 217, 228)
+                                                        SECONDARY
                                                     };
                                                 let text_galley = ui.fonts_mut(|f| {
                                                     f.layout_no_wrap(
                                                         preset.name.to_owned(),
-                                                        FontId::proportional(11.6),
+                                                        FontId::proportional(12.0),
                                                         label_color,
                                                     )
                                                 });
@@ -311,24 +312,24 @@ impl BlackHoleApp {
                                                 }
                                             }
                                         });
-                                        ui.add_space(3.0);
+                                        ui.add_space(4.0);
                                     }
 
-                                    // Req 2: CORES PERSONALIZADAS -> Descrição -> Botões de cor
-                                    ui.add_space(5.0);
-                                    label(ui, "CORES PERSONALIZADAS", MUTED, 11.0);
-                                    ui.add_space(2.0);
+                                    // Req 2: Cores personalizadas -> Descrição -> Botões de cor
+                                    ui.add_space(4.0);
+                                    label(ui, "Cores personalizadas", MUTED, 12.0);
+                                    ui.add_space(4.0);
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(
-                                                "A cor de destaque define a borda do cluster expandido, o ícone do cluster e o cubo dos projetos internos.",
+                                                "A cor de destaque define a borda do cluster expandido, o ícone do cluster e o cubo dos projetos internos",
                                             )
-                                            .size(10.8)
+                                            .size(12.0)
                                             .color(SECONDARY),
                                         )
                                         .wrap(),
                                     );
-                                    ui.add_space(5.0);
+                                    ui.add_space(4.0);
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new("Cor de fundo:")
@@ -368,10 +369,10 @@ impl BlackHoleApp {
                                         }
                                     });
 
-                                    // Req 6: PRÉ-VISUALIZAÇÃO exibindo os projetos realmente marcados
+                                    // Req 6: Pré-visualização exibindo os projetos realmente marcados
                                     ui.add_space(8.0);
-                                    label(ui, "PRÉ-VISUALIZAÇÃO", MUTED, 11.0);
-                                    ui.add_space(3.0);
+                                    label(ui, "Pré-visualização", MUTED, 12.0);
+                                    ui.add_space(4.0);
                                     let preview_bg = rgba_to_color32(dialog.bg_color);
                                     let preview_accent = rgba_to_color32(dialog.accent_color);
                                     let preview_name = if dialog.name_input.trim().is_empty() {
@@ -428,21 +429,21 @@ impl BlackHoleApp {
                                             let tag_galley = ui.fonts_mut(|f| {
                                                 f.layout_no_wrap(
                                                     scope_tag.to_owned(),
-                                                    FontId::proportional(10.0),
+                                                    FontId::proportional(12.0),
                                                     preview_accent,
                                                 )
                                             });
-                                            let tag_w = tag_galley.size().x + 10.0;
+                                            let tag_w = tag_galley.size().x + 12.0;
                                             let tag_rect = egui::Rect::from_center_size(
                                                 egui::pos2(
                                                     h_rect.right() - tag_w * 0.5,
                                                     h_rect.center().y,
                                                 ),
-                                                Vec2::new(tag_w, 16.0),
+                                                Vec2::new(tag_w, 18.0),
                                             );
                                             ui.painter().rect_filled(
                                                 tag_rect,
-                                                8.0,
+                                                4.0,
                                                 preview_accent.gamma_multiply(0.18),
                                             );
                                             ui.painter().galley(
@@ -502,7 +503,7 @@ impl BlackHoleApp {
                                             if marked_project_names.is_empty() {
                                                 ui.label(
                                                     RichText::new("Nenhum projeto selecionado")
-                                                        .size(11.5)
+                                                        .size(12.0)
                                                         .color(SECONDARY),
                                                 );
                                             } else {
@@ -595,21 +596,21 @@ impl BlackHoleApp {
 
                             let preview_accent = rgba_to_color32(dialog.accent_color);
                             ui.horizontal(|ui| {
-                                label(ui, "PROJETOS NESTE CLUSTER", MUTED, 11.0);
+                                label(ui, "Projetos neste cluster", MUTED, 12.0);
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let count = dialog.selected_project_paths.len();
                                     label(
                                         ui,
                                         format!("{count} marcado(s)"),
                                         if count > 0 { preview_accent } else { MUTED },
-                                        10.5,
+                                        12.0,
                                     );
                                 });
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
 
                             egui::Frame::new()
-                                .fill(Color32::from_rgb(17, 26, 36))
+                                .fill(EDITOR)
                                 .stroke(Stroke::new(1.0, BORDER))
                                 .corner_radius(8.0)
                                 .inner_margin(egui::Margin::same(8))
@@ -625,7 +626,7 @@ impl BlackHoleApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(
-                                                    "Nenhum projeto no workspace ainda. Você pode criar o cluster vazio e mover projetos depois pelo menu de contexto.",
+                                                    "Nenhum projeto no workspace ainda. Você pode criar o cluster vazio e mover projetos depois pelo menu de contexto",
                                                 )
                                                 .size(12.0)
                                                 .color(SECONDARY),
@@ -637,20 +638,20 @@ impl BlackHoleApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(
-                                                    "Todos os projetos deste workspace já estão em outros clusters.",
+                                                    "Todos os projetos deste workspace já estão em outros clusters",
                                                 )
                                                 .size(12.0)
                                                 .color(SECONDARY),
                                             )
                                             .wrap(),
                                         );
-                                        ui.add_space(6.0);
+                                        ui.add_space(8.0);
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(
-                                                    "Remova um projeto do cluster atual para torná-lo disponível aqui.",
+                                                    "Remova um projeto do cluster atual para torná-lo disponível aqui",
                                                 )
-                                                .size(11.0)
+                                                .size(12.0)
                                                 .color(MUTED),
                                             )
                                             .wrap(),
@@ -669,7 +670,7 @@ impl BlackHoleApp {
                                                     let row_w = (inner_w - 10.0).max(120.0);
                                                     let (row_rect, row_resp) =
                                                         ui.allocate_exact_size(
-                                                            Vec2::new(row_w, 38.0),
+                                                            Vec2::new(row_w, 40.0),
                                                             Sense::click(),
                                                         );
                                                     let row_resp = row_resp
@@ -686,7 +687,7 @@ impl BlackHoleApp {
                                                     } else if row_resp.hovered() {
                                                         RAISED.gamma_multiply(0.75)
                                                     } else {
-                                                        Color32::from_rgb(21, 32, 44)
+                                                        SURFACE
                                                     };
                                                     let row_stroke = if checked {
                                                         Stroke::new(
@@ -714,11 +715,11 @@ impl BlackHoleApp {
                                                     );
                                                     ui.painter().rect(
                                                         cb_rect,
-                                                        3.0,
+                                                        4.0,
                                                         if checked {
                                                             preview_accent
                                                         } else {
-                                                            Color32::from_rgb(16, 24, 34)
+                                                            EDITOR
                                                         },
                                                         Stroke::new(
                                                             1.0,
@@ -780,7 +781,7 @@ impl BlackHoleApp {
                                                     let name_galley =
                                                         ui.fonts_mut(|f| f.layout_job(name_job));
                                                     ui.painter().galley(
-                                                        egui::pos2(text_x, row_rect.top() + 5.0),
+                                                        egui::pos2(text_x, row_rect.top() + 4.0),
                                                         name_galley,
                                                         TEXT,
                                                     );
@@ -791,7 +792,7 @@ impl BlackHoleApp {
                                                                 proj_path,
                                                             ),
                                                             egui::TextFormat {
-                                                                font_id: FontId::proportional(10.0),
+                                                                font_id: FontId::proportional(12.0),
                                                                 color: MUTED,
                                                                 ..Default::default()
                                                             },
@@ -826,9 +827,9 @@ impl BlackHoleApp {
                     ui.add(egui::Label::new(RichText::new(error).size(12.0).color(ERROR)).wrap());
                 }
 
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.separator();
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let cancel_btn = egui::Button::new(RichText::new("Cancelar").color(SECONDARY))
                         .fill(RAISED)
@@ -889,7 +890,7 @@ impl BlackHoleApp {
             );
             ui.add_space(6.);
             ui.label(
-                "Existem alterações não salvas antes da execução. Escolha como deseja prosseguir:",
+                "Existem alterações não salvas antes da execução. Escolha como deseja prosseguir",
             );
             ui.add_space(16.);
             ui.horizontal_wrapped(|ui| {
@@ -927,7 +928,7 @@ impl BlackHoleApp {
                     action = 3;
                 }
             });
-            ui.add_space(10.);
+            ui.add_space(12.);
             let settings_key = self
                 .ui
                 .preferences
@@ -937,10 +938,10 @@ impl BlackHoleApp {
             label(
                 ui,
                 format!(
-                    "Dica: você pode ativar 'Salvar arquivos do projeto antes de executar' em Configurações ({settings_key})."
+                    "Dica: você pode ativar 'Salvar arquivos do projeto antes de executar' em Configurações ({settings_key})"
                 ),
                 SECONDARY,
-                11.,
+                12.,
             );
         });
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -1004,9 +1005,9 @@ impl BlackHoleApp {
             ui.heading("Salvar suas alterações?");
             ui.add_space(8.);
             ui.label(RichText::new(names).color(ACCENT));
-            ui.add_space(5.);
-            ui.label("Você tem alterações não salvas. Escolha como continuar.");
-            ui.add_space(18.);
+            ui.add_space(4.);
+            ui.label("Você tem alterações não salvas. Escolha como continuar");
+            ui.add_space(16.);
             ui.horizontal(|ui| {
                 if ui.button("Cancelar").clicked() {
                     action = 1;
@@ -1078,7 +1079,7 @@ impl BlackHoleApp {
                 ui.label(RichText::new(message).color(ERROR));
                 if has_editable_doc {
                     ui.add_space(8.);
-                    ui.label("Seu texto continua preservado no editor.");
+                    ui.label("Seu texto continua preservado no editor");
                 }
                 ui.add_space(12.);
                 if ui.button("Entendi").clicked() {

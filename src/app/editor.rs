@@ -12,11 +12,13 @@ use crate::{
     documents::{Document, DocumentKind, format_project_display_path, same_file_path},
     icons::{self, Icon},
     theme::{
-        ACCENT, BORDER, EDITOR, GLASS_POPUP_FILL, MUTED, RAISED, SECONDARY, SURFACE, TEXT, label,
+        ACCENT, BORDER, CANVAS, EDITOR, GLASS_POPUP_FILL, MUTED, RAISED, SECONDARY, SURFACE, TEXT,
+        label,
     },
 };
 use eframe::egui::{
-    self, Align, Color32, FontId, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Vec2,
+    self, Align, Color32, CornerRadius, FontId, Key, Layout, Pos2, Rect, RichText, Sense, Stroke,
+    TextEdit, Vec2,
 };
 use std::path::PathBuf;
 
@@ -298,17 +300,12 @@ impl BlackHoleApp {
                         self.editor_pane_ui(ui, pr.pane_id, pr.rect, editor_pane_count);
                     } else {
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(20, 30, 41))
-                            .inner_margin(egui::Margin {
-                                left: 8,
-                                right: 8,
-                                top: 6,
-                                bottom: 8,
-                            })
+                            .fill(SURFACE)
+                            .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.set_min_size(Vec2::new(
                                     (pr.rect.width() - 16.0).max(0.0),
-                                    (pr.rect.height() - 14.0).max(0.0),
+                                    (pr.rect.height() - 16.0).max(0.0),
                                 ));
                                 self.console_ui(ui);
                             });
@@ -333,8 +330,7 @@ impl BlackHoleApp {
                 })
                 .on_hover_text("Arrastar para redimensionar · Duplo clique para 50/50");
 
-            ui.painter()
-                .rect_filled(sp.rect, 0.0, Color32::from_rgb(13, 19, 27));
+            ui.painter().rect_filled(sp.rect, 0.0, CANVAS);
             let line_color = if resp.dragged() {
                 ACCENT
             } else if resp.hovered() {
@@ -499,30 +495,30 @@ impl BlackHoleApp {
                     TEXT,
                 )
             });
-            let pad_x = 10.0;
-            let pad_y = 6.0;
-            let icon_w = 14.0;
-            let gap = 6.0;
+            let pad_x = 12.0;
+            let pad_y = 8.0;
+            let icon_w = 16.0;
+            let gap = 8.0;
             let ghost_size = Vec2::new(
                 pad_x * 2.0 + icon_w + gap + ghost_galley.size().x,
                 ghost_galley.size().y.max(icon_w) + pad_y * 2.0,
             );
-            let ghost_pos = pos + Vec2::new(12.0, 14.0);
+            let ghost_pos = pos + Vec2::new(12.0, 12.0);
             let ghost_rect = Rect::from_min_size(ghost_pos, ghost_size);
             fg.add(
                 egui::epaint::Shadow {
-                    offset: [0, 6],
+                    offset: [0, 8],
                     blur: 16,
                     spread: 0,
                     color: Color32::from_black_alpha(135),
                 }
-                .as_shape(ghost_rect, 6),
+                .as_shape(ghost_rect, 8),
             );
             fg.rect(
                 ghost_rect,
-                6.0,
+                8.0,
                 GLASS_POPUP_FILL,
-                Stroke::new(1.0, Color32::from_rgb(56, 78, 96)),
+                Stroke::new(1.0, BORDER),
                 egui::StrokeKind::Inside,
             );
             let ghost_icon_rect = Rect::from_center_size(
@@ -633,12 +629,10 @@ impl BlackHoleApp {
         let is_focused = pane_id == self.editor.layout.focused_editor;
         let compact = pane_rect.width() < 360.0;
         let bar_height = pane_tab_bar_height(pane_rect);
-        let slant = if compact { 7.0 } else { 10.0 };
         let bar_rect =
             Rect::from_min_size(ui.cursor().min, Vec2::new(pane_rect.width(), bar_height));
 
-        ui.painter()
-            .rect_filled(bar_rect, 0.0, Color32::from_rgb(19, 28, 38));
+        ui.painter().rect_filled(bar_rect, 0.0, CANVAS);
         let top_border = if editor_pane_count > 1 && is_focused {
             Stroke::new(2.0, ACCENT.gamma_multiply(0.85))
         } else {
@@ -688,8 +682,7 @@ impl BlackHoleApp {
                                 ui.set_min_height(bar_height);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
-                                    let tab_count = pane_tabs.len();
-                                    for (idx, &id) in pane_tabs.iter().enumerate() {
+                                    for &id in &pane_tabs {
                                         let Some(d) =
                                             self.editor.documents.iter().find(|d| d.id == id)
                                         else {
@@ -731,21 +724,17 @@ impl BlackHoleApp {
                                                 },
                                             )
                                         });
-                                        let left_pad = if compact {
-                                            8.0
-                                        } else if idx == 0 {
-                                            10.0
-                                        } else {
-                                            14.0
-                                        };
-                                        let min_tab_w = if compact { 82.0 } else { 110.0 };
-                                        let tab_w = (left_pad
-                                            + 14.0
-                                            + 6.0
+                                        let pad_x = if compact { 8.0 } else { 12.0 };
+                                        let icon_size = 16.0;
+                                        let gap = 8.0;
+                                        let min_tab_w = if compact { 96.0 } else { 120.0 };
+                                        let tab_w = (pad_x
+                                            + icon_size
+                                            + gap
                                             + galley.size().x
-                                            + 8.0
+                                            + gap
                                             + 16.0
-                                            + 14.0)
+                                            + pad_x)
                                             .max(min_tab_w);
                                         let (rect, resp) = ui.allocate_exact_size(
                                             Vec2::new(tab_w, bar_height),
@@ -755,78 +744,62 @@ impl BlackHoleApp {
                                             resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                                         let hovered = resp.hovered();
 
-                                        let left_top_x = if idx == 0 {
-                                            rect.left()
-                                        } else {
-                                            rect.left() + slant * 0.5
-                                        };
-                                        let left_bot_x = if idx == 0 {
-                                            rect.left()
-                                        } else {
-                                            rect.left() - slant * 0.5
-                                        };
-                                        let right_top_x = rect.right() + slant * 0.5;
-                                        let right_bot_x = rect.right() - slant * 0.5;
-
-                                        let poly = vec![
-                                            egui::pos2(left_top_x, rect.top() + 1.0),
-                                            egui::pos2(right_top_x, rect.top() + 1.0),
-                                            egui::pos2(right_bot_x, rect.bottom() - 1.0),
-                                            egui::pos2(left_bot_x, rect.bottom() - 1.0),
-                                        ];
+                                        let tab_rect = Rect::from_min_max(
+                                            Pos2::new(rect.left(), rect.top() + 1.0),
+                                            Pos2::new(rect.right(), rect.bottom()),
+                                        );
                                         let fill = if active {
                                             EDITOR
                                         } else if hovered {
-                                            Color32::from_rgb(28, 41, 54)
+                                            SURFACE
                                         } else {
-                                            Color32::from_rgb(19, 28, 38)
+                                            CANVAS
                                         };
-                                        ui.painter().add(egui::Shape::convex_polygon(
-                                            poly,
+                                        ui.painter().rect_filled(
+                                            tab_rect,
+                                            CornerRadius {
+                                                nw: 4,
+                                                ne: 4,
+                                                sw: 0,
+                                                se: 0,
+                                            },
                                             fill,
-                                            Stroke::NONE,
-                                        ));
+                                        );
 
                                         if active {
-                                            ui.painter().line_segment(
-                                                [
-                                                    egui::pos2(left_top_x, rect.top() + 1.0),
-                                                    egui::pos2(right_top_x, rect.top() + 1.0),
-                                                ],
-                                                Stroke::new(
-                                                    2.0,
-                                                    if is_focused {
-                                                        ACCENT
-                                                    } else {
-                                                        ACCENT.gamma_multiply(0.5)
-                                                    },
-                                                ),
+                                            let accent_color = if is_focused {
+                                                ACCENT
+                                            } else {
+                                                ACCENT.gamma_multiply(0.45)
+                                            };
+                                            let bar = Rect::from_min_max(
+                                                tab_rect.left_top(),
+                                                Pos2::new(tab_rect.right(), tab_rect.top() + 2.0),
+                                            );
+                                            ui.painter().rect_filled(
+                                                bar,
+                                                CornerRadius {
+                                                    nw: 4,
+                                                    ne: 4,
+                                                    sw: 0,
+                                                    se: 0,
+                                                },
+                                                accent_color,
                                             );
                                         }
 
-                                        if idx + 1 < tab_count || active || hovered {
-                                            ui.painter().line_segment(
-                                                [
-                                                    egui::pos2(right_top_x, rect.top() + 1.0),
-                                                    egui::pos2(right_bot_x, rect.bottom() - 1.0),
-                                                ],
-                                                Stroke::new(
-                                                    1.2,
-                                                    if active || hovered {
-                                                        ACCENT.gamma_multiply(0.55)
-                                                    } else {
-                                                        BORDER
-                                                    },
-                                                ),
-                                            );
-                                        }
+                                        ui.painter().vline(
+                                            rect.right() - 1.0,
+                                            (rect.top() + 4.0)..=(rect.bottom() - 4.0),
+                                            Stroke::new(1.0, BORDER),
+                                        );
 
                                         let icon_rect = Rect::from_center_size(
                                             egui::pos2(
-                                                rect.left() + left_pad + 7.0,
+                                                rect.left() + pad_x + icon_size * 0.5,
                                                 rect.center().y,
                                             ),
-                                            Vec2::splat(14.0),
+                                            Vec2::splat(icon_size),
                                         );
                                         icons::draw(
                                             ui.painter(),
@@ -836,7 +809,7 @@ impl BlackHoleApp {
                                         );
 
                                         let text_pos = egui::pos2(
-                                            icon_rect.right() + 6.0,
+                                            icon_rect.right() + gap,
                                             rect.center().y - galley.size().y * 0.5,
                                         );
                                         let text_color = if is_dragged_tab {
@@ -849,7 +822,7 @@ impl BlackHoleApp {
                                         ui.painter().galley(text_pos, galley, text_color);
 
                                         let close_rect = Rect::from_center_size(
-                                            egui::pos2(rect.right() - 14.0, rect.center().y),
+                                            egui::pos2(rect.right() - pad_x - 8.0, rect.center().y),
                                             Vec2::splat(16.0),
                                         );
                                         let close_key = self
@@ -949,11 +922,12 @@ impl BlackHoleApp {
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
                         icons::logo(ui, 56.);
-                        ui.add_space(12.);
-                        ui.heading("Espaço para a próxima ideia");
+                        ui.add_space(16.);
+                        ui.label(RichText::new("Nenhum arquivo aberto").size(20.).color(TEXT));
+                        ui.add_space(8.);
                         label(
                             ui,
-                            format!("Abra um arquivo com {open_key} ou explore os exemplos."),
+                            format!("Abra um arquivo com {open_key} ou selecione no Explorador"),
                             SECONDARY,
                             14.,
                         );
@@ -974,13 +948,13 @@ impl BlackHoleApp {
                         let compact_h = pane_rect.height() < 190.0;
                         if !compact_h {
                             icons::draw_inline(ui, Icon::LayoutGrid, 24.0, MUTED);
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                         }
                         label(
                             ui,
                             "Divisão vazia",
                             TEXT,
-                            if compact_h { 12.0 } else { 13.5 },
+                            if compact_h { 12.0 } else { 14.0 },
                         );
                         if !compact_h {
                             let palette_key = self
@@ -989,26 +963,27 @@ impl BlackHoleApp {
                                 .shortcuts
                                 .get(crate::settings::ShortcutAction::OpenPalette)
                                 .format_label();
+                            ui.add_space(4.0);
                             label(
                                 ui,
                                 format!("Clique no Explorador, {palette_key} ou arraste uma aba"),
                                 SECONDARY,
-                                11.5,
+                                12.0,
                             );
                         }
                         if !open_choices.is_empty() && pane_rect.height() >= 135.0 {
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.horizontal_wrapped(|ui| {
                                 for (doc_id, name) in &open_choices {
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new(name).size(11.0).color(ACCENT),
+                                                RichText::new(name).size(12.0).color(ACCENT),
                                             )
                                             .fill(RAISED)
                                             .stroke(Stroke::new(1.0, BORDER))
                                             .corner_radius(4.0)
-                                            .min_size(Vec2::new(0.0, 22.0)),
+                                            .min_size(Vec2::new(0.0, 24.0)),
                                         )
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
@@ -1019,16 +994,16 @@ impl BlackHoleApp {
                             });
                         }
                         if editor_pane_count > 1 && pane_rect.height() >= 105.0 {
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Fechar divisão").size(11.0).color(SECONDARY),
+                                        RichText::new("Fechar divisão").size(12.0).color(SECONDARY),
                                     )
                                     .fill(SURFACE)
                                     .stroke(Stroke::new(1.0, BORDER))
-                                    .corner_radius(4.0)
-                                    .min_size(Vec2::new(0.0, 22.0)),
+                                    .corner_radius(8.0)
+                                    .min_size(Vec2::new(0.0, 24.0)),
                                 )
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
@@ -1192,7 +1167,7 @@ impl BlackHoleApp {
         let line_count = self.editor.documents[index].text.split('\n').count();
         let narrow_pane = pane_rect.width() < 360.0;
         let gutter_w = if narrow_pane { 36.0 } else { 56.0 };
-        let gutter_gap = if narrow_pane { 6.0 } else { 12.0 };
+        let gutter_gap = if narrow_pane { 8.0 } else { 12.0 };
 
         let mut current_line = self
             .editor
@@ -1209,7 +1184,7 @@ impl BlackHoleApp {
             .id_salt(("editor-scroll", pane_id, doc_id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(6.);
+                ui.add_space(8.);
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
                     let font = FontId::monospace(font_size);
@@ -1306,9 +1281,9 @@ impl BlackHoleApp {
 
                     let gutter_bottom = gutter.bottom().max(output.response.rect.bottom());
                     ui.painter().vline(
-                        gutter.right() - 3.,
+                        gutter.right() - 4.,
                         gutter.top()..=gutter_bottom,
-                        Stroke::new(1., Color32::from_rgb(28, 40, 52)),
+                        Stroke::new(1., BORDER),
                     );
                     let mut logical_line = 1usize;
                     let mut is_start_of_logical_line = true;
@@ -1371,9 +1346,9 @@ fn char_offset_for_line_col(text: &str, target_line: usize, target_col: usize) -
 
 pub(super) fn pane_tab_bar_height(pane_rect: Rect) -> f32 {
     if pane_rect.width() < 360.0 {
-        30.0
+        32.0
     } else {
-        34.0
+        36.0
     }
 }
 

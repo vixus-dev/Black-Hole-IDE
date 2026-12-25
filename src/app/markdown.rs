@@ -1,7 +1,9 @@
 use super::media::{MediaViewerState, open_url_safely};
 use crate::{
     icons::{self, Icon},
-    theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING},
+    theme::{
+        ACCENT, BORDER, CANVAS, EDITOR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING,
+    },
 };
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
 use std::path::Path;
@@ -82,44 +84,40 @@ pub(super) fn markdown_toolbar_ui(ui: &mut egui::Ui, mode: &mut MarkdownViewMode
     let lines = text.split('\n').count();
 
     egui::Frame::new()
-        .fill(Color32::from_rgb(18, 26, 36))
-        .stroke(Stroke::new(1.0, BORDER.gamma_multiply(0.7)))
-        .inner_margin(egui::Margin::symmetric(10, 4))
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0, BORDER))
+        .inner_margin(egui::Margin::symmetric(12, 4))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                icons::draw_inline(ui, Icon::FileMarkdown, 14.0, ACCENT);
-                ui.add_space(2.0);
+                icons::draw_inline(ui, Icon::FileMarkdown, 16.0, ACCENT);
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new("Markdown")
-                        .size(11.5)
+                        .size(12.0)
                         .strong()
                         .color(SECONDARY),
                 );
                 ui.add_space(8.0);
                 for (candidate, label) in MarkdownViewMode::ALL {
                     let active = *mode == candidate;
-                    let btn = egui::Button::new(RichText::new(label).size(11.5).color(if active {
+                    let btn = egui::Button::new(RichText::new(label).size(12.0).color(if active {
                         ACCENT
                     } else {
                         SECONDARY
                     }))
-                    .fill(if active {
-                        Color32::from_rgb(31, 61, 76)
-                    } else {
-                        SURFACE
-                    })
+                    .fill(if active { RAISED } else { SURFACE })
                     .stroke(Stroke::new(
                         1.0,
                         if active {
-                            ACCENT.gamma_multiply(0.8)
+                            ACCENT.gamma_multiply(0.6)
                         } else {
-                            BORDER.gamma_multiply(0.75)
+                            BORDER
                         },
                     ))
                     .corner_radius(4.0)
-                    .min_size(Vec2::new(0.0, 21.0));
+                    .min_size(Vec2::new(0.0, 24.0));
                     if ui
                         .add(btn)
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -131,7 +129,7 @@ pub(super) fn markdown_toolbar_ui(ui: &mut egui::Ui, mode: &mut MarkdownViewMode
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{words} palavras · {lines} linhas"))
-                            .size(10.5)
+                            .size(12.0)
                             .color(MUTED),
                     );
                 });
@@ -157,7 +155,7 @@ pub(super) fn render_markdown_preview(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let avail_w = ui.available_width();
-            let pad_x = if avail_w < 460.0 { 16.0 } else { 28.0 };
+            let pad_x = if avail_w < 460.0 { 16.0 } else { 32.0 };
             let max_content_w = (avail_w - pad_x * 2.0).clamp(160.0, 920.0);
 
             egui::Frame::new()
@@ -165,17 +163,16 @@ pub(super) fn render_markdown_preview(
                 .inner_margin(egui::Margin {
                     left: pad_x as i8,
                     right: pad_x as i8,
-                    top: 18,
-                    bottom: 28,
+                    top: 20,
+                    bottom: 32,
                 })
                 .show(ui, |ui| {
                     ui.set_max_width(max_content_w);
                     ui.set_min_width(max_content_w.min(avail_w - pad_x * 2.0).max(100.0));
                     if blocks.is_empty() {
                         ui.label(
-                            RichText::new("Documento Markdown vazio.")
-                                .italics()
-                                .size(13.5 * scale)
+                            RichText::new("Documento Markdown vazio")
+                                .size(14.0 * scale)
                                 .color(MUTED),
                         );
                         return;
@@ -211,15 +208,10 @@ fn render_block(
     match block {
         MdBlock::Heading { level, content } => {
             let (size, color, space_top, divider) = match level {
-                1 => (24.0 * scale, TEXT, 10.0, Some(ACCENT.gamma_multiply(0.45))),
-                2 => (
-                    19.5 * scale,
-                    Color32::from_rgb(198, 238, 245),
-                    12.0,
-                    Some(BORDER),
-                ),
+                1 => (24.0 * scale, TEXT, 12.0, Some(ACCENT.gamma_multiply(0.45))),
+                2 => (20.0 * scale, TEXT, 12.0, Some(BORDER)),
                 3 => (16.5 * scale, TEXT, 8.0, None),
-                4 => (14.5 * scale, SECONDARY, 6.0, None),
+                4 => (14.5 * scale, SECONDARY, 8.0, None),
                 5 => (13.0 * scale, SECONDARY, 4.0, None),
                 _ => (12.0 * scale, MUTED, 4.0, None),
             };
@@ -255,22 +247,22 @@ fn render_block(
             };
             let theme = egui_extras::syntax_highlighting::CodeTheme::dark(font_size.max(12.0));
             egui::Frame::new()
-                .fill(Color32::from_rgb(12, 18, 26))
+                .fill(CANVAS)
                 .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(6.0)
-                .inner_margin(egui::Margin::same(10))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
-                    ui.set_min_width((max_width - 22.0).max(80.0));
+                    ui.set_min_width((max_width - 24.0).max(80.0));
                     if !language.is_empty() {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(language.to_uppercase())
+                                RichText::new(language.as_str())
                                     .monospace()
-                                    .size(10.0)
-                                    .color(ACCENT),
+                                    .size(12.0)
+                                    .color(SECONDARY),
                             );
                         });
-                        ui.add_space(2.0);
+                        ui.add_space(4.0);
                     }
                     let mut job = egui_extras::syntax_highlighting::highlight(
                         ui.ctx(),
@@ -294,17 +286,17 @@ fn render_block(
         }
         MdBlock::Quote(inner) => {
             let frame_resp = egui::Frame::new()
-                .fill(Color32::from_rgb(20, 31, 43))
+                .fill(SURFACE)
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin {
-                    left: 14,
+                    left: 16,
                     right: 12,
                     top: 8,
                     bottom: 8,
                 })
                 .show(ui, |ui| {
                     ui.set_min_width((max_width - 28.0).max(80.0));
-                    ui.spacing_mut().item_spacing.y = 5.0 * scale;
+                    ui.spacing_mut().item_spacing.y = 4.0 * scale;
                     for (sub_idx, sub) in inner.iter().enumerate() {
                         render_block(
                             ui,
@@ -320,7 +312,7 @@ fn render_block(
                 });
             let r = frame_resp.response.rect;
             ui.painter().rect_filled(
-                egui::Rect::from_min_max(r.left_top(), egui::pos2(r.left() + 3.0, r.bottom())),
+                egui::Rect::from_min_max(r.left_top(), egui::pos2(r.left() + 4.0, r.bottom())),
                 2.0,
                 ACCENT.gamma_multiply(0.85),
             );
@@ -349,15 +341,15 @@ fn render_block(
                     }
                     ListMarker::Task(done) => {
                         let (cb_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(15.0 * scale), Sense::hover());
+                            ui.allocate_exact_size(Vec2::splat(16.0 * scale), Sense::hover());
                         let shifted = cb_rect.translate(Vec2::new(0.0, 2.0));
                         ui.painter().rect(
                             shifted,
-                            3.0,
+                            4.0,
                             if *done {
                                 SUCCESS.gamma_multiply(0.22)
                             } else {
-                                Color32::from_rgb(16, 24, 34)
+                                CANVAS
                             },
                             Stroke::new(1.0, if *done { SUCCESS } else { SECONDARY }),
                             egui::StrokeKind::Inside,
@@ -389,17 +381,17 @@ fn render_block(
             rows,
         } => {
             egui::Frame::new()
-                .fill(Color32::from_rgb(18, 27, 37))
+                .fill(SURFACE)
                 .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(6.0)
-                .inner_margin(egui::Margin::same(6))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     egui::ScrollArea::horizontal()
                         .id_salt(("md-table", block_idx, headers.len()))
                         .show(ui, |ui| {
                             egui::Grid::new(("md-grid", block_idx))
                                 .striped(true)
-                                .spacing(Vec2::new(14.0, 6.0))
+                                .spacing(Vec2::new(16.0, 8.0))
                                 .show(ui, |ui| {
                                     for (col, h) in headers.iter().enumerate() {
                                         let align = alignments
@@ -495,7 +487,8 @@ fn render_markdown_image(
         ui.vertical(|ui| {
             ui.image((tex.id(), display_size));
             if !alt.is_empty() {
-                ui.label(RichText::new(alt).italics().size(11.0).color(MUTED));
+                ui.add_space(4.0);
+                ui.label(RichText::new(alt).size(12.0).color(MUTED));
             }
         });
         return;
@@ -504,11 +497,11 @@ fn render_markdown_image(
     egui::Frame::new()
         .fill(RAISED.gamma_multiply(0.5))
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(5.0)
-        .inner_margin(egui::Margin::symmetric(10, 6))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                icons::draw_inline(ui, Icon::FileImage, 14.0, WARNING);
+                icons::draw_inline(ui, Icon::FileImage, 16.0, WARNING);
                 let caption = if alt.is_empty() { url } else { alt };
                 ui.label(RichText::new(caption).size(12.0).color(SECONDARY))
                     .on_hover_text(url);
@@ -599,14 +592,11 @@ fn append_span_to_job(
         },
         ..Default::default()
     };
-    if force_bold {
-        fmt.extra_letter_spacing = 0.15;
-    }
+    let _ = force_bold;
     match span {
         InlineSpan::Text(s) => job.append(s, 0.0, fmt),
         InlineSpan::Bold(s) => {
             fmt.color = TEXT;
-            fmt.extra_letter_spacing = 0.25;
             fmt.underline = Stroke::NONE;
             job.append(s, 0.0, fmt);
         }
@@ -617,7 +607,6 @@ fn append_span_to_job(
         InlineSpan::BoldItalic(s) => {
             fmt.italics = true;
             fmt.color = TEXT;
-            fmt.extra_letter_spacing = 0.2;
             job.append(s, 0.0, fmt);
         }
         InlineSpan::Strike(s) => {
@@ -627,9 +616,9 @@ fn append_span_to_job(
         }
         InlineSpan::Code(s) => {
             let code_fmt = egui::TextFormat {
-                font_id: FontId::monospace((size * 0.9).max(11.0)),
-                color: Color32::from_rgb(166, 232, 240),
-                background: Color32::from_rgb(27, 41, 54),
+                font_id: FontId::monospace((size * 0.9).max(12.0)),
+                color: ACCENT,
+                background: RAISED,
                 ..Default::default()
             };
             job.append(&format!(" {s} "), 0.0, code_fmt);

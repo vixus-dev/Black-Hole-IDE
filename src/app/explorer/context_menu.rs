@@ -7,7 +7,7 @@ use crate::{
     icons::{self, Icon},
     theme::{
         self, ACCENT, ERROR, GLASS_POPUP_HIGHLIGHT, GLASS_POPUP_HOVER, GLASS_POPUP_SEPARATOR,
-        MUTED, SECONDARY, SUCCESS, TEXT, WARNING,
+        MUTED, SECONDARY, TEXT, WARNING,
     },
 };
 use eframe::egui::{self, Color32, FontId, RichText, Sense, Stroke, Vec2};
@@ -207,7 +207,7 @@ impl BlackHoleApp {
                         let edit_resp = draw_context_menu_row(
                             ui,
                             Icon::Cluster,
-                            target_cluster_accent,
+                            SECONDARY,
                             "Editar cluster e cores…",
                             None,
                             false,
@@ -224,7 +224,7 @@ impl BlackHoleApp {
                         let new_resp = draw_context_menu_row(
                             ui,
                             Icon::Plus,
-                            ACCENT,
+                            SECONDARY,
                             "Novo",
                             None,
                             true,
@@ -283,7 +283,7 @@ impl BlackHoleApp {
                             let relocate_resp = draw_context_menu_row(
                                 ui,
                                 Icon::Folder,
-                                ACCENT,
+                                SECONDARY,
                                 "Realocar pasta…",
                                 None,
                                 false,
@@ -340,7 +340,7 @@ impl BlackHoleApp {
                             let run_resp = draw_context_menu_row(
                                 ui,
                                 Icon::Play,
-                                SUCCESS,
+                                SECONDARY,
                                 "Executar",
                                 Some("F5"),
                                 false,
@@ -360,7 +360,7 @@ impl BlackHoleApp {
                         let new_resp = draw_context_menu_row(
                             ui,
                             Icon::Plus,
-                            ACCENT,
+                            SECONDARY,
                             "Novo",
                             None,
                             true,
@@ -378,7 +378,7 @@ impl BlackHoleApp {
                         let import_resp = draw_context_menu_row(
                             ui,
                             Icon::Import,
-                            ACCENT,
+                            SECONDARY,
                             "Importar projeto...",
                             None,
                             false,
@@ -396,7 +396,7 @@ impl BlackHoleApp {
                             let import_cluster_resp = draw_context_menu_row(
                                 ui,
                                 Icon::Cluster,
-                                SUCCESS,
+                                SECONDARY,
                                 "Importar cluster",
                                 None,
                                 true,
@@ -412,7 +412,7 @@ impl BlackHoleApp {
                         let export_resp = draw_context_menu_row(
                             ui,
                             Icon::Export,
-                            WARNING,
+                            SECONDARY,
                             "Exportar",
                             None,
                             true,
@@ -430,7 +430,7 @@ impl BlackHoleApp {
                             let move_cluster_resp = draw_context_menu_row(
                                 ui,
                                 Icon::Cluster,
-                                ACCENT,
+                                SECONDARY,
                                 "Mover para cluster",
                                 None,
                                 true,
@@ -487,7 +487,7 @@ impl BlackHoleApp {
                             let ws_resp = draw_context_menu_row(
                                 ui,
                                 Icon::Workspace,
-                                ACCENT,
+                                SECONDARY,
                                 "Gerenciar workspaces…",
                                 None,
                                 false,
@@ -505,7 +505,7 @@ impl BlackHoleApp {
                                 let ws_zip_resp = draw_context_menu_row(
                                     ui,
                                     Icon::Archive,
-                                    WARNING,
+                                    SECONDARY,
                                     "Exportar ZIP do workspace",
                                     Some(".zip"),
                                     false,
@@ -599,7 +599,7 @@ impl BlackHoleApp {
                                 let cluster_resp = draw_context_menu_row(
                                     ui,
                                     Icon::Cluster,
-                                    ACCENT,
+                                    SECONDARY,
                                     "Novo cluster",
                                     None,
                                     false,
@@ -622,7 +622,7 @@ impl BlackHoleApp {
                                 let java_resp = draw_context_menu_row(
                                     ui,
                                     Icon::FileJava,
-                                    Color32::from_rgb(237, 139, 80),
+                                    SECONDARY,
                                     "Java",
                                     None,
                                     true,
@@ -640,7 +640,7 @@ impl BlackHoleApp {
                                     Icon::Folder,
                                     SECONDARY,
                                     "Nova pasta",
-                                    Some("mock"),
+                                    None,
                                     false,
                                     true,
                                     false,
@@ -655,7 +655,7 @@ impl BlackHoleApp {
                                 let file_resp = draw_context_menu_row(
                                     ui,
                                     Icon::File,
-                                    TEXT,
+                                    SECONDARY,
                                     "Novo arquivo",
                                     None,
                                     true,
@@ -724,7 +724,7 @@ impl BlackHoleApp {
                                 if draw_context_menu_row(
                                     ui,
                                     Icon::Plus,
-                                    ACCENT,
+                                    SECONDARY,
                                     "Novo cluster com este projeto…",
                                     None,
                                     false,
@@ -760,7 +760,7 @@ impl BlackHoleApp {
                                 if draw_context_menu_row(
                                     ui,
                                     Icon::Archive,
-                                    ACCENT,
+                                    SECONDARY,
                                     "Exportar como ZIP",
                                     Some(".zip"),
                                     false,
@@ -774,7 +774,7 @@ impl BlackHoleApp {
                                 if draw_context_menu_row(
                                     ui,
                                     Icon::Archive,
-                                    WARNING,
+                                    SECONDARY,
                                     "Exportar como JAR",
                                     Some(".jar"),
                                     false,
@@ -882,13 +882,13 @@ impl BlackHoleApp {
                                     let project_items = [
                                         (
                                             Icon::Project,
-                                            ACCENT,
+                                            SECONDARY,
                                             "Projeto Java",
                                             NewItemMockKind::JavaProject,
                                         ),
                                         (
                                             Icon::Project,
-                                            WARNING,
+                                            SECONDARY,
                                             "Projeto Maven",
                                             NewItemMockKind::MavenProject,
                                         ),
@@ -902,29 +902,34 @@ impl BlackHoleApp {
                                     let java_items = [
                                         (
                                             Icon::Package,
-                                            WARNING,
+                                            SECONDARY,
                                             "Novo Pacote",
                                             NewItemMockKind::Package,
                                         ),
                                         (
                                             Icon::JavaClass,
-                                            ACCENT,
+                                            SECONDARY,
                                             "Nova Classe",
                                             NewItemMockKind::Class,
                                         ),
                                         (
                                             Icon::JavaInterface,
-                                            SUCCESS,
+                                            SECONDARY,
                                             "Nova Interface",
                                             NewItemMockKind::Interface,
                                         ),
                                         (
                                             Icon::JavaRecord,
-                                            WARNING,
+                                            SECONDARY,
                                             "Novo Record",
                                             NewItemMockKind::Record,
                                         ),
-                                        (Icon::JavaEnum, ERROR, "Novo Enum", NewItemMockKind::Enum),
+                                        (
+                                            Icon::JavaEnum,
+                                            SECONDARY,
+                                            "Novo Enum",
+                                            NewItemMockKind::Enum,
+                                        ),
                                     ];
                                     for (icon, color, label_txt, kind) in java_items {
                                         if draw_mock_row(ui, icon, color, label_txt) {
@@ -938,7 +943,7 @@ impl BlackHoleApp {
                                         (Icon::File, ".dockerignore"),
                                         (Icon::Code, "SQL (.sql)"),
                                     ] {
-                                        if draw_mock_row(ui, icon, TEXT, label_txt) {
+                                        if draw_mock_row(ui, icon, SECONDARY, label_txt) {
                                             chosen_action = Some(MenuAction::NewMock(
                                                 NewItemMockKind::FileOfType(label_txt),
                                             ));
@@ -949,13 +954,14 @@ impl BlackHoleApp {
                                         (Icon::File, "Texto (.txt)"),
                                         (Icon::FileMarkdown, "Markdown (.md)"),
                                     ] {
-                                        if draw_mock_row(ui, icon, TEXT, label_txt) {
+                                        if draw_mock_row(ui, icon, SECONDARY, label_txt) {
                                             chosen_action = Some(MenuAction::NewMock(
                                                 NewItemMockKind::FileOfType(label_txt),
                                             ));
                                         }
                                     }
-                                    if draw_mock_row(ui, Icon::File, TEXT, "Outra extensão...") {
+                                    if draw_mock_row(ui, Icon::File, SECONDARY, "Outra extensão...")
+                                    {
                                         chosen_action = Some(MenuAction::NewMock(
                                             NewItemMockKind::FileWithExtension,
                                         ));

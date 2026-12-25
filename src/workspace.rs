@@ -62,37 +62,37 @@ pub struct ClusterColorPreset {
 pub const CLUSTER_COLOR_PRESETS: &[ClusterColorPreset] = &[
     ClusterColorPreset {
         id: "nebula-cyan",
-        name: "Nebula Cyan",
+        name: "Ciano",
         bg_color: [20, 46, 58, 220],
         accent_color: [79, 209, 232, 255],
     },
     ClusterColorPreset {
         id: "cosmic-violet",
-        name: "Cosmic Violet",
+        name: "Violeta",
         bg_color: [38, 28, 64, 220],
         accent_color: [167, 139, 250, 255],
     },
     ClusterColorPreset {
         id: "solar-amber",
-        name: "Solar Amber",
+        name: "Âmbar",
         bg_color: [56, 42, 22, 220],
         accent_color: [245, 178, 72, 255],
     },
     ClusterColorPreset {
         id: "emerald-pulse",
-        name: "Emerald Pulse",
+        name: "Verde",
         bg_color: [20, 50, 42, 220],
         accent_color: [74, 222, 168, 255],
     },
     ClusterColorPreset {
         id: "crimson-nova",
-        name: "Crimson Nova",
+        name: "Carmim",
         bg_color: [58, 26, 36, 220],
         accent_color: [248, 113, 133, 255],
     },
     ClusterColorPreset {
         id: "rose-quartz",
-        name: "Rose Quartz",
+        name: "Rosa",
         bg_color: [54, 28, 52, 220],
         accent_color: [240, 132, 208, 255],
     },

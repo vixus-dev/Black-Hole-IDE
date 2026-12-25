@@ -4,8 +4,7 @@ use crate::{
     theme::{ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SURFACE, TEXT},
 };
 use eframe::egui::{
-    self, Align, Color32, Layout, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions,
-    Vec2,
+    self, Align, Layout, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -143,20 +142,20 @@ impl MediaViewerState {
 
         // Top toolbar
         egui::Frame::new()
-            .fill(Color32::from_rgb(18, 26, 36))
-            .stroke(Stroke::new(1.0, BORDER.gamma_multiply(0.75)))
-            .inner_margin(egui::Margin::symmetric(10, 5))
+            .fill(SURFACE)
+            .stroke(Stroke::new(1.0, BORDER))
+            .inner_margin(egui::Margin::symmetric(12, 4))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    icons::draw_inline(ui, Icon::FileImage, 14.0, Color32::from_rgb(138, 212, 184));
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    icons::draw_inline(ui, Icon::FileImage, 16.0, SECONDARY);
                     ui.label(
                         RichText::new(format!(
                             "{format} · {w}×{h} px · {}",
                             format_file_size(file_size)
                         ))
-                        .size(11.5)
+                        .size(12.0)
                         .color(SECONDARY),
                     );
                     ui.separator();
@@ -169,7 +168,7 @@ impl MediaViewerState {
                         let cur = prefs.zoom.unwrap_or(1.0);
                         prefs.zoom = Some((cur / 1.25).clamp(0.1, 16.0));
                     }
-                    ui.label(RichText::new(zoom_label).monospace().size(11.0).color(TEXT));
+                    ui.label(RichText::new(zoom_label).monospace().size(12.0).color(TEXT));
                     if toolbar_btn(ui, "+", false, "Aumentar zoom").clicked() {
                         let cur = prefs.zoom.unwrap_or(1.0);
                         prefs.zoom = Some((cur * 1.25).clamp(0.1, 16.0));
@@ -238,14 +237,14 @@ impl MediaViewerState {
 
         // Subtle relative path strip
         egui::Frame::new()
-            .fill(Color32::from_rgb(15, 22, 30))
-            .inner_margin(egui::Margin::symmetric(10, 3))
+            .fill(CANVAS)
+            .inner_margin(egui::Margin::symmetric(12, 4))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(
                     RichText::new(display_path)
                         .monospace()
-                        .size(10.5)
+                        .size(12.0)
                         .color(MUTED),
                 );
             });
@@ -262,7 +261,7 @@ impl MediaViewerState {
                     icons::draw_inline(ui, Icon::StatusError, 28.0, ERROR);
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Não foi possível decodificar a imagem.")
+                        RichText::new("Não foi possível decodificar a imagem")
                             .size(14.0)
                             .strong()
                             .color(TEXT),
@@ -308,7 +307,7 @@ impl MediaViewerState {
                     }
                     ui.painter().rect_stroke(
                         img_rect.expand(1.0),
-                        2.0,
+                        0.0,
                         Stroke::new(1.0, BORDER),
                         egui::StrokeKind::Outside,
                     );
@@ -341,8 +340,8 @@ impl MediaViewerState {
             egui::Frame::new()
                 .fill(SURFACE)
                 .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::symmetric(28, 24))
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::symmetric(24, 24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         let icon = match extension.to_ascii_lowercase().as_str() {
@@ -350,7 +349,7 @@ impl MediaViewerState {
                             _ => Icon::File,
                         };
                         icons::draw_inline(ui, icon, 36.0, ACCENT);
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
                         ui.label(
                             RichText::new(format!("Arquivo {extension}"))
                                 .size(16.0)
@@ -361,16 +360,16 @@ impl MediaViewerState {
                         ui.label(
                             RichText::new(display_path)
                                 .monospace()
-                                .size(11.5)
+                                .size(12.0)
                                 .color(SECONDARY),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.label(
                             RichText::new(format!("Tamanho: {}", format_file_size(file_size)))
                                 .size(12.0)
                                 .color(MUTED),
                         );
-                        ui.add_space(14.0);
+                        ui.add_space(16.0);
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
@@ -378,7 +377,8 @@ impl MediaViewerState {
                                         RichText::new("Abrir no sistema").strong().color(CANVAS),
                                     )
                                     .fill(ACCENT)
-                                    .corner_radius(6.0),
+                                    .corner_radius(8.0)
+                                    .min_size(Vec2::new(0.0, 32.0)),
                                 )
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
@@ -392,7 +392,8 @@ impl MediaViewerState {
                                     )
                                     .fill(RAISED)
                                     .stroke(Stroke::new(1.0, BORDER))
-                                    .corner_radius(6.0),
+                                    .corner_radius(8.0)
+                                    .min_size(Vec2::new(0.0, 32.0)),
                                 )
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
@@ -415,35 +416,31 @@ impl MediaViewerState {
 
 fn toolbar_btn(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(label).size(11.0).color(if active {
+        egui::Button::new(RichText::new(label).size(12.0).color(if active {
             ACCENT
         } else {
             SECONDARY
         }))
-        .fill(if active {
-            Color32::from_rgb(31, 61, 76)
-        } else {
-            SURFACE
-        })
+        .fill(if active { RAISED } else { SURFACE })
         .stroke(Stroke::new(
             1.0,
             if active {
-                ACCENT.gamma_multiply(0.8)
+                ACCENT.gamma_multiply(0.6)
             } else {
-                BORDER.gamma_multiply(0.75)
+                BORDER
             },
         ))
         .corner_radius(4.0)
-        .min_size(Vec2::new(0.0, 21.0)),
+        .min_size(Vec2::new(0.0, 24.0)),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
     .on_hover_text(tooltip)
 }
 
 fn draw_checkerboard(painter: &egui::Painter, rect: Rect) {
-    let cell = 10.0_f32;
-    let light = Color32::from_rgb(48, 60, 72);
-    let dark = Color32::from_rgb(31, 41, 51);
+    let cell = 8.0_f32;
+    let light = RAISED;
+    let dark = SURFACE;
     painter.rect_filled(rect, 0.0, dark);
     let cols = (rect.width() / cell).ceil() as i32;
     let rows = (rect.height() / cell).ceil() as i32;

@@ -3,8 +3,8 @@ pub(super) const MAIN: &str = r#"package dev.blackhole.orbit;
 import java.util.Scanner;
 
 /**
- * Um pequeno começo. Um universo de possibilidades.
- * Arquivo de exemplo — salve uma cópia para trabalhar.
+ * Black Hole IDE — exemplo Java
+ * Arquivo de exemplo em memória. Salve uma cópia para editar em disco.
  */
 public class Main {
 
@@ -43,7 +43,7 @@ pub(super) const GREETER: &str = r#"package dev.blackhole.orbit;
 public record Greeter(String workspace) {
 
     public String welcome() {
-        return "Sua próxima ideia começa em " + workspace + ".";
+        return "Workspace: " + workspace;
     }
 }
 "#;

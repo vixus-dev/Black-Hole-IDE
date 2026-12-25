@@ -3505,7 +3505,7 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
         out.textures_delta.clear();
         let texts = collect_texts(&out.shapes);
         assert!(
-            texts.iter().any(|t| t.contains("NOVA VERSÃO")),
+            texts.iter().any(|t| t.contains("Nova versão")),
             "banner verde de nova versão deve aparecer na aba {tab:?}: {texts:?}"
         );
         assert!(
@@ -3548,7 +3548,7 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     assert!(
         !after_texts
             .iter()
-            .any(|t| t.contains("NOVA VERSÃO") || t.contains("VERSÃO ATUAL")),
+            .any(|t| t.contains("Nova versão") || t.contains("VERSÃO ATUAL")),
         "banner de changelog deve sumir após abrir o changelog: {after_texts:?}"
     );
     assert!(
@@ -3672,7 +3672,7 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
     assert!(
         collect_texts(&first.shapes)
             .iter()
-            .any(|t| t.contains("NOVA VERSÃO"))
+            .any(|t| t.contains("Nova versão"))
     );
     let initial_size = ctx
         .memory(|m| m.area_rect(egui::Id::unique("settings-window")))
@@ -3705,7 +3705,7 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
     assert!(
         !dismissed_texts
             .iter()
-            .any(|t| t.contains("NOVA VERSÃO") || t.contains("Ver changelog")),
+            .any(|t| t.contains("Nova versão") || t.contains("Ver changelog")),
         "aviso dispensado pelo X deve sumir da janela: {dismissed_texts:?}"
     );
     assert!(
@@ -3728,8 +3728,8 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
     collapsed_out.textures_delta.clear();
     let collapsed_texts = collect_texts(&collapsed_out.shapes);
     assert!(
-        !collapsed_texts.iter().any(|t| t == "CATEGORIAS"),
-        "com categorias retraídas, título 'CATEGORIAS' deve ocultar-se: {collapsed_texts:?}"
+        !collapsed_texts.iter().any(|t| t == "Categorias"),
+        "com categorias retraídas, título 'Categorias' deve ocultar-se: {collapsed_texts:?}"
     );
     assert!(collapsed_texts.iter().any(|t| t == "0.6.11"));
 
@@ -3740,7 +3740,7 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
     });
     expanded_out.textures_delta.clear();
     let expanded_texts = collect_texts(&expanded_out.shapes);
-    assert!(expanded_texts.iter().any(|t| t == "CATEGORIAS"));
+    assert!(expanded_texts.iter().any(|t| t == "Categorias"));
     assert!(expanded_texts.iter().any(|t| t == "Atalhos"));
 
     // 3. Maximizar e restaurar a janela de Configurações

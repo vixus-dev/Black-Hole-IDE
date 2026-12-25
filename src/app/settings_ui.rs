@@ -5,7 +5,7 @@ use crate::{
     changelog::{APP_VERSION, CHANGELOG_RELEASES, latest_release},
     documents::ProjectTreeFilter,
     icons::{self, Icon},
-    settings::{ShortcutAction, ShortcutBinding, THEME_CATALOG, ThemeCardSpec, UiDensity},
+    settings::{ShortcutAction, ShortcutBinding, THEME_CATALOG, ThemeCardSpec},
     theme::{
         ACCENT, BORDER, CANVAS, EDITOR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING,
         label,
@@ -434,11 +434,7 @@ impl BlackHoleApp {
                         ui.painter().rect(
                             btn_rect,
                             CornerRadius::same(5),
-                            if btn_resp.hovered() {
-                                RAISED
-                            } else {
-                                Color32::from_rgb(20, 30, 40)
-                            },
+                            if btn_resp.hovered() { RAISED } else { EDITOR },
                             Stroke::new(
                                 1.0,
                                 if btn_resp.hovered() {
@@ -469,7 +465,7 @@ impl BlackHoleApp {
                         Vec2::new(sidebar_w, 20.0),
                         Layout::left_to_right(Align::Center),
                         |ui| {
-                            label(ui, "CATEGORIAS", MUTED, 10.0);
+                            label(ui, "Categorias", MUTED, 12.0);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let (btn_rect, btn_resp) =
                                     ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
@@ -519,7 +515,7 @@ impl BlackHoleApp {
                         tab_resp = tab_resp.on_hover_text(tab.label());
                     }
                     let fill = if selected {
-                        Color32::from_rgb(28, 54, 68)
+                        ACCENT.gamma_multiply(0.18)
                     } else if tab_resp.hovered() {
                         RAISED
                     } else {
@@ -601,30 +597,35 @@ impl BlackHoleApp {
                         format!("Black Hole IDE v{APP_VERSION}")
                     };
                     let card_w = if collapsed { 36.0 } else { sidebar_w - 2.0 };
-                    let card_btn = egui::Button::new(
-                        RichText::new(card_text)
-                            .size(if collapsed { 9.5 } else { 11.0 })
-                            .color(SECONDARY),
-                    )
-                    .fill(Color32::from_rgb(20, 30, 40))
-                    .stroke(Stroke::new(
-                        1.0,
-                        if unseen_changelog {
-                            SUCCESS.gamma_multiply(0.55)
-                        } else {
-                            BORDER
-                        },
-                    ))
-                    .corner_radius(6.0)
-                    .min_size(Vec2::new(card_w, 24.0));
-                    if ui
-                        .add(card_btn)
+                    let (card_rect, card_resp) =
+                        ui.allocate_exact_size(Vec2::new(card_w, 24.0), Sense::click());
+                    let card_resp = card_resp
                         .on_hover_text(format!(
                             "Black Hole IDE v{APP_VERSION} — Abrir histórico de versões (Changelog)"
                         ))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    ui.painter().rect(
+                        card_rect,
+                        CornerRadius::same(6),
+                        if card_resp.hovered() { RAISED } else { EDITOR },
+                        Stroke::new(
+                            1.0,
+                            if unseen_changelog {
+                                SUCCESS.gamma_multiply(0.55)
+                            } else {
+                                BORDER
+                            },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        card_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        card_text,
+                        FontId::proportional(12.0),
+                        if card_resp.hovered() { TEXT } else { SECONDARY },
+                    );
+                    if card_resp.clicked() {
                         open_changelog = true;
                     }
                 });
@@ -705,7 +706,7 @@ impl BlackHoleApp {
                 ui.painter().rect(
                     content_rect,
                     CornerRadius::same(7),
-                    Color32::from_rgb(17, 25, 34),
+                    EDITOR,
                     Stroke::new(1.0, BORDER),
                     egui::StrokeKind::Inside,
                 );
@@ -754,11 +755,11 @@ impl BlackHoleApp {
                 ui.spacing_mut().interact_size.y = 26.0;
                 ui.horizontal_centered(|ui| {
                     if is_dirty {
-                        label(ui, "● Alterações não salvas", WARNING, 11.5);
+                        label(ui, "● Alterações não salvas", WARNING, 12.0);
                     } else if saved_recently {
-                        label(ui, "✓ Configurações salvas", SUCCESS, 11.5);
+                        label(ui, "✓ Configurações salvas", SUCCESS, 12.0);
                     } else {
-                        label(ui, format!("Versão {APP_VERSION}"), MUTED, 11.0);
+                        label(ui, format!("Versão {APP_VERSION}"), MUTED, 12.0);
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -798,7 +799,7 @@ impl BlackHoleApp {
                         }
 
                         let cancel_btn = egui::Button::new(
-                            RichText::new("Cancelar").size(11.5).color(SECONDARY),
+                            RichText::new("Cancelar").size(12.0).color(SECONDARY),
                         )
                         .fill(SURFACE)
                         .stroke(Stroke::new(1.0, BORDER))
@@ -990,20 +991,20 @@ impl BlackHoleApp {
         draft: &mut SettingsDraft,
         pick_jdk_folder: &mut bool,
     ) {
-        label(ui, "EXECUÇÃO JAVA (JDK 21)", MUTED, 11.0);
-        ui.add_space(6.0);
+        label(ui, "Execução Java (JDK 21)", MUTED, 12.0);
+        ui.add_space(8.0);
         ui.checkbox(
             &mut draft.auto_save_run,
             "Salvar arquivos do projeto antes de executar",
         );
         ui.label(
             RichText::new(
-                "Quando desligado (padrão), a IDE pergunta se você deseja salvar ou executar a última compilação válida.",
+                "Quando desligado (padrão), a IDE pergunta se você deseja salvar ou executar a última compilação válida",
             )
-            .size(12.0)
+            .size(13.0)
             .color(SECONDARY),
         );
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
         label(ui, "Caminho do JDK 21 (JAVA_HOME)", TEXT, 13.0);
         match self.exec.runtime.jdk_status() {
@@ -1019,14 +1020,14 @@ impl BlackHoleApp {
                         info.version,
                         info.home.display()
                     ))
-                    .size(11.5)
+                    .size(12.0)
                     .color(SUCCESS),
                 );
             }
             Err(error) => {
                 ui.label(
                     RichText::new(format!("● {error}"))
-                        .size(11.5)
+                        .size(12.0)
                         .color(WARNING),
                 );
             }
@@ -1034,12 +1035,12 @@ impl BlackHoleApp {
         ui.add_space(4.0);
         ui.add(
             TextEdit::singleline(&mut draft.jdk_path_input)
-                .hint_text("Detecção automática (C:\\Program Files\\Java\\jdk-21.0.10 / JAVA_HOME)")
+                .hint_text("Detecção automática (JAVA_HOME)")
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if ui.button("Selecionar pasta…").clicked() {
+            if ui.button("Selecionar pasta").clicked() {
                 *pick_jdk_folder = true;
             }
             if ui.button("Usar automático").clicked() {
@@ -1058,8 +1059,8 @@ impl BlackHoleApp {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.add_space(6.0);
-        label(ui, "PAINÉIS E BUSCA RÁPIDA", MUTED, 11.0);
+        ui.add_space(8.0);
+        label(ui, "Painéis e busca rápida", MUTED, 12.0);
         ui.add_space(4.0);
         ui.checkbox(&mut draft.explorer_open, "Mostrar painel do Explorador");
         ui.checkbox(&mut draft.console_open, "Mostrar painel de Console");
@@ -1075,7 +1076,7 @@ impl BlackHoleApp {
                         .color(if selected { ACCENT } else { SECONDARY }),
                 )
                 .fill(if selected {
-                    Color32::from_rgb(31, 61, 76)
+                    ACCENT.gamma_multiply(0.18)
                 } else {
                     RAISED
                 })
@@ -1093,25 +1094,9 @@ impl BlackHoleApp {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.add_space(6.0);
-        section_header_with_tag(ui, "COMPORTAMENTO DA IDE", "Preferências extras");
+        ui.add_space(8.0);
+        label(ui, "Changelog e atualizações", MUTED, 12.0);
         ui.add_space(4.0);
-        ui.checkbox(
-            &mut draft.preferences.restore_last_workspace,
-            "Restaurar último workspace automaticamente ao iniciar",
-        );
-        ui.checkbox(
-            &mut draft.preferences.confirm_before_exit,
-            "Confirmar antes de sair com alterações não salvas",
-        );
-        ui.checkbox(
-            &mut draft.preferences.auto_save_on_focus_loss,
-            "Salvar arquivos automaticamente ao alternar para outra janela",
-        );
-        ui.checkbox(
-            &mut draft.preferences.show_execution_notifications,
-            "Exibir notificações ao finalizar compilação e execução",
-        );
         ui.checkbox(
             &mut draft.preferences.auto_check_updates,
             "Destacar aviso de novas versões e changelog nas Configurações",
@@ -1120,12 +1105,12 @@ impl BlackHoleApp {
 
     fn settings_tab_shortcuts(&mut self, ui: &mut egui::Ui, draft: &mut SettingsDraft) {
         ui.horizontal(|ui| {
-            label(ui, "ATALHOS DO EDITOR E DA IDE", MUTED, 11.0);
+            label(ui, "Atalhos do editor e da IDE", MUTED, 12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Restaurar padrões").size(11.5).color(TEXT),
+                            RichText::new("Restaurar padrões").size(12.0).color(TEXT),
                         )
                         .fill(RAISED)
                         .stroke(Stroke::new(1.0, BORDER))
@@ -1142,14 +1127,14 @@ impl BlackHoleApp {
         ui.add_space(4.0);
         ui.add(
             TextEdit::singleline(&mut self.ui.shortcut_filter)
-                .hint_text("Filtrar ação ou atalho (ex: salvar, executar, F11, Ctrl+S)…")
+                .hint_text("Filtrar ação ou atalho")
                 .desired_width(f32::INFINITY),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         if let Some(recording_action) = self.ui.recording_shortcut {
             egui::Frame::new()
-                .fill(Color32::from_rgb(24, 52, 66))
+                .fill(ACCENT.gamma_multiply(0.16))
                 .stroke(Stroke::new(1.0, ACCENT))
                 .corner_radius(6)
                 .inner_margin(egui::Margin::symmetric(9, 6))
@@ -1158,7 +1143,7 @@ impl BlackHoleApp {
                         label(
                             ui,
                             format!(
-                                "Gravando atalho para '{}': pressione uma ou mais teclas (ex: F11, Ctrl+Enter, Ctrl+K+S) e solte. Esc cancela.",
+                                "Gravando atalho para '{}': pressione uma ou mais teclas (ex: F11, Ctrl+Enter, Ctrl+K+S) e solte. Esc cancela",
                                 recording_action.title()
                             ),
                             ACCENT,
@@ -1166,7 +1151,7 @@ impl BlackHoleApp {
                         );
                     });
                 });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
         }
 
         let needle = self.ui.shortcut_filter.trim().to_ascii_lowercase();
@@ -1187,7 +1172,7 @@ impl BlackHoleApp {
 
             egui::Frame::new()
                 .fill(if is_recording {
-                    Color32::from_rgb(24, 48, 60)
+                    ACCENT.gamma_multiply(0.14)
                 } else {
                     SURFACE
                 })
@@ -1205,25 +1190,25 @@ impl BlackHoleApp {
                 .inner_margin(egui::Margin::symmetric(9, 6))
                 .show(ui, |ui| {
                     let row_w = ui.available_width();
-                    let reserve_w = if is_default { 114.0 } else { 184.0 };
+                    let reserve_w = if is_default { 116.0 } else { 192.0 };
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_max_width((row_w - reserve_w).max(120.0));
                             ui.label(
                                 RichText::new(action.title())
-                                    .size(12.5)
+                                    .size(13.0)
                                     .strong()
                                     .color(TEXT),
                             );
                             ui.label(
                                 RichText::new(action.description())
-                                    .size(11.0)
+                                    .size(12.0)
                                     .color(SECONDARY),
                             );
                             if let Some(other) = conflict {
                                 ui.label(
                                     RichText::new(format!("⚠ Conflito com '{}'", other.title()))
-                                        .size(11.0)
+                                        .size(12.0)
                                         .color(WARNING),
                                 );
                             }
@@ -1238,15 +1223,11 @@ impl BlackHoleApp {
                             let key_btn = egui::Button::new(
                                 RichText::new(pill_text)
                                     .monospace()
-                                    .size(11.5)
+                                    .size(12.0)
                                     .strong()
                                     .color(if is_recording { CANVAS } else { ACCENT }),
                             )
-                            .fill(if is_recording {
-                                ACCENT
-                            } else {
-                                Color32::from_rgb(20, 34, 46)
-                            })
+                            .fill(if is_recording { ACCENT } else { EDITOR })
                             .stroke(Stroke::new(
                                 1.0,
                                 if is_recording {
@@ -1272,12 +1253,12 @@ impl BlackHoleApp {
                                 && ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("Restaurar").size(11.0).color(SECONDARY),
+                                            RichText::new("Restaurar").size(12.0).color(SECONDARY),
                                         )
                                         .fill(RAISED)
                                         .stroke(Stroke::new(1.0, BORDER))
                                         .corner_radius(5.0)
-                                        .min_size(Vec2::new(62.0, 24.0)),
+                                        .min_size(Vec2::new(68.0, 24.0)),
                                     )
                                     .on_hover_text(format!(
                                         "Voltar para {}",
@@ -1294,7 +1275,7 @@ impl BlackHoleApp {
                         });
                     });
                 });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         }
     }
 
@@ -1311,9 +1292,9 @@ impl BlackHoleApp {
                     ui.heading("Changelog — Black Hole IDE");
                     label(
                         ui,
-                        "Histórico de recursos, melhorias e correções por versão.",
+                        "Histórico de recursos, melhorias e correções por versão",
                         SECONDARY,
-                        12.0,
+                        13.0,
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1330,18 +1311,18 @@ impl BlackHoleApp {
                     }
 
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(24, 58, 52))
+                        .fill(SUCCESS.gamma_multiply(0.16))
                         .stroke(Stroke::new(1.0, SUCCESS.gamma_multiply(0.7)))
                         .corner_radius(6)
                         .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
-                            label(ui, format!("v{APP_VERSION}"), SUCCESS, 11.5);
+                            label(ui, format!("v{APP_VERSION}"), SUCCESS, 12.0);
                         });
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.separator();
-            ui.add_space(6.0);
+            ui.add_space(8.0);
 
             egui::ScrollArea::vertical()
                 .id_salt("changelog-scroll")
@@ -1358,11 +1339,7 @@ impl BlackHoleApp {
                             for (idx, release) in CHANGELOG_RELEASES.iter().enumerate() {
                                 let is_current = release.version == APP_VERSION;
                                 egui::Frame::new()
-                                    .fill(if is_current {
-                                        Color32::from_rgb(20, 32, 44)
-                                    } else {
-                                        Color32::from_rgb(17, 25, 34)
-                                    })
+                                    .fill(if is_current { SURFACE } else { EDITOR })
                                     .stroke(Stroke::new(
                                         1.0,
                                         if is_current {
@@ -1396,16 +1373,16 @@ impl BlackHoleApp {
                                                             ui,
                                                             format!("v{}", release.version),
                                                             if is_current { ACCENT } else { TEXT },
-                                                            11.5,
+                                                            12.0,
                                                         );
                                                     });
                                                 if is_current {
                                                     egui::Frame::new()
-                                                        .fill(Color32::from_rgb(24, 58, 52))
+                                                        .fill(SUCCESS.gamma_multiply(0.16))
                                                         .corner_radius(5)
                                                         .inner_margin(egui::Margin::symmetric(6, 2))
                                                         .show(ui, |ui| {
-                                                            label(ui, "ATUAL", SUCCESS, 10.0);
+                                                            label(ui, "Atual", SUCCESS, 12.0);
                                                         });
                                                 }
                                                 ui.add(
@@ -1420,7 +1397,7 @@ impl BlackHoleApp {
                                                 ui.with_layout(
                                                     Layout::right_to_left(Align::Center),
                                                     |ui| {
-                                                        label(ui, release.date, MUTED, 11.0);
+                                                        label(ui, release.date, MUTED, 12.0);
                                                     },
                                                 );
                                             });
@@ -1429,22 +1406,22 @@ impl BlackHoleApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(release.summary)
-                                                    .size(12.0)
+                                                    .size(13.0)
                                                     .color(SECONDARY),
                                             )
                                             .wrap(),
                                         );
                                         for section in release.sections {
-                                            ui.add_space(6.0);
-                                            label(ui, section.title.to_uppercase(), ACCENT, 10.5);
-                                            ui.add_space(2.0);
+                                            ui.add_space(8.0);
+                                            label(ui, section.title, ACCENT, 12.0);
+                                            ui.add_space(4.0);
                                             for item in section.items {
                                                 ui.horizontal_top(|ui| {
                                                     label(ui, "•", ACCENT, 12.0);
                                                     ui.add(
                                                         egui::Label::new(
                                                             RichText::new(*item)
-                                                                .size(12.0)
+                                                                .size(13.0)
                                                                 .color(TEXT),
                                                         )
                                                         .wrap(),
@@ -1454,7 +1431,7 @@ impl BlackHoleApp {
                                         }
                                     });
                                 if idx + 1 < CHANGELOG_RELEASES.len() {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                             }
                         },
@@ -1522,9 +1499,9 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
         .on_hover_text("Clique para abrir o Changelog completo desta versão");
 
     let fill = if banner_hovered {
-        Color32::from_rgb(24, 62, 54)
+        SUCCESS.gamma_multiply(0.20)
     } else {
-        Color32::from_rgb(18, 50, 44)
+        SUCCESS.gamma_multiply(0.13)
     };
     let stroke_color = if banner_hovered {
         SUCCESS
@@ -1540,10 +1517,10 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
         egui::StrokeKind::Inside,
     );
 
-    let badge_text = format!("NOVA VERSÃO · v{}", latest.version);
+    let badge_text = format!("Nova versão · v{}", latest.version);
     let badge_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + 10.0, rect.top() + 7.0),
-        Vec2::new(136.0, 17.0),
+        Pos2::new(rect.left() + 10.0, rect.top() + 6.0),
+        Vec2::new(148.0, 20.0),
     );
     ui.painter().rect(
         badge_rect,
@@ -1556,7 +1533,7 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
         badge_rect.center(),
         egui::Align2::CENTER_CENTER,
         badge_text,
-        FontId::proportional(10.0),
+        FontId::proportional(12.0),
         SUCCESS,
     );
 
@@ -1588,9 +1565,9 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
         close_rect,
         CornerRadius::same(4),
         if close_resp.hovered() {
-            Color32::from_rgb(38, 86, 75)
+            SUCCESS.gamma_multiply(0.26)
         } else {
-            Color32::from_rgb(20, 60, 52)
+            SUCCESS.gamma_multiply(0.16)
         },
         Stroke::new(
             1.0,
@@ -1610,13 +1587,13 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
     );
 
     let cta_rect = Rect::from_min_size(
-        Pos2::new(rect.right() - 118.0, rect.bottom() - 24.0),
-        Vec2::new(108.0, 19.0),
+        Pos2::new(rect.right() - 132.0, rect.bottom() - 26.0),
+        Vec2::new(122.0, 22.0),
     );
     ui.painter().rect(
         cta_rect,
         CornerRadius::same(5),
-        Color32::from_rgb(24, 70, 62),
+        SUCCESS.gamma_multiply(0.18),
         Stroke::new(1.0, SUCCESS.gamma_multiply(0.75)),
         egui::StrokeKind::Inside,
     );
@@ -1624,7 +1601,7 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
         cta_rect.center(),
         egui::Align2::CENTER_CENTER,
         "Ver changelog →",
-        FontId::proportional(10.5),
+        FontId::proportional(12.0),
         SUCCESS,
     );
 
@@ -1633,7 +1610,7 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
     let mut teaser_job = egui::text::LayoutJob::single_section(
         latest.banner_teaser.to_owned(),
         egui::TextFormat {
-            font_id: FontId::proportional(11.0),
+            font_id: FontId::proportional(12.0),
             color: SECONDARY,
             ..Default::default()
         },
@@ -1661,7 +1638,7 @@ fn draw_changelog_banner(ui: &mut egui::Ui, width: f32) -> ChangelogBannerAction
 }
 
 fn settings_tab_editor(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
-    label(ui, "TIPOGRAFIA E LEITURA", MUTED, 11.0);
+    label(ui, "Tipografia e leitura", MUTED, 12.0);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Tamanho do código:");
@@ -1683,143 +1660,27 @@ fn settings_tab_editor(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
                     .color(ACCENT),
             );
         });
-
-    ui.add_space(8.0);
-    ui.separator();
-    ui.add_space(6.0);
-    section_header_with_tag(
-        ui,
-        "FORMATAÇÃO E COMPORTAMENTO DO EDITOR",
-        "Preferências extras",
-    );
-    ui.add_space(4.0);
-
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Tamanho da tabulação:");
-        for size in [2_u8, 4, 8] {
-            let selected = draft.preferences.tab_size == size;
-            let btn = egui::Button::new(
-                RichText::new(format!("{size} espaços"))
-                    .size(11.5)
-                    .color(if selected { ACCENT } else { SECONDARY }),
-            )
-            .fill(if selected {
-                Color32::from_rgb(31, 61, 76)
-            } else {
-                RAISED
-            })
-            .stroke(Stroke::new(1.0, if selected { ACCENT } else { BORDER }))
-            .corner_radius(5.0);
-            if ui
-                .add(btn)
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                draft.preferences.tab_size = size;
-            }
-        }
-    });
-    ui.add_space(3.0);
-    ui.checkbox(
-        &mut draft.preferences.insert_spaces,
-        "Inserir espaços em vez de caractere Tab",
-    );
-    ui.checkbox(
-        &mut draft.preferences.word_wrap,
-        "Quebra automática de linha (Word Wrap)",
-    );
-    ui.checkbox(
-        &mut draft.preferences.show_line_numbers,
-        "Exibir números de linha na margem do editor",
-    );
-    ui.checkbox(
-        &mut draft.preferences.highlight_current_line,
-        "Destacar a linha atual do cursor",
-    );
-    ui.checkbox(
-        &mut draft.preferences.auto_close_brackets,
-        "Fechar automaticamente parênteses, chaves e aspas",
-    );
-    ui.checkbox(
-        &mut draft.preferences.trim_trailing_whitespace,
-        "Remover espaços extras no fim das linhas ao salvar",
-    );
-    ui.checkbox(
-        &mut draft.preferences.format_on_save,
-        "Formatar código Java automaticamente ao salvar",
-    );
 }
 
 fn settings_tab_themes(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
-    label(ui, "SELEÇÃO DE TEMA", MUTED, 11.0);
-    ui.add_space(3.0);
-    label(
-        ui,
-        "Atualmente a IDE conta com o tema Obsidian / Glacier. Novos temas serão liberados em futuras atualizações.",
-        SECONDARY,
-        11.5,
-    );
-    ui.add_space(6.0);
+    label(ui, "Tema", MUTED, 12.0);
+    ui.add_space(8.0);
 
-    for spec in THEME_CATALOG {
+    for spec in THEME_CATALOG.iter().filter(|spec| spec.available) {
         let is_selected = spec.id == Some(draft.preferences.theme_id);
         if draw_theme_preview_card(ui, spec, is_selected)
             && let Some(id) = spec.id
         {
             draft.preferences.theme_id = id;
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
     }
-
-    ui.add_space(4.0);
-    ui.separator();
-    ui.add_space(6.0);
-    section_header_with_tag(ui, "AJUSTES VISUAIS DA INTERFACE", "Preferências extras");
-    ui.add_space(4.0);
-    ui.checkbox(
-        &mut draft.preferences.glass_popups,
-        "Efeito translúcido (glassmorphism) em menus e pop-ups",
-    );
-    ui.checkbox(
-        &mut draft.preferences.accent_glow,
-        "Realce ciano nos botões e bordas em foco",
-    );
-    ui.add_space(3.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Densidade da interface:");
-        for density in UiDensity::ALL {
-            let selected = draft.preferences.ui_density == density;
-            let btn = egui::Button::new(
-                RichText::new(density.label())
-                    .size(11.5)
-                    .color(if selected { ACCENT } else { SECONDARY }),
-            )
-            .fill(if selected {
-                Color32::from_rgb(31, 61, 76)
-            } else {
-                RAISED
-            })
-            .stroke(Stroke::new(1.0, if selected { ACCENT } else { BORDER }))
-            .corner_radius(5.0);
-            if ui
-                .add(btn)
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                draft.preferences.ui_density = density;
-            }
-        }
-    });
 }
 
 fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bool) -> bool {
     let mut clicked = false;
     let card_frame = egui::Frame::new()
-        .fill(if selected {
-            Color32::from_rgb(22, 36, 48)
-        } else {
-            SURFACE
-        })
+        .fill(if selected { RAISED } else { SURFACE })
         .stroke(Stroke::new(
             if selected { 1.5 } else { 1.0 },
             if selected { ACCENT } else { BORDER },
@@ -1842,12 +1703,7 @@ fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bo
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(spec.name)
-                                .size(13.5)
-                                .strong()
-                                .color(if spec.available { TEXT } else { SECONDARY }),
-                        );
+                        ui.label(RichText::new(spec.name).size(13.5).strong().color(TEXT));
                         if selected {
                             egui::Frame::new()
                                 .fill(spec.accent.gamma_multiply(0.18))
@@ -1855,25 +1711,16 @@ fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bo
                                 .corner_radius(4)
                                 .inner_margin(egui::Margin::symmetric(6, 1))
                                 .show(ui, |ui| {
-                                    label(ui, "ATIVO", spec.accent, 10.0);
-                                });
-                        } else if !spec.available {
-                            egui::Frame::new()
-                                .fill(RAISED)
-                                .stroke(Stroke::new(1.0, BORDER))
-                                .corner_radius(4)
-                                .inner_margin(egui::Margin::symmetric(6, 1))
-                                .show(ui, |ui| {
-                                    label(ui, "EM BREVE", MUTED, 10.0);
+                                    label(ui, "Ativo", spec.accent, 12.0);
                                 });
                         }
                     });
-                    ui.add_space(2.0);
-                    label(ui, spec.subtitle, SECONDARY, 11.5);
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
+                    label(ui, spec.subtitle, SECONDARY, 12.0);
+                    ui.add_space(8.0);
                     // Paleta de cores do tema
                     ui.horizontal_wrapped(|ui| {
-                        label(ui, "Paleta:", MUTED, 11.0);
+                        label(ui, "Paleta:", MUTED, 12.0);
                         for color in [
                             spec.canvas,
                             spec.editor,
@@ -1884,7 +1731,7 @@ fn draw_theme_preview_card(ui: &mut egui::Ui, spec: &ThemeCardSpec, selected: bo
                             spec.error,
                         ] {
                             let (sw_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+                                ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                             ui.painter().rect(
                                 sw_rect,
                                 CornerRadius::same(4),
@@ -2041,20 +1888,6 @@ fn paint_theme_mini_preview(painter: &egui::Painter, rect: Rect, spec: &ThemeCar
     );
 }
 
-fn section_header_with_tag(ui: &mut egui::Ui, title: &str, tag: &str) {
-    ui.horizontal_wrapped(|ui| {
-        label(ui, title, MUTED, 11.0);
-        egui::Frame::new()
-            .fill(RAISED)
-            .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(6, 1))
-            .show(ui, |ui| {
-                label(ui, tag, SECONDARY, 10.0);
-            });
-    });
-}
-
 fn draw_header_icon_button(
     painter: &egui::Painter,
     rect: Rect,
@@ -2065,7 +1898,7 @@ fn draw_header_icon_button(
     let hovered = resp.hovered();
     let fill = if hovered {
         if is_close {
-            Color32::from_rgb(82, 34, 44)
+            crate::theme::ERROR.gamma_multiply(0.22)
         } else {
             RAISED
         }
@@ -2076,7 +1909,7 @@ fn draw_header_icon_button(
         Stroke::new(
             1.0,
             if is_close {
-                Color32::from_rgb(200, 92, 110)
+                crate::theme::ERROR.gamma_multiply(0.8)
             } else {
                 ACCENT.gamma_multiply(0.55)
             },
@@ -2170,7 +2003,7 @@ fn is_modifier_key(key: Key) -> bool {
 
 fn format_live_recording_label(rec: &ShortcutRecorder) -> String {
     if !rec.ctrl && !rec.shift && !rec.alt && rec.keys.is_empty() {
-        return "Pressione teclas…".to_owned();
+        return "Pressione teclas".to_owned();
     }
     if let Some(binding) = ShortcutBinding::from_keys(rec.ctrl, rec.shift, rec.alt, &rec.keys) {
         return format!("{}…", binding.format_label());

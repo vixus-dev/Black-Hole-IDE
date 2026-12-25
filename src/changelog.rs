@@ -31,7 +31,7 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
         date: "2026-12-24",
         title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",
         summary: "Configurações com comportamento de janela normal (arraste pela barra e snap no topo), opções para exibir/ocultar .class e .black-hole, atalhos com Ctrl+Enter/múltiplas teclas e ajuste visual no Changelog.",
-        banner_teaser: "Snap no topo para tela cheia, opções de .class/.black-hole e atalhos como Ctrl+Enter.",
+        banner_teaser: "Snap no topo para tela cheia, opções de .class/.black-hole e atalhos como Ctrl+Enter",
         sections: &[
             ChangelogSection {
                 title: "Novidades",
@@ -54,7 +54,7 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
         date: "2026-12-24",
         title: "Configurações ajustáveis, compactas e aviso dispensável",
         summary: "Janela de Configurações redimensionável e maximizável, espaçamento mais compacto, barra de categorias retrátil e aviso de versão dispensável.",
-        banner_teaser: "Janela ajustável e maximizável, categorias retráteis e aviso de versão com fechar.",
+        banner_teaser: "Janela ajustável e maximizável, categorias retráteis e aviso de versão com fechar",
         sections: &[
             ChangelogSection {
                 title: "Novidades",
@@ -78,7 +78,7 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
         date: "2026-12-24",
         title: "Configurações em abas, Atalhos personalizáveis e Changelog",
         summary: "Nova janela de Configurações organizada por abas, preview visual de tema, editor de atalhos e histórico integrado de versões.",
-        banner_teaser: "Configurações em abas, preview de tema, atalhos editáveis e histórico de versões.",
+        banner_teaser: "Configurações em abas, preview de tema, atalhos editáveis e histórico de versões",
         sections: &[
             ChangelogSection {
                 title: "Novidades",
@@ -104,7 +104,7 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
         date: "2026-12-24",
         title: "Identidade visual Black Hole IDE e visualizador ampliado",
         summary: "Nova identidade visual com logo oficial, suporte a Markdown, mídia/binários e múltiplos encodings.",
-        banner_teaser: "Logo oficial da IDE, visualizador Markdown e suporte multi-encoding.",
+        banner_teaser: "Logo oficial da IDE, visualizador Markdown e suporte multi-encoding",
         sections: &[ChangelogSection {
             title: "Novidades",
             items: &[
@@ -119,7 +119,7 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
         date: "2026-12-24",
         title: "Arraste de abas estilo VS Code e atualização do Explorador",
         summary: "Melhorias no fluxo de divisão de painéis por arraste e sincronização manual da árvore de arquivos.",
-        banner_teaser: "Overlay de drag-and-drop para splits e refresh do Explorador.",
+        banner_teaser: "Overlay de drag-and-drop para splits e refresh do Explorador",
         sections: &[ChangelogSection {
             title: "Novidades",
             items: &[
@@ -133,7 +133,7 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
         date: "2026-12-23",
         title: "Split em árvore (16 divisões), Workspaces e Clusters",
         summary: "Gerenciamento completo de workspaces locais, clusters de projetos e divisão flexível do editor.",
-        banner_teaser: "Até 16 divisões no editor, Workspaces e Clusters.",
+        banner_teaser: "Até 16 divisões no editor, Workspaces e Clusters",
         sections: &[ChangelogSection {
             title: "Novidades",
             items: &[

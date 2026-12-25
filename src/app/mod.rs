@@ -19,10 +19,10 @@ mod tests;
 use crate::{
     runtime::{ExecutionCoordinator, RunState, StreamKind},
     settings::ShortcutAction,
-    theme::{self, EDITOR},
+    theme::{self, CANVAS, EDITOR},
     workspace::WorkspaceStore,
 };
-use eframe::egui::{self, Color32, Key};
+use eframe::egui::{self, Key};
 use split::SplitAxis;
 use state::{
     CaptureState, EditorState, ExecutionState, ExplorerState, PendingClose, UiState, WorkspaceState,
@@ -275,16 +275,16 @@ impl eframe::App for BlackHoleApp {
             }
         }
         egui::Panel::top("toolbar")
-            .exact_size(64.)
+            .exact_size(56.)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status")
             .exact_size(28.)
-            .frame(egui::Frame::new().fill(Color32::from_rgb(19, 29, 39)))
+            .frame(egui::Frame::new().fill(CANVAS))
             .show(ui, |ui| self.status_ui(ui));
         egui::Panel::left("rail")
-            .exact_size(50.)
-            .frame(egui::Frame::new().fill(Color32::from_rgb(18, 27, 37)))
+            .exact_size(48.)
+            .frame(egui::Frame::new().fill(CANVAS))
             .show(ui, |ui| self.rail(ui));
         if self.ui.explorer_open {
             egui::Panel::left("explorer")

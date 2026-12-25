@@ -4,7 +4,7 @@ use crate::{
     icons::{self, Icon},
     theme::{BORDER, EDITOR, ERROR, SECONDARY, SURFACE, TEXT, label},
 };
-use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, FontId, Layout, RichText, Stroke, Vec2};
 
 impl BlackHoleApp {
     pub(super) fn problems_tab_ui(&mut self, ui: &mut egui::Ui, body_height: f32) {
@@ -17,14 +17,14 @@ impl BlackHoleApp {
             |ui| {
                 egui::Frame::new()
                     .fill(SURFACE)
-                    .corner_radius(5)
-                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let (icon_rect, _) =
                                 ui.allocate_exact_size(Vec2::splat(16.), egui::Sense::hover());
                             icons::draw(ui.painter(), icon_rect, Icon::Code, SECONDARY);
-                            label(ui, "Diagnósticos de compilação (javac)", TEXT, 11.5);
+                            label(ui, "Diagnósticos de compilação (javac)", TEXT, 12.0);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let summary = if diagnostics.is_empty() {
                                     "Nenhum problema".to_owned()
@@ -35,16 +35,16 @@ impl BlackHoleApp {
                             });
                         });
                     });
-                ui.add_space(5.);
+                ui.add_space(4.0);
 
                 let list_h = ui.available_height().max(48.);
                 egui::Frame::new()
                     .fill(EDITOR)
                     .stroke(Stroke::new(1., BORDER))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
-                        let inner_h = (list_h - 14.).max(36.);
+                        let inner_h = (list_h - 18.).max(36.);
                         ui.set_min_height(inner_h);
                         ui.set_max_height(inner_h);
                         egui::ScrollArea::vertical()
@@ -52,12 +52,12 @@ impl BlackHoleApp {
                             .max_height(inner_h)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 5.;
+                                ui.spacing_mut().item_spacing.y = 4.0;
                                 if diagnostics.is_empty() {
-                                    ui.add_space(4.);
-                                    label(ui, "Nenhum problema encontrado.", SECONDARY, 12.);
+                                    ui.add_space(4.0);
+                                    label(ui, "Nenhum problema encontrado", SECONDARY, 12.0);
                                 } else {
-                                    label(ui, "DIAGNÓSTICOS DE COMPILAÇÃO", ERROR, 10.5);
+                                    label(ui, "Diagnósticos de compilação", ERROR, 12.0);
                                     for diag in &diagnostics {
                                         let file_name = diag
                                             .file
@@ -81,7 +81,7 @@ impl BlackHoleApp {
                                                         .font(FontId::monospace(12.5))
                                                         .color(ERROR),
                                                 )
-                                                .fill(Color32::from_rgb(36, 22, 28))
+                                                .fill(ERROR.gamma_multiply(0.12))
                                                 .stroke(Stroke::new(1., ERROR.gamma_multiply(0.5))),
                                             )
                                             .on_hover_text(

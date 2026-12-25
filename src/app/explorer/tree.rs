@@ -680,27 +680,20 @@ pub(in crate::app) fn file_icon_for_name(name: &str) -> (Icon, Color32) {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    match ext.as_str() {
-        "java" => (Icon::FileJava, Color32::from_rgb(106, 168, 255)),
-        "xml" | "html" | "htm" => (Icon::FileXml, Color32::from_rgb(242, 158, 56)),
-        "json" => (Icon::FileJson, Color32::from_rgb(240, 204, 102)),
-        "md" | "markdown" => (Icon::FileMarkdown, Color32::from_rgb(122, 198, 245)),
-        "toml" | "yaml" | "yml" | "properties" | "ini" => {
-            (Icon::FileConfig, Color32::from_rgb(176, 152, 240))
-        }
-        "zip" | "jar" => (Icon::Archive, WARNING),
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "svg" => {
-            (Icon::FileImage, Color32::from_rgb(138, 212, 184))
-        }
-        "rs" => (Icon::Code, Color32::from_rgb(235, 134, 92)),
-        "py" => (Icon::Code, Color32::from_rgb(95, 179, 238)),
-        "js" | "jsx" => (Icon::Code, Color32::from_rgb(240, 204, 102)),
-        "ts" | "tsx" => (Icon::Code, Color32::from_rgb(88, 166, 255)),
-        "css" | "scss" => (Icon::Code, Color32::from_rgb(122, 198, 245)),
-        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" => (Icon::Code, Color32::from_rgb(120, 175, 245)),
-        "sh" | "ps1" | "bat" | "cmd" => (Icon::Console, Color32::from_rgb(148, 215, 176)),
-        _ => (Icon::File, SECONDARY),
-    }
+    let icon = match ext.as_str() {
+        "java" => Icon::FileJava,
+        "xml" | "html" | "htm" => Icon::FileXml,
+        "json" => Icon::FileJson,
+        "md" | "markdown" => Icon::FileMarkdown,
+        "toml" | "yaml" | "yml" | "properties" | "ini" => Icon::FileConfig,
+        "zip" | "jar" => Icon::Archive,
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "svg" => Icon::FileImage,
+        "rs" | "py" | "js" | "jsx" | "ts" | "tsx" | "css" | "scss" | "c" | "h" | "cpp" | "cc"
+        | "cxx" | "hpp" => Icon::Code,
+        "sh" | "ps1" | "bat" | "cmd" => Icon::Console,
+        _ => Icon::File,
+    };
+    (icon, SECONDARY)
 }
 
 pub(super) fn explorer_node_icon_and_color(
@@ -720,12 +713,23 @@ pub(super) fn explorer_node_icon_and_color(
             TEXT,
         ),
         ExplorerNodeKind::MissingProject => (Icon::StatusError, WARNING, WARNING),
-        ExplorerNodeKind::Folder => (Icon::Folder, SECONDARY, TEXT),
-        ExplorerNodeKind::Package => (Icon::Package, WARNING, TEXT),
+        ExplorerNodeKind::Folder => (
+            Icon::Folder,
+            if selected { ACCENT } else { SECONDARY },
+            TEXT,
+        ),
+        ExplorerNodeKind::Package => (
+            Icon::Package,
+            if selected { ACCENT } else { SECONDARY },
+            TEXT,
+        ),
         ExplorerNodeKind::File => {
             let (icon, icon_color) = file_icon_for_name(&node.name);
-            let text_color = if selected { ACCENT } else { SECONDARY };
-            (icon, icon_color, text_color)
+            if selected {
+                (icon, ACCENT, ACCENT)
+            } else {
+                (icon, icon_color, SECONDARY)
+            }
         }
     }
 }

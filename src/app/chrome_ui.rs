@@ -4,22 +4,22 @@ use crate::{
     runtime::RunState,
     settings::ShortcutAction,
     theme::{
-        self, ACCENT, BORDER, CANVAS, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING,
+        ACCENT, BORDER, CANVAS, EDITOR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING,
         label,
     },
 };
-use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align, FontId, Layout, RichText, Sense, Stroke, Vec2};
 
 impl BlackHoleApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
-        theme::gradient(ui.painter(), rect, Color32::from_rgb(30, 47, 61), SURFACE);
+        ui.painter().rect_filled(rect, 0.0, SURFACE);
         ui.painter()
             .hline(rect.x_range(), rect.bottom() - 1., Stroke::new(1., BORDER));
         ui.horizontal_centered(|ui| {
             ui.add_space(16.);
             icons::logo(ui, 32.).on_hover_text("Black Hole");
-            ui.add_space(10.);
+            ui.add_space(12.);
 
             // Pill compacta do Workspace ativo (abre o dropdown de workspaces)
             let ws_active = self.workspace.active.is_some();
@@ -29,12 +29,12 @@ impl BlackHoleApp {
                 .unwrap_or("Sessão temporária")
                 .to_owned();
             let missing_count = self.workspace.missing_projects.len();
-            let pill_max_w = if rect.width() < 1100. { 158. } else { 206. };
-            let text_est = ws_name.chars().count() as f32 * 7.2 + 52.
+            let pill_max_w = if rect.width() < 1100. { 160. } else { 208. };
+            let text_est = ws_name.chars().count() as f32 * 7.2 + 56.
                 + if missing_count > 0 { 16. } else { 0. };
             let pill_w = text_est.clamp(112., pill_max_w);
             let (pill_rect, pill_resp) =
-                ui.allocate_exact_size(Vec2::new(pill_w, 30.), Sense::click());
+                ui.allocate_exact_size(Vec2::new(pill_w, 32.), Sense::click());
             self.workspace.dropdown_anchor = Some(pill_rect);
             let pill_tip = if ws_active {
                 let loaded = self.explorer.projects.len();
@@ -56,30 +56,28 @@ impl BlackHoleApp {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(pill_tip);
             let pill_open = self.workspace.dropdown_open || self.workspace.manager_open;
-            let pill_fill = if pill_open {
-                Color32::from_rgb(31, 61, 76)
-            } else if pill_resp.hovered() {
-                Color32::from_rgb(38, 55, 69)
+            let pill_fill = if pill_open || pill_resp.hovered() {
+                RAISED
             } else {
-                Color32::from_rgb(21, 34, 46)
+                EDITOR
             };
             let pill_stroke = if pill_open {
                 Stroke::new(1., ACCENT)
             } else if pill_resp.hovered() {
                 Stroke::new(1., ACCENT.gamma_multiply(0.55))
             } else {
-                Stroke::new(1., Color32::from_rgb(53, 73, 88))
+                Stroke::new(1., BORDER)
             };
             ui.painter().rect(
                 pill_rect,
-                7.0,
+                8.0,
                 pill_fill,
                 pill_stroke,
                 egui::StrokeKind::Inside,
             );
             let pill_icon_rect = egui::Rect::from_center_size(
-                egui::pos2(pill_rect.left() + 14., pill_rect.center().y),
-                Vec2::splat(14.),
+                egui::pos2(pill_rect.left() + 16., pill_rect.center().y),
+                Vec2::splat(16.),
             );
             icons::draw(
                 ui.painter(),
@@ -87,8 +85,8 @@ impl BlackHoleApp {
                 Icon::Workspace,
                 if ws_active { ACCENT } else { SECONDARY },
             );
-            let right_pad = if missing_count > 0 { 36. } else { 20. };
-            let pill_text_x = pill_icon_rect.right() + 7.;
+            let right_pad = if missing_count > 0 { 40. } else { 24. };
+            let pill_text_x = pill_icon_rect.right() + 8.;
             let pill_text_w = (pill_rect.right() - pill_text_x - right_pad).max(36.);
             let mut pill_job = egui::text::LayoutJob::single_section(
                 ws_name,
@@ -115,12 +113,12 @@ impl BlackHoleApp {
             );
             if missing_count > 0 {
                 let warn_rect = egui::Rect::from_center_size(
-                    egui::pos2(pill_rect.right() - 25., pill_rect.center().y),
+                    egui::pos2(pill_rect.right() - 28., pill_rect.center().y),
                     Vec2::splat(12.),
                 );
                 icons::draw(ui.painter(), warn_rect, Icon::StatusError, WARNING);
             }
-            let chev_cx = pill_rect.right() - 11.;
+            let chev_cx = pill_rect.right() - 12.;
             let chev_cy = pill_rect.center().y;
             let chev_color = if pill_resp.hovered() || pill_open {
                 ACCENT
@@ -141,7 +139,7 @@ impl BlackHoleApp {
                 ]
             };
             ui.painter()
-                .add(egui::Shape::line(chev_pts, Stroke::new(1.35, chev_color)));
+                .add(egui::Shape::line(chev_pts, Stroke::new(1.5, chev_color)));
             if pill_resp.clicked() {
                 if self.workspace.dropdown_open {
                     self.close_workspace_dropdown();
@@ -153,7 +151,7 @@ impl BlackHoleApp {
             let right_controls_reserve = 140.;
             let max_search_for_space = (ui.available_width() - right_controls_reserve - 24.).max(180.);
             let search_width = (rect.width() * 0.34)
-                .clamp(210., 420.)
+                .clamp(216., 420.)
                 .min(max_search_for_space);
             let desired_left = rect.center().x - search_width * 0.5;
             let max_lead = (ui.available_width() - search_width - right_controls_reserve).max(12.);
@@ -165,57 +163,97 @@ impl BlackHoleApp {
                 .shortcuts
                 .get(ShortcutAction::OpenPalette)
                 .format_label();
-            let search_shadow = ui.painter().add(egui::Shape::Noop);
-            let response = ui.add_sized(
-                [search_width, 34.],
-                egui::Button::new(
-                    RichText::new(format!("Buscar arquivo ou comando      {palette_key}"))
-                        .color(SECONDARY)
-                        .size(12.),
+            let (search_rect, response) =
+                ui.allocate_exact_size(Vec2::new(search_width, 32.), Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled(),
+                    format!("Buscar arquivo ou comando {palette_key}"),
                 )
-                .fill(Color32::from_rgb(18, 30, 41))
-                .stroke(Stroke::new(1., Color32::from_rgb(57, 77, 92)))
-                .corner_radius(7),
+            });
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let search_fill = if response.hovered() { RAISED } else { EDITOR };
+            let search_stroke = if response.hovered() {
+                Stroke::new(1., ACCENT.gamma_multiply(0.55))
+            } else {
+                Stroke::new(1., BORDER)
+            };
+            ui.painter().rect(
+                search_rect,
+                8.0,
+                search_fill,
+                search_stroke,
+                egui::StrokeKind::Inside,
             );
-            ui.painter().set(
-                search_shadow,
-                egui::Shape::Rect(
-                    egui::epaint::Shadow {
-                        offset: [2, 3],
-                        blur: 8,
-                        spread: 0,
-                        color: Color32::from_black_alpha(95),
-                    }
-                    .as_shape(response.rect, 7),
+            let search_icon_rect = egui::Rect::from_center_size(
+                egui::pos2(search_rect.left() + 20., search_rect.center().y),
+                Vec2::splat(16.),
+            );
+            icons::draw(ui.painter(), search_icon_rect, Icon::Search, MUTED);
+
+            let keycap_galley = ui.fonts_mut(|f| {
+                f.layout_no_wrap(palette_key, FontId::monospace(12.0), SECONDARY)
+            });
+            let keycap_w = keycap_galley.size().x + 12.;
+            let keycap_rect = egui::Rect::from_center_size(
+                egui::pos2(
+                    search_rect.right() - 8. - keycap_w * 0.5,
+                    search_rect.center().y,
                 ),
+                Vec2::new(keycap_w, 20.),
             );
-            ui.painter().hline(
-                (response.rect.left() + 7.)..=(response.rect.right() - 7.),
-                response.rect.bottom(),
-                Stroke::new(1., Color32::from_rgba_unmultiplied(109, 148, 171, 35)),
+            ui.painter().rect(
+                keycap_rect,
+                4.0,
+                RAISED,
+                Stroke::new(1., BORDER),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().galley(
+                egui::pos2(
+                    keycap_rect.center().x - keycap_galley.size().x * 0.5,
+                    keycap_rect.center().y - keycap_galley.size().y * 0.5,
+                ),
+                keycap_galley,
+                SECONDARY,
+            );
+
+            let search_text_x = search_icon_rect.right() + 8.;
+            let search_text_w = (keycap_rect.left() - 8. - search_text_x).max(24.);
+            let mut search_job = egui::text::LayoutJob::single_section(
+                "Buscar arquivo ou comando".to_owned(),
+                egui::TextFormat {
+                    font_id: FontId::proportional(12.0),
+                    color: if response.hovered() { TEXT } else { SECONDARY },
+                    ..Default::default()
+                },
+            );
+            search_job.wrap = egui::text::TextWrapping {
+                max_width: search_text_w,
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('…'),
+            };
+            let search_galley = ui.fonts_mut(|f| f.layout_job(search_job));
+            ui.painter().galley(
+                egui::pos2(
+                    search_text_x,
+                    search_rect.center().y - search_galley.size().y * 0.5,
+                ),
+                search_galley,
+                SECONDARY,
             );
             if response.clicked() {
                 self.open_palette();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(14.);
+                ui.add_space(16.);
                 let jdk_ok = self.exec.runtime.jdk_status().is_ok();
                 let has_target =
                     self.editor.target_document().is_some() || !self.explorer.projects.is_empty();
                 let can_run = jdk_ok && has_target;
-                let run_shadow = ui.painter().add(egui::Shape::Noop);
                 let run_fg = if can_run { CANVAS } else { SECONDARY };
-                let run_fill = if can_run { ACCENT } else { RAISED };
-                let run_button = egui::Button::new(
-                    RichText::new("    Executar")
-                        .size(13.)
-                        .strong()
-                        .color(run_fg),
-                )
-                .fill(run_fill)
-                .stroke(Stroke::new(1., if can_run { ACCENT } else { BORDER }))
-                .corner_radius(7)
-                .min_size(Vec2::new(106., 34.));
                 let run_key = self
                     .ui
                     .preferences
@@ -229,7 +267,60 @@ impl BlackHoleApp {
                     .get(ShortcutAction::OpenSettings)
                     .format_label();
                 let run_resp = ui
-                    .add_enabled(can_run, run_button)
+                    .add_enabled_ui(can_run, |ui| {
+                        let (run_rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(108., 32.), Sense::click());
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                "Executar",
+                            )
+                        });
+                        let run_fill = if !can_run {
+                            RAISED
+                        } else if resp.hovered() {
+                            ACCENT.gamma_multiply(0.88)
+                        } else {
+                            ACCENT
+                        };
+                        let run_stroke = Stroke::new(1., if can_run { ACCENT } else { BORDER });
+                        ui.painter().rect(
+                            run_rect,
+                            8.0,
+                            run_fill,
+                            run_stroke,
+                            egui::StrokeKind::Inside,
+                        );
+                        let run_galley = ui.fonts_mut(|f| {
+                            f.layout_no_wrap(
+                                "Executar".to_owned(),
+                                FontId::proportional(13.0),
+                                run_fg,
+                            )
+                        });
+                        let content_w = 16.0 + 8.0 + run_galley.size().x;
+                        let start_x = run_rect.center().x - content_w * 0.5;
+                        let play_rect = egui::Rect::from_center_size(
+                            egui::pos2(start_x + 8.0, run_rect.center().y),
+                            Vec2::splat(16.),
+                        );
+                        icons::draw(ui.painter(), play_rect, Icon::Play, run_fg);
+                        ui.painter().galley(
+                            egui::pos2(
+                                play_rect.right() + 8.0,
+                                run_rect.center().y - run_galley.size().y * 0.5,
+                            ),
+                            run_galley,
+                            run_fg,
+                        );
+                        if can_run {
+                            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                        } else {
+                            resp
+                        }
+                    })
+                    .inner
                     .on_hover_text(format!(
                         "Executar código Java · {run_key}\nInicia uma nova instância no Terminal"
                     ))
@@ -240,25 +331,6 @@ impl BlackHoleApp {
                     } else {
                         "Abra ou selecione um arquivo/projeto Java para executar.".to_owned()
                     });
-                if can_run {
-                    ui.painter().set(
-                        run_shadow,
-                        egui::Shape::Rect(
-                            egui::epaint::Shadow {
-                                offset: [2, 3],
-                                blur: 8,
-                                spread: 0,
-                                color: Color32::from_black_alpha(110),
-                            }
-                            .as_shape(run_resp.rect, 7),
-                        ),
-                    );
-                }
-                let play_rect = egui::Rect::from_center_size(
-                    egui::pos2(run_resp.rect.left() + 20., run_resp.rect.center().y),
-                    Vec2::splat(16.),
-                );
-                icons::draw(ui.painter(), play_rect, Icon::Play, run_fg);
                 if run_resp.clicked() {
                     self.trigger_run();
                 }
@@ -267,6 +339,9 @@ impl BlackHoleApp {
     }
 
     pub(super) fn rail(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.max_rect();
+        ui.painter()
+            .vline(rect.right() - 1., rect.y_range(), Stroke::new(1., BORDER));
         let explorer_key = self
             .ui
             .preferences
@@ -306,7 +381,7 @@ impl BlackHoleApp {
                 self.ui.explorer_open = !self.ui.explorer_open;
                 self.persist_active_workspace();
             }
-            ui.add_space(10.);
+            ui.add_space(8.);
             if icons::button(
                 ui,
                 Icon::Search,
@@ -317,7 +392,7 @@ impl BlackHoleApp {
             {
                 self.open_palette();
             }
-            ui.add_space(10.);
+            ui.add_space(8.);
             if icons::button(
                 ui,
                 Icon::Console,
@@ -340,10 +415,10 @@ impl BlackHoleApp {
                 let settings_resp = icons::button(ui, Icon::Settings, &tip, self.ui.settings_open);
                 if unseen_changelog {
                     let dot_center = egui::pos2(
-                        settings_resp.rect.right() - 5.0,
-                        settings_resp.rect.top() + 5.0,
+                        settings_resp.rect.right() - 4.0,
+                        settings_resp.rect.top() + 4.0,
                     );
-                    ui.painter().circle_filled(dot_center, 3.2, SUCCESS);
+                    ui.painter().circle_filled(dot_center, 3.0, SUCCESS);
                 }
                 if settings_resp.clicked() {
                     if self.ui.settings_open {
@@ -357,6 +432,9 @@ impl BlackHoleApp {
     }
 
     pub(super) fn status_ui(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.max_rect();
+        ui.painter()
+            .hline(rect.x_range(), rect.top(), Stroke::new(1., BORDER));
         let settings_key = self
             .ui
             .preferences
@@ -365,21 +443,32 @@ impl BlackHoleApp {
             .format_label();
         ui.horizontal_centered(|ui| {
             ui.add_space(12.);
-            if let Err(error) = self.exec.runtime.jdk_status()
-                && ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(format!("● JDK não configurado ({settings_key})"))
-                                .size(11.)
+            if let Err(error) = self.exec.runtime.jdk_status() {
+                let warn_resp = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.), Sense::hover());
+                    ui.painter().circle_filled(dot_rect.center(), 3.0, WARNING);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("JDK não configurado ({settings_key})"))
+                                .size(12.)
                                 .color(WARNING),
                         )
-                        .frame(false),
+                        .selectable(false),
+                    );
+                });
+                if ui
+                    .interact(
+                        warn_resp.response.rect,
+                        ui.scope_id().with("status-jdk-missing"),
+                        Sense::click(),
                     )
                     .on_hover_text(error)
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
-            {
-                self.open_settings();
+                {
+                    self.open_settings();
+                }
             }
             let running_count = self
                 .exec
@@ -390,11 +479,11 @@ impl BlackHoleApp {
             if running_count > 0 {
                 let active_badge = ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
-                    icons::draw_inline(ui, Icon::Play, 11., ACCENT);
+                    icons::draw_inline(ui, Icon::Play, 12., ACCENT);
                     ui.add(
                         egui::Label::new(
                             RichText::new(format!("{running_count} em execução"))
-                                .size(11.)
+                                .size(12.)
                                 .color(ACCENT),
                         )
                         .selectable(false),
@@ -414,7 +503,7 @@ impl BlackHoleApp {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(13.);
+                ui.add_space(12.);
                 let active_doc = self
                     .editor
                     .active_index()
@@ -426,53 +515,53 @@ impl BlackHoleApp {
                         height,
                         file_size,
                     }) => {
-                        label(ui, "SOMENTE LEITURA", MUTED, 11.);
-                        ui.add_space(10.);
+                        label(ui, "Somente leitura", MUTED, 12.);
+                        ui.add_space(12.);
                         label(
                             ui,
                             super::media::format_file_size(*file_size),
                             SECONDARY,
-                            11.,
+                            12.,
                         );
-                        ui.add_space(10.);
-                        label(ui, format!("{width}×{height} px"), SECONDARY, 11.);
-                        ui.add_space(10.);
-                        label(ui, format.clone(), ACCENT, 11.);
+                        ui.add_space(12.);
+                        label(ui, format!("{width}×{height} px"), SECONDARY, 12.);
+                        ui.add_space(12.);
+                        label(ui, format.clone(), ACCENT, 12.);
                     }
                     Some(crate::documents::DocumentKind::Binary {
                         extension,
                         file_size,
                     }) => {
-                        label(ui, "BINÁRIO", MUTED, 11.);
-                        ui.add_space(10.);
+                        label(ui, "Binário", MUTED, 12.);
+                        ui.add_space(12.);
                         label(
                             ui,
                             super::media::format_file_size(*file_size),
                             SECONDARY,
-                            11.,
+                            12.,
                         );
-                        ui.add_space(10.);
-                        label(ui, extension.clone(), SECONDARY, 11.);
+                        ui.add_space(12.);
+                        label(ui, extension.clone(), SECONDARY, 12.);
                     }
                     _ => {
                         label(
                             ui,
                             format!("Ln {}, Col {}", self.editor.line, self.editor.column),
                             SECONDARY,
-                            11.,
+                            12.,
                         );
-                        ui.add_space(10.);
+                        ui.add_space(12.);
                         let lang = active_doc.map(|d| d.language()).unwrap_or("—");
-                        label(ui, lang.to_uppercase(), SECONDARY, 11.);
-                        ui.add_space(10.);
+                        label(ui, lang, SECONDARY, 12.);
+                        ui.add_space(12.);
                         let encoding = active_doc.map(|d| d.encoding_label()).unwrap_or("UTF-8");
-                        label(ui, encoding, SECONDARY, 11.);
+                        label(ui, encoding, SECONDARY, 12.);
                     }
                 }
                 let pane_count = self.editor.layout.editor_pane_count();
                 if pane_count > 1 {
-                    ui.add_space(10.);
-                    label(ui, format!("Split {pane_count}/16"), ACCENT, 11.);
+                    ui.add_space(12.);
+                    label(ui, format!("Split {pane_count}/16"), ACCENT, 12.);
                 }
             });
         });

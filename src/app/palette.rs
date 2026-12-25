@@ -10,7 +10,7 @@ use crate::{
     },
     icons::{self, Icon},
     runtime::jvm_safe_path,
-    theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, TEXT, WARNING, label},
+    theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label},
 };
 use eframe::egui::{self, Color32, FontId, Key, Sense, Stroke, TextEdit, Vec2};
 use std::collections::HashSet;
@@ -128,8 +128,8 @@ impl ClassKind {
     fn icon(self) -> (Icon, Color32) {
         match self {
             Self::Class => (Icon::JavaClass, ACCENT),
-            Self::Interface => (Icon::JavaInterface, Color32::from_rgb(148, 215, 176)),
-            Self::Record => (Icon::JavaRecord, Color32::from_rgb(176, 152, 240)),
+            Self::Interface => (Icon::JavaInterface, SECONDARY),
+            Self::Record => (Icon::JavaRecord, SECONDARY),
             Self::Enum => (Icon::JavaEnum, WARNING),
         }
     }
@@ -179,10 +179,10 @@ enum PaletteSection {
 impl PaletteSection {
     fn header(self) -> &'static str {
         match self {
-            Self::Files => "ARQUIVOS",
-            Self::Classes => "CLASSES",
-            Self::Methods => "MÉTODOS",
-            Self::Variables => "VARIÁVEIS",
+            Self::Files => "Arquivos",
+            Self::Classes => "Classes",
+            Self::Methods => "Métodos",
+            Self::Variables => "Variáveis",
         }
     }
 }
@@ -475,22 +475,21 @@ impl BlackHoleApp {
                         egui::Frame::new()
                             .fill(RAISED)
                             .stroke(Stroke::new(1., BORDER))
-                            .corner_radius(5)
-                            .inner_margin(egui::Margin::symmetric(8, 3))
+                            .corner_radius(4)
+                            .inner_margin(egui::Margin::symmetric(8, 4))
                             .show(ui, |ui| {
-                                label(
-                                    ui,
-                                    truncate_left_for_width(&scope_label, 30),
-                                    ACCENT,
-                                    11.,
+                                ui.label(
+                                    egui::RichText::new(truncate_left_for_width(&scope_label, 30))
+                                        .font(FontId::monospace(11.0))
+                                        .color(SECONDARY),
                                 );
                             });
                     });
                 });
 
-                ui.add_space(6.);
+                ui.add_space(8.0);
                 ui.separator();
-                ui.add_space(4.);
+                ui.add_space(4.0);
 
                 let total_w = ui.available_width();
                 let left_w = (total_w * 0.45).clamp(220., 400.);
@@ -510,22 +509,22 @@ impl BlackHoleApp {
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 2.;
                                     if results.is_empty() {
-                                        ui.add_space(12.);
+                                        ui.add_space(12.0);
                                         if let Some(msg) = no_cluster_message {
-                                            label(ui, msg, SECONDARY, 12.);
-                                            ui.add_space(4.);
+                                            label(ui, msg, SECONDARY, 12.0);
+                                            ui.add_space(4.0);
                                             label(
                                                 ui,
-                                                "Use Ctrl+ / Ctrl- ou o seletor abaixo para alternar o escopo.",
+                                                "Use Ctrl+ / Ctrl- ou o seletor abaixo para alternar o escopo",
                                                 MUTED,
-                                                11.,
+                                                11.0,
                                             );
                                         } else {
                                             label(
                                                 ui,
-                                                "Nenhum arquivo ou símbolo encontrado neste escopo.",
+                                                "Nenhum arquivo ou símbolo encontrado neste escopo",
                                                 MUTED,
-                                                12.,
+                                                12.0,
                                             );
                                         }
                                         return;
@@ -535,11 +534,11 @@ impl BlackHoleApp {
                                     for (idx, item) in results.iter().enumerate() {
                                         if current_section != Some(item.section) {
                                             if current_section.is_some() {
-                                                ui.add_space(6.);
+                                                ui.add_space(8.0);
                                             }
                                             current_section = Some(item.section);
-                                            label(ui, item.section.header(), MUTED, 10.5);
-                                            ui.add_space(2.);
+                                            label(ui, item.section.header(), MUTED, 12.0);
+                                            ui.add_space(4.0);
                                         }
 
                                         let is_selected = idx == selected_idx;
@@ -558,9 +557,9 @@ impl BlackHoleApp {
                                         }
 
                                         let fill = if is_selected {
-                                            Color32::from_rgb(31, 61, 76)
+                                            ACCENT.gamma_multiply(0.18)
                                         } else if resp.hovered() {
-                                            Color32::from_rgb(28, 43, 56)
+                                            RAISED.gamma_multiply(0.75)
                                         } else {
                                             Color32::TRANSPARENT
                                         };
@@ -600,11 +599,7 @@ impl BlackHoleApp {
                                             &item.title,
                                             &item.match_positions,
                                             FontId::proportional(13.),
-                                            if is_selected {
-                                                TEXT
-                                            } else {
-                                                Color32::from_rgb(214, 224, 234)
-                                            },
+                                            if is_selected { TEXT } else { SECONDARY },
                                             ACCENT,
                                         );
                                         let title_galley = ui.fonts_mut(|f| f.layout_job(title_job));
@@ -686,18 +681,18 @@ impl BlackHoleApp {
                     );
                 });
 
-                ui.add_space(4.);
+                ui.add_space(4.0);
                 ui.separator();
                 ui.horizontal(|ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(18, 30, 41))
+                        .fill(SURFACE)
                         .stroke(Stroke::new(1., BORDER))
-                        .corner_radius(5)
-                        .inner_margin(egui::Margin::symmetric(5, 2))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(4, 2))
                         .show(ui, |ui| {
-                            ui.spacing_mut().button_padding = egui::vec2(6.0, 1.5);
+                            ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
                             ui.spacing_mut().interact_size.y = 18.0;
-                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             label(ui, "<", MUTED, 11.);
                             for (idx, mode) in SearchScopeMode::ALL.iter().copied().enumerate() {
                                 if idx > 0 {
@@ -710,7 +705,7 @@ impl BlackHoleApp {
                                         .color(if selected { ACCENT } else { SECONDARY }),
                                 )
                                 .fill(if selected {
-                                    Color32::from_rgb(31, 61, 76)
+                                    RAISED
                                 } else {
                                     Color32::TRANSPARENT
                                 })
@@ -788,7 +783,7 @@ impl BlackHoleApp {
                             ui.centered_and_justified(|ui| {
                                 label(
                                     ui,
-                                    "Passe o mouse ou use ↑↓ para pré-visualizar.",
+                                    "Passe o mouse ou use ↑↓ para pré-visualizar",
                                     MUTED,
                                     12.,
                                 );
@@ -805,7 +800,7 @@ impl BlackHoleApp {
                             .cloned();
 
                         let Some(file_entry) = file_entry else {
-                            label(ui, "Prévia indisponível.", MUTED, 12.);
+                            label(ui, "Prévia indisponível", MUTED, 12.);
                             return;
                         };
 
@@ -852,14 +847,14 @@ impl BlackHoleApp {
                                 TEXT,
                             );
 
-                        ui.add_space(4.);
+                        ui.add_space(4.0);
                         let sep_y = ui.cursor().top();
                         ui.painter().hline(
                             hdr_rect.left()..=hdr_rect.right(),
                             sep_y,
                             Stroke::new(1., BORDER),
                         );
-                        ui.add_space(6.);
+                        ui.add_space(8.0);
 
                         let content =
                             self.load_preview_content(ui.ctx(), item.file_index, &file_entry);
@@ -958,7 +953,7 @@ impl BlackHoleApp {
                                             ui.painter().rect_filled(
                                                 highlight_rect,
                                                 3.0,
-                                                Color32::from_rgba_unmultiplied(102, 221, 232, 26),
+                                                ACCENT.gamma_multiply(0.12),
                                             );
                                             ui.painter().rect_filled(
                                                 egui::Rect::from_min_size(
@@ -1067,7 +1062,7 @@ impl BlackHoleApp {
                     PreviewStatus::Ready(content)
                 } else {
                     PreviewStatus::Ready(PreviewContent::Error(
-                        "Documento não está mais aberto.".to_owned(),
+                        "Documento não está mais aberto".to_owned(),
                     ))
                 }
             }
@@ -1216,7 +1211,7 @@ impl BlackHoleApp {
         let active_clusters = self.workspace.active_clusters();
         if active_clusters.is_empty() {
             return SearchScope::NoCluster {
-                message: "Nenhum cluster ativo neste workspace.",
+                message: "Nenhum cluster ativo neste workspace",
             };
         }
 
@@ -1261,7 +1256,7 @@ impl BlackHoleApp {
                 return build_cluster_scope(cluster);
             }
             return SearchScope::NoCluster {
-                message: "O projeto atual não pertence a nenhum cluster.",
+                message: "O projeto atual não pertence a nenhum cluster",
             };
         }
 
@@ -1278,7 +1273,7 @@ impl BlackHoleApp {
                     return build_cluster_scope(cluster);
                 }
                 return SearchScope::NoCluster {
-                    message: "O projeto selecionado não pertence a nenhum cluster.",
+                    message: "O projeto selecionado não pertence a nenhum cluster",
                 };
             }
         }
@@ -1288,7 +1283,7 @@ impl BlackHoleApp {
         }
 
         SearchScope::NoCluster {
-            message: "Nenhum cluster ativo neste workspace.",
+            message: "Nenhum cluster ativo neste workspace",
         }
     }
 
@@ -1498,7 +1493,7 @@ fn is_code_language_for_symbols(language: &str) -> bool {
 
 fn read_disk_preview(path: &Path, language: &'static str) -> PreviewContent {
     let Ok(meta) = fs::metadata(path) else {
-        return PreviewContent::Error("Não foi possível acessar o arquivo no disco.".to_owned());
+        return PreviewContent::Error("Não foi possível acessar o arquivo no disco".to_owned());
     };
     if is_image_extension(path) {
         let size_kb = (meta.len() as f64 / 1024.0).max(0.1);
@@ -1523,13 +1518,13 @@ fn read_disk_preview(path: &Path, language: &'static str) -> PreviewContent {
     if meta.len() > MAX_FILE_BYTES {
         return PreviewContent::Binary {
             summary: format!(
-                "Arquivo grande ({:.1} MiB) — abra para visualizar.",
+                "Arquivo grande ({:.1} MiB) — abra para visualizar",
                 meta.len() as f64 / (1024.0 * 1024.0)
             ),
         };
     }
     let Ok(file) = fs::File::open(path) else {
-        return PreviewContent::Error("Não foi possível abrir o arquivo.".to_owned());
+        return PreviewContent::Error("Não foi possível abrir o arquivo".to_owned());
     };
     use std::io::Read;
     let mut bytes = Vec::with_capacity(meta.len().min(PREVIEW_MAX_BYTES) as usize);
@@ -1538,12 +1533,12 @@ fn read_disk_preview(path: &Path, language: &'static str) -> PreviewContent {
         .read_to_end(&mut bytes)
         .is_err()
     {
-        return PreviewContent::Error("Erro ao ler conteúdo para prévia.".to_owned());
+        return PreviewContent::Error("Erro ao ler conteúdo para prévia".to_owned());
     }
     match decode_text_bytes(&bytes) {
         Ok((text, _)) => PreviewContent::Text { text, language },
         Err(()) => PreviewContent::Binary {
-            summary: "Arquivo binário — abra para visualizar informações.".to_owned(),
+            summary: "Arquivo binário — abra para visualizar informações".to_owned(),
         },
     }
 }
@@ -1936,7 +1931,7 @@ fn build_palette_results(index: &PaletteIndex, raw_query: &str) -> Vec<PaletteRe
                         },
                         kind_label: "Método",
                         icon: Icon::SymbolMethod,
-                        icon_color: Color32::from_rgb(176, 152, 240),
+                        icon_color: SECONDARY,
                         file_index: sym.file_index,
                         line: Some(sym.line),
                         match_positions,
@@ -1958,7 +1953,7 @@ fn build_palette_results(index: &PaletteIndex, raw_query: &str) -> Vec<PaletteRe
                         },
                         kind_label: "Variável",
                         icon: Icon::SymbolVariable,
-                        icon_color: Color32::from_rgb(122, 198, 245),
+                        icon_color: SECONDARY,
                         file_index: sym.file_index,
                         line: Some(sym.line),
                         match_positions,

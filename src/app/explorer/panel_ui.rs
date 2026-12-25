@@ -11,8 +11,8 @@ use super::tree::{
 use crate::{
     icons::{self, Icon},
     theme::{
-        self, ACCENT, ERROR, GLASS_POPUP_HIGHLIGHT, MUTED, RAISED, SECONDARY, SUCCESS, TEXT,
-        WARNING, label,
+        self, ACCENT, BORDER, ERROR, GLASS_POPUP_HIGHLIGHT, MUTED, RAISED, SECONDARY, SUCCESS,
+        TEXT, WARNING, label,
     },
 };
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
@@ -34,7 +34,7 @@ impl BlackHoleApp {
         }
 
         ui.horizontal(|ui| {
-            label(ui, "EXPLORADOR", SECONDARY, 11.);
+            label(ui, "Explorador", SECONDARY, 12.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 if icons::small_button(
@@ -42,7 +42,7 @@ impl BlackHoleApp {
                     Icon::Refresh,
                     "Atualizar workspace e remover pastas ausentes",
                     24.,
-                    ACCENT,
+                    SECONDARY,
                 )
                 .clicked()
                 {
@@ -50,7 +50,7 @@ impl BlackHoleApp {
                 }
             });
         });
-        ui.add_space(8.);
+        ui.add_space(8.0);
         let mut sample_open = None;
         let mut path_open = None;
         let mut drag_file: Option<SplitDragPayload> = None;
@@ -152,18 +152,18 @@ impl BlackHoleApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 if sections.is_empty() {
-                    ui.add_space(10.);
+                    ui.add_space(12.0);
                     ui.label(
-                        RichText::new("Nenhum projeto neste workspace.")
-                            .size(12.5)
+                        RichText::new("Nenhum projeto neste workspace")
+                            .size(12.0)
                             .color(SECONDARY),
                     );
-                    ui.add_space(4.);
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(
-                            "Clique com o botão direito para importar pastas ou criar um cluster.",
+                            "Clique com o botão direito para importar pastas ou criar um cluster",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(MUTED),
                     );
                 }
@@ -171,7 +171,7 @@ impl BlackHoleApp {
                 // 1. Clusters primeiro (recolhíveis/expansíveis)
                 for (index, cluster) in sections.clusters.iter().enumerate() {
                     if index > 0 {
-                        ui.add_space(6.);
+                        ui.add_space(8.0);
                     }
                     render_cluster_section_with_drag(
                         ui,
@@ -191,7 +191,7 @@ impl BlackHoleApp {
 
                 // 2. Projetos independentes (fora de clusters)
                 if !sections.standalone_projects.is_empty() && !sections.clusters.is_empty() {
-                    ui.add_space(10.);
+                    ui.add_space(12.0);
                 }
                 for (index, root) in sections.standalone_projects.iter().enumerate() {
                     if index > 0 {
@@ -219,22 +219,21 @@ impl BlackHoleApp {
                 // 3. Arquivos isolados por último
                 if !sections.isolated_files.is_empty() {
                     if !sections.clusters.is_empty() || !sections.standalone_projects.is_empty() {
-                        ui.add_space(10.);
+                        ui.add_space(12.0);
                         let sep_w = ui.available_width().max(80.0);
                         let (sep_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(sep_w, 6.0), Sense::hover());
+                            ui.allocate_exact_size(Vec2::new(sep_w, 8.0), Sense::hover());
                         ui.painter().hline(
                             (sep_rect.left() + 4.0)..=(sep_rect.right() - 4.0),
                             sep_rect.center().y,
-                            Stroke::new(1.0, Color32::from_rgb(44, 62, 78)),
+                            Stroke::new(1.0, BORDER),
                         );
-                        ui.add_space(2.);
                     }
                     ui.horizontal(|ui| {
-                        ui.add_space(6.0);
-                        label(ui, "ARQUIVOS ISOLADOS", MUTED, 10.0);
+                        ui.add_space(8.0);
+                        label(ui, "Arquivos isolados", MUTED, 12.0);
                     });
-                    ui.add_space(3.);
+                    ui.add_space(4.0);
                     for file_node in &sections.isolated_files {
                         render_explorer_node(
                             ui,
@@ -335,17 +334,17 @@ impl BlackHoleApp {
             ui.set_width(470.);
             ui.horizontal(|ui| {
                 icons::draw_inline(ui, Icon::Trash, 20.0, ERROR);
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.heading(format!("Apagar {kind_label} permanentemente?"));
             });
-            ui.add_space(8.);
+            ui.add_space(8.0);
             ui.label(
                 RichText::new(format!("Item: {}", pending.name))
                     .size(14.)
                     .strong()
                     .color(TEXT),
             );
-            ui.add_space(4.);
+            ui.add_space(4.0);
             ui.label(
                 RichText::new(crate::documents::format_project_display_path(
                     &pending.path,
@@ -355,12 +354,12 @@ impl BlackHoleApp {
                 .size(12.)
                 .color(SECONDARY),
             );
-            ui.add_space(10.);
+            ui.add_space(12.0);
             ui.label(
                 RichText::new("Esta ação apaga permanentemente do disco e não pode ser desfeita.")
                     .color(ERROR),
             );
-            ui.add_space(14.);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if ui.button("Cancelar").clicked() {
                     cancel = true;
@@ -369,7 +368,7 @@ impl BlackHoleApp {
                     let delete_btn = egui::Button::new(
                         RichText::new("Apagar permanentemente").strong().color(TEXT),
                     )
-                    .fill(Color32::from_rgb(138, 42, 54))
+                    .fill(ERROR.gamma_multiply(0.35))
                     .stroke(Stroke::new(1.0, ERROR));
                     if ui.add(delete_btn).clicked() {
                         confirm = true;
@@ -495,8 +494,8 @@ fn render_cluster_header_row(
     } else if resp.hovered() && !pending_highlight {
         ui.painter().rect_filled(
             row_rect.shrink2(Vec2::new(1.0, 1.0)),
-            5.0,
-            Color32::from_white_alpha(14),
+            4.0,
+            RAISED.gamma_multiply(0.75),
         );
     }
 
@@ -527,29 +526,24 @@ fn render_cluster_header_row(
     );
     icons::draw(ui.painter(), icon_rect, Icon::Cluster, cluster.accent_color);
 
-    // Badge com contagem de projetos à direita
+    // Contagem discreta de projetos à direita (texto mono)
     let count_text = cluster.projects.len().to_string();
-    let count_galley = ui.fonts_mut(|f| {
-        f.layout_no_wrap(count_text, FontId::proportional(10.5), cluster.accent_color)
-    });
-    let badge_w = (count_galley.size().x + 10.0).max(18.0);
-    let badge_rect = egui::Rect::from_center_size(
-        egui::pos2(row_rect.right() - badge_w * 0.5 - 6.0, row_rect.center().y),
-        Vec2::new(badge_w, 16.0),
-    );
-    ui.painter()
-        .rect_filled(badge_rect, 8.0, cluster.accent_color.gamma_multiply(0.18));
+    let count_galley =
+        ui.fonts_mut(|f| f.layout_no_wrap(count_text, FontId::monospace(11.0), MUTED));
+    let count_w = count_galley.size().x.max(12.0);
+    let count_right = row_rect.right() - 8.0;
+    let count_left = count_right - count_w;
     ui.painter().galley(
         egui::pos2(
-            badge_rect.center().x - count_galley.size().x * 0.5,
-            badge_rect.center().y - count_galley.size().y * 0.5,
+            count_right - count_galley.size().x,
+            row_rect.center().y - count_galley.size().y * 0.5,
         ),
         count_galley,
-        cluster.accent_color,
+        MUTED,
     );
 
     let text_x = left_x + 34.0;
-    let max_text_w = (badge_rect.left() - text_x - 6.0).max(20.0);
+    let max_text_w = (count_left - text_x - 8.0).max(20.0);
     let mut job = egui::text::LayoutJob::single_section(
         cluster.name.clone(),
         egui::TextFormat {
@@ -666,7 +660,7 @@ fn render_cluster_section_with_drag(
         );
         if is_expanded {
             let div_w = inner_ui.available_width().max(60.0);
-            let (div_rect, _) = inner_ui.allocate_exact_size(Vec2::new(div_w, 6.0), Sense::hover());
+            let (div_rect, _) = inner_ui.allocate_exact_size(Vec2::new(div_w, 8.0), Sense::hover());
             inner_ui.painter().hline(
                 (div_rect.left() + 4.0)..=(div_rect.right() - 4.0),
                 div_rect.center().y,
@@ -675,14 +669,14 @@ fn render_cluster_section_with_drag(
 
             if cluster.projects.is_empty() {
                 inner_ui.horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
                     ui.label(
                         RichText::new("Nenhum projeto neste cluster")
-                            .size(11.5)
+                            .size(12.0)
                             .color(SECONDARY),
                     );
                 });
-                inner_ui.add_space(2.0);
+                inner_ui.add_space(4.0);
             } else {
                 for (idx, project) in cluster.projects.iter().enumerate() {
                     if idx > 0 {
@@ -764,7 +758,7 @@ fn render_explorer_node(
     let row_h = 24.0;
     let row_w = ui.available_width().max(100.0);
     let indent_w = 16.0_f32;
-    let left_pad = 6.0_f32;
+    let left_pad = 8.0_f32;
     let sense = if is_draggable_file {
         Sense::click_and_drag()
     } else {
@@ -781,9 +775,9 @@ fn render_explorer_node(
                 row_rect.shrink2(Vec2::new(2., 1.)),
                 4.0,
                 if is_missing {
-                    Color32::from_rgb(76, 54, 34)
+                    WARNING.gamma_multiply(0.22)
                 } else {
-                    Color32::from_rgb(33, 73, 87)
+                    ACCENT.gamma_multiply(0.18)
                 },
             );
         } else if response.hovered() {
@@ -791,14 +785,14 @@ fn render_explorer_node(
                 row_rect.shrink2(Vec2::new(2., 1.)),
                 4.0,
                 if is_missing {
-                    Color32::from_rgb(56, 44, 30)
+                    WARNING.gamma_multiply(0.12)
                 } else {
                     RAISED.gamma_multiply(0.75)
                 },
             );
         }
 
-        let guide_stroke = Stroke::new(1.0, Color32::from_rgb(56, 77, 96));
+        let guide_stroke = Stroke::new(1.0, BORDER);
         let cy = row_rect.center().y.floor() + 0.5;
 
         if depth > 0 {
@@ -989,7 +983,7 @@ fn render_explorer_node(
         }
         if node.truncated {
             ui.horizontal(|ui| {
-                ui.add_space(left_pad + (depth + 1) as f32 * indent_w + 6.0);
+                ui.add_space(left_pad + (depth + 1) as f32 * indent_w + 4.0);
                 label(ui, "Árvore limitada nesta pasta", WARNING, 11.);
             });
         }

@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32, Key, Modifiers};
 use std::collections::BTreeMap;
 
-/// Identificador dos temas disponíveis (e em desenvolvimento) na IDE.
+/// Identificador dos temas disponíveis na IDE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ThemeId {
     #[default]
@@ -45,59 +45,23 @@ pub struct ThemeCardSpec {
     pub error: Color32,
 }
 
-pub const THEME_CATALOG: &[ThemeCardSpec] = &[
-    ThemeCardSpec {
-        id: Some(ThemeId::ObsidianGlacier),
-        name: "Obsidian / Glacier",
-        subtitle: "Vidro frio, relevo sutil e leitura sem distrações.",
-        available: true,
-        canvas: crate::theme::CANVAS,
-        editor: crate::theme::EDITOR,
-        surface: crate::theme::SURFACE,
-        raised: crate::theme::RAISED,
-        border: crate::theme::BORDER,
-        text: crate::theme::TEXT,
-        secondary: crate::theme::SECONDARY,
-        accent: crate::theme::ACCENT,
-        success: crate::theme::SUCCESS,
-        warning: crate::theme::WARNING,
-        error: crate::theme::ERROR,
-    },
-    ThemeCardSpec {
-        id: None,
-        name: "Solaris Nebula",
-        subtitle: "Contraste profundo com destaque âmbar e violeta estelar.",
-        available: false,
-        canvas: Color32::from_rgb(18, 16, 28),
-        editor: Color32::from_rgb(24, 21, 36),
-        surface: Color32::from_rgb(34, 30, 50),
-        raised: Color32::from_rgb(48, 42, 68),
-        border: Color32::from_rgb(68, 59, 96),
-        text: Color32::from_rgb(241, 238, 249),
-        secondary: Color32::from_rgb(180, 170, 206),
-        accent: Color32::from_rgb(245, 178, 72),
-        success: Color32::from_rgb(110, 231, 183),
-        warning: Color32::from_rgb(251, 191, 36),
-        error: Color32::from_rgb(251, 113, 133),
-    },
-    ThemeCardSpec {
-        id: None,
-        name: "Event Horizon",
-        subtitle: "Preto absoluto OLED com acento esmeralda de alta nitidez.",
-        available: false,
-        canvas: Color32::from_rgb(8, 10, 12),
-        editor: Color32::from_rgb(11, 14, 17),
-        surface: Color32::from_rgb(18, 23, 28),
-        raised: Color32::from_rgb(28, 36, 44),
-        border: Color32::from_rgb(38, 49, 59),
-        text: Color32::from_rgb(236, 242, 248),
-        secondary: Color32::from_rgb(150, 165, 178),
-        accent: Color32::from_rgb(74, 222, 168),
-        success: Color32::from_rgb(74, 222, 168),
-        warning: Color32::from_rgb(250, 204, 21),
-        error: Color32::from_rgb(248, 113, 113),
-    },
-];
+pub const THEME_CATALOG: &[ThemeCardSpec] = &[ThemeCardSpec {
+    id: Some(ThemeId::ObsidianGlacier),
+    name: "Obsidian / Glacier",
+    subtitle: "Superfície escura em grafite azulado com leitura opaca no editor",
+    available: true,
+    canvas: crate::theme::CANVAS,
+    editor: crate::theme::EDITOR,
+    surface: crate::theme::SURFACE,
+    raised: crate::theme::RAISED,
+    border: crate::theme::BORDER,
+    text: crate::theme::TEXT,
+    secondary: crate::theme::SECONDARY,
+    accent: crate::theme::ACCENT,
+    success: crate::theme::SUCCESS,
+    warning: crate::theme::WARNING,
+    error: crate::theme::ERROR,
+}];
 
 /// Densidade visual da interface (configuração adicional de aparência).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -109,16 +73,6 @@ pub enum UiDensity {
 }
 
 impl UiDensity {
-    pub const ALL: [Self; 3] = [Self::Compact, Self::Standard, Self::Comfortable];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Compact => "Compacta",
-            Self::Standard => "Padrão",
-            Self::Comfortable => "Confortável",
-        }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Compact => "compact",
@@ -205,17 +159,17 @@ impl ShortcutAction {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Run => "Compila e executa o projeto ou arquivo Java ativo no Terminal Nativo.",
-            Self::Save => "Salva as alterações do documento ativo em disco.",
-            Self::SaveAs => "Salva o documento atual escolhendo um novo destino.",
-            Self::OpenFile => "Abre o seletor de arquivos do sistema.",
-            Self::OpenPalette => "Abre a busca rápida de arquivos, classes e símbolos.",
-            Self::ToggleExplorer => "Mostra ou recolhe o painel lateral do Explorador.",
-            Self::ToggleConsole => "Mostra ou recolhe o painel inferior de Terminal e Problemas.",
-            Self::SplitHorizontal => "Divide o painel focado lado a lado.",
-            Self::SplitVertical => "Divide o painel focado em cima e embaixo.",
-            Self::CloseTab => "Fecha a aba ativa ou o painel focado.",
-            Self::OpenSettings => "Abre ou fecha a janela de Configurações da IDE.",
+            Self::Run => "Compila e executa o projeto ou arquivo Java ativo no Terminal Nativo",
+            Self::Save => "Salva as alterações do documento ativo em disco",
+            Self::SaveAs => "Salva o documento atual escolhendo um novo destino",
+            Self::OpenFile => "Abre o seletor de arquivos do sistema",
+            Self::OpenPalette => "Abre a busca rápida de arquivos, classes e símbolos",
+            Self::ToggleExplorer => "Mostra ou recolhe o painel lateral do Explorador",
+            Self::ToggleConsole => "Mostra ou recolhe o painel inferior de Terminal e Problemas",
+            Self::SplitHorizontal => "Divide o painel focado lado a lado",
+            Self::SplitVertical => "Divide o painel focado em cima e embaixo",
+            Self::CloseTab => "Fecha a aba ativa ou o painel focado",
+            Self::OpenSettings => "Abre ou fecha a janela de Configurações da IDE",
         }
     }
 
