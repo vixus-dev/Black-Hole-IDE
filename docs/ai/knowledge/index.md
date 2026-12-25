@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Carregamento assíncrono e cache LRU de imagens (`issue-interface-003` / GitHub #1) — 2026-12-24
+
+- **Entrega local (`v0.6.12`, branch `fix/issue-01-async-image-cache`)**: implementada `tarefa-interface-003-01` cobrindo `CA-IS-01` a `CA-IS-04`, respeitando as exclusões de escopo (`draw_checkerboard` em `#2` e persistência de workspace em `#5`).
+- **Mudanças principais**:
+  - `MediaDecodeWorker` assíncrono sob demanda em [media.rs](../../../src/app/media.rs) com controle de geração (`epoch`), auto-recovery em desconexão de canal, limite `MAX_IMAGE_BYTES`, estado de carregamento não bloqueante e sincronização de dimensões de volta para `DocumentKind::Image` via `poll_and_sync` ([mod.rs](../../../src/app/mod.rs), [editor.rs](../../../src/app/editor.rs), [chrome_ui.rs](../../../src/app/chrome_ui.rs), [palette.rs](../../../src/app/palette.rs)).
+  - Remoção de `image::image_dimensions(&path)` síncrono em `Document::open` ([documents.rs](../../../src/documents.rs)) e remoção de `fs::metadata(path)` / `candidate.exists()` por frame na thread de UI ([media.rs](../../../src/app/media.rs), [markdown.rs](../../../src/app/markdown.rs)).
+  - Reaproveitamento zero-copy via `egui::ImageData::Color(Arc::clone(...))` ao alternar `Pixelado`/`Suave`, eliminação do duplo decode inicial em imagens `<= 256px`, limpeza de dimensões obsoletas quando `Recarregar` falha e limpeza de buffers de mídia ao trocar de workspace (`clear_panes` em [workspace_ui.rs](../../../src/app/workspace_ui.rs)).
+  - Cache LRU com evicção unitária (`DEFAULT_MAX_INLINE_MD_IMAGES = 64`) e carga assíncrona sob demanda próxima à viewport para imagens inline de Markdown, sem poluição de recência por imagens offscreen (`touch_lru = near_viewport`).
+- **Validação e revisão independente**: revisão técnica independente identificou 1 achado Alto (poluição de LRU offscreen), 3 Médios (zero-copy `Arc<ColorImage>`, limpeza de dimensões em erro de recarga, `clear_panes` na troca de workspace) e 2 Baixos (auto-recovery do worker e lacunas de testes), todos corrigidos e revalidados com `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` e `cargo test --locked`. A issue remota [#1](https://github.com/vixus-dev/Black-Hole-IDE/issues/1) permanece aberta até publicação/merge explícito.
+
 ## Backlog e issues de desempenho (GitHub) — 2026-12-24
 
 - Registro rastreável de áreas, épicos, issues e tarefas em [work-items.md](work-items.md).

@@ -3374,11 +3374,22 @@ fn markdown_preview_media_viewer_and_clean_relative_paths_render_without_error()
         )),
         ..Default::default()
     };
-    let mut out_img = ctx.run_ui(raw.clone(), |ui| {
-        egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
-    });
-    out_img.textures_delta.clear();
-    let img_texts = collect_texts(&out_img.shapes);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let img_texts = loop {
+        let mut out_img = ctx.run_ui(raw.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+        });
+        out_img.textures_delta.clear();
+        let texts = collect_texts(&out_img.shapes);
+        if texts.iter().any(|t| t.contains("2×2 px")) {
+            break texts;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for async media decode; last texts: {texts:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     assert!(
         img_texts
             .iter()
@@ -3392,6 +3403,21 @@ fn markdown_preview_media_viewer_and_clean_relative_paths_render_without_error()
     assert!(
         !img_texts.iter().any(|t| t.contains(r"\\?\")),
         "verbatim prefix must not leak in UI: {img_texts:?}"
+    );
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == img_doc_id)
+            .is_some_and(|d| matches!(
+                d.kind,
+                crate::documents::DocumentKind::Image {
+                    width: 2,
+                    height: 2,
+                    ..
+                }
+            )),
+        "expected async decode to sync image dimensions back into Document"
     );
 
     // Opening Markdown defaults to Preview and renders cleanly in Preview, Split, and Source modes
@@ -3529,8 +3555,21 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
     out_cl.textures_delta.clear();
     let cl_texts = collect_texts(&out_cl.shapes);
     assert!(cl_texts.iter().any(|t| t.contains("Changelog")));
-    assert!(cl_texts.iter().any(|t| t.contains("0.6.11")));
-    assert!(cl_texts.iter().any(|t| t.contains("0.6.10")));
+    assert!(
+        cl_texts
+            .iter()
+            .any(|t| t.contains(crate::changelog::APP_VERSION))
+    );
+    assert!(
+        crate::changelog::CHANGELOG_RELEASES
+            .iter()
+            .any(|r| r.version == "0.6.11")
+    );
+    assert!(
+        crate::changelog::CHANGELOG_RELEASES
+            .iter()
+            .any(|r| r.version == "0.6.10")
+    );
     assert!(
         crate::changelog::CHANGELOG_RELEASES
             .iter()
@@ -3551,10 +3590,11 @@ fn settings_tabs_changelog_rail_and_save_buttons_behave_as_expected() {
             .any(|t| t.contains("Nova versão") || t.contains("VERSÃO ATUAL")),
         "banner de changelog deve sumir após abrir o changelog: {after_texts:?}"
     );
+    let expected_version_card = format!("Black Hole IDE v{}", crate::changelog::APP_VERSION);
     assert!(
         after_texts
             .iter()
-            .any(|t| t.contains("Black Hole IDE v0.6.11")),
+            .any(|t| t.contains(&expected_version_card)),
         "card da versão deve permanecer na barra lateral: {after_texts:?}"
     );
 
@@ -3731,7 +3771,11 @@ fn settings_window_maximize_sidebar_collapse_and_banner_dismiss_x() {
         !collapsed_texts.iter().any(|t| t == "Categorias"),
         "com categorias retraídas, título 'Categorias' deve ocultar-se: {collapsed_texts:?}"
     );
-    assert!(collapsed_texts.iter().any(|t| t == "0.6.11"));
+    assert!(
+        collapsed_texts
+            .iter()
+            .any(|t| t == crate::changelog::APP_VERSION)
+    );
 
     app.ui.settings_sidebar_collapsed = false;
     let mut expanded_out = ctx.run_ui(raw.clone(), |ui| {
@@ -3996,4 +4040,566 @@ fn settings_multikey_shortcuts_ctrl_enter_and_visibility_filters_work() {
             .format_label(),
         "Ctrl+K+S"
     );
+}
+
+fn collect_shape_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for clipped in shapes {
+        if let egui::Shape::Text(t) = &clipped.shape {
+            texts.push(t.galley.text().to_owned());
+        }
+    }
+    texts
+}
+
+fn run_workspace_until<F>(
+    app: &mut BlackHoleApp,
+    ctx: &egui::Context,
+    raw: &egui::RawInput,
+    timeout: std::time::Duration,
+    mut predicate: F,
+) -> Vec<String>
+where
+    F: FnMut(&BlackHoleApp, &[String]) -> bool,
+{
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+        });
+        out.textures_delta.clear();
+        let texts = collect_shape_texts(&out.shapes);
+        if predicate(app, &texts) {
+            return texts;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for async UI condition; last texts: {texts:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn media_viewer_loads_large_image_async_and_handles_eviction_and_errors() {
+    let proj_root = temp_project_dir("media-async-large");
+    fs::create_dir_all(&proj_root).unwrap();
+
+    // Multi-megabyte uncompressed BMP (2048x1536 RGB ~= 9.4 MiB) exercises non-blocking load.
+    let large_path = proj_root.join("backdrop_2k.bmp");
+    let width = 2048u32;
+    let height = 1536u32;
+    let rgb = vec![42u8; (width * height * 3) as usize];
+    image::save_buffer_with_format(
+        &large_path,
+        &rgb,
+        width,
+        height,
+        image::ColorType::Rgb8,
+        image::ImageFormat::Bmp,
+    )
+    .unwrap();
+    assert!(fs::metadata(&large_path).unwrap().len() > 8 * 1024 * 1024);
+
+    let broken_path = proj_root.join("corrupted.png");
+    fs::write(&broken_path, b"not-a-valid-png-payload").unwrap();
+
+    let mut app = BlackHoleApp::new_with_runtime(ExecutionCoordinator::new(Arc::new(|| {})));
+    assert!(app.open_path(large_path.clone()));
+    let large_doc_id = app.editor.active;
+
+    // Opening must not synchronously decode or read dimensions on the UI thread.
+    assert_eq!(app.editor.media.pane_decode_count(), 0);
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == large_doc_id)
+            .is_some_and(|d| matches!(
+                d.kind,
+                crate::documents::DocumentKind::Image {
+                    width: 0,
+                    height: 0,
+                    ..
+                }
+            ))
+    );
+
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1024.0, 680.0),
+        )),
+        ..Default::default()
+    };
+
+    // First frame immediately displays loading state while background worker decodes.
+    let mut first_out = ctx.run_ui(raw.clone(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+    });
+    first_out.textures_delta.clear();
+    let first_texts = collect_shape_texts(&first_out.shapes);
+    assert!(
+        app.editor.media.pane_is_loading(large_doc_id)
+            || app.editor.media.pane_loaded_state(large_doc_id).is_some()
+    );
+    if app.editor.media.pane_is_loading(large_doc_id) {
+        assert!(
+            first_texts
+                .iter()
+                .any(|t| t.contains("Carregando imagem...")),
+            "expected non-blocking loading message on first frame, got: {first_texts:?}"
+        );
+    }
+
+    // Subsequent frames pick up the decoded 2048x1536 image and sync Document dimensions.
+    let loaded_texts = run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(10),
+        |app, texts| {
+            app.editor.media.pane_loaded_state(large_doc_id).is_some()
+                && texts.iter().any(|t| t.contains("2048×1536 px"))
+        },
+    );
+    assert!(loaded_texts.iter().any(|t| t.contains("2048×1536 px")));
+    assert_eq!(
+        app.editor.media.pane_loaded_state(large_doc_id),
+        Some((2048, 1536, false))
+    );
+    assert_eq!(app.editor.media.pane_decode_count(), 1);
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == large_doc_id)
+            .is_some_and(|d| matches!(
+                d.kind,
+                crate::documents::DocumentKind::Image {
+                    width: 2048,
+                    height: 1536,
+                    ..
+                }
+            ))
+    );
+
+    // Corrupted image transitions to non-blocking error state.
+    assert!(app.open_path(broken_path));
+    let broken_doc_id = app.editor.active;
+    let err_texts = run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, texts| {
+            app.editor.media.pane_error(broken_doc_id).is_some()
+                && texts
+                    .iter()
+                    .any(|t| t.contains("Não foi possível decodificar a imagem"))
+        },
+    );
+    assert!(
+        err_texts
+            .iter()
+            .any(|t| t.contains("Não foi possível decodificar a imagem"))
+    );
+
+    // Oversized image (> MAX_IMAGE_BYTES) fails fast without invoking image::open.
+    let oversized_path = proj_root.join("oversized.png");
+    fs::File::create(&oversized_path)
+        .unwrap()
+        .set_len(crate::documents::MAX_IMAGE_BYTES + 1)
+        .unwrap();
+    let decodes_before_oversized = app.editor.media.pane_decode_count();
+    assert!(app.open_path(oversized_path));
+    let oversized_doc_id = app.editor.active;
+    let oversized_texts = run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, texts| {
+            app.editor.media.pane_error(oversized_doc_id).is_some()
+                && texts
+                    .iter()
+                    .any(|t| t.contains("excede o limite de prévia"))
+        },
+    );
+    assert!(
+        oversized_texts
+            .iter()
+            .any(|t| t.contains("excede o limite de prévia"))
+    );
+    assert_eq!(
+        app.editor.media.pane_decode_count(),
+        decodes_before_oversized
+    );
+
+    // Closing a tab immediately after queuing discards stale worker responses deterministically.
+    app.editor.close_tab(large_doc_id);
+    let decodes_before_evict = app.editor.media.pane_decode_count();
+    assert!(app.open_path(large_path));
+    let evicted_doc_id = app.editor.active;
+    let mut queue_out = ctx.run_ui(raw.clone(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+    });
+    queue_out.textures_delta.clear();
+    app.editor.close_tab(evicted_doc_id);
+    let evict_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.editor.media.pane_decode_count() <= decodes_before_evict {
+        assert!(std::time::Instant::now() < evict_deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut drain_out = ctx.run_ui(raw.clone(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+    });
+    drain_out.textures_delta.clear();
+    assert!(!app.editor.media.has_pane_entry(evicted_doc_id));
+}
+
+#[test]
+fn media_viewer_small_image_decodes_once_and_filter_toggle_skips_disk() {
+    let proj_root = temp_project_dir("media-small-filter");
+    fs::create_dir_all(&proj_root).unwrap();
+
+    let sprite_path = proj_root.join("sprite_64.png");
+    let rgba = vec![120u8; 64 * 64 * 4];
+    image::save_buffer_with_format(
+        &sprite_path,
+        &rgba,
+        64,
+        64,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+
+    let mut app = BlackHoleApp::new_with_runtime(ExecutionCoordinator::new(Arc::new(|| {})));
+    assert!(app.open_path(sprite_path.clone()));
+    let doc_id = app.editor.active;
+
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1024.0, 680.0),
+        )),
+        ..Default::default()
+    };
+
+    run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, _| app.editor.media.pane_loaded_state(doc_id).is_some(),
+    );
+
+    // Small <=256px image defaults to pixelated=true on first upload without a second decode.
+    assert_eq!(
+        app.editor.media.pane_loaded_state(doc_id),
+        Some((64, 64, true))
+    );
+    assert_eq!(app.editor.media.pane_decode_count(), 1);
+
+    // Remove the file from disk to prove filter toggles use only the in-memory ColorImage.
+    fs::remove_file(&sprite_path).unwrap();
+
+    for expected_pixelated in [false, true, false, true] {
+        app.editor.media.toggle_pixelated_for_test(doc_id);
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+        });
+        out.textures_delta.clear();
+        assert_eq!(
+            app.editor.media.pane_loaded_state(doc_id),
+            Some((64, 64, expected_pixelated))
+        );
+        assert_eq!(app.editor.media.pane_decode_count(), 1);
+    }
+}
+
+#[test]
+fn media_viewer_idle_frames_do_not_stat_disk_and_reload_picks_up_changes() {
+    let proj_root = temp_project_dir("media-reload");
+    fs::create_dir_all(&proj_root).unwrap();
+
+    let img_path = proj_root.join("tile.png");
+    image::save_buffer_with_format(
+        &img_path,
+        &[200u8; 4 * 4 * 4],
+        4,
+        4,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+
+    let mut app = BlackHoleApp::new_with_runtime(ExecutionCoordinator::new(Arc::new(|| {})));
+    assert!(app.open_path(img_path.clone()));
+    let doc_id = app.editor.active;
+
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1024.0, 680.0),
+        )),
+        ..Default::default()
+    };
+
+    run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, _| app.editor.media.pane_loaded_state(doc_id) == Some((4, 4, true)),
+    );
+    assert_eq!(app.editor.media.pane_decode_count(), 1);
+
+    // Replace the file on disk with a new 12x8 PNG.
+    image::save_buffer_with_format(
+        &img_path,
+        &[90u8; 12 * 8 * 4],
+        12,
+        8,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+
+    // Idle frames must not poll fs::metadata or re-decode automatically.
+    for _ in 0..15 {
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+        });
+        out.textures_delta.clear();
+    }
+    assert_eq!(
+        app.editor.media.pane_loaded_state(doc_id),
+        Some((4, 4, true))
+    );
+    assert_eq!(app.editor.media.pane_decode_count(), 1);
+
+    // Clicking Recarregar queues a fresh async decode and picks up 12x8.
+    let canonical = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .and_then(|d| d.path.clone())
+        .unwrap();
+    app.editor
+        .media
+        .trigger_reload_for_test(&ctx, doc_id, &canonical);
+
+    run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, texts| {
+            app.editor.media.pane_loaded_state(doc_id) == Some((12, 8, true))
+                && texts.iter().any(|t| t.contains("12×8 px"))
+        },
+    );
+    assert_eq!(app.editor.media.pane_decode_count(), 2);
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .is_some_and(|d| matches!(
+                d.kind,
+                crate::documents::DocumentKind::Image {
+                    width: 12,
+                    height: 8,
+                    ..
+                }
+            ))
+    );
+
+    // Rapid consecutive reloads bump epoch and settle on the latest disk version (20x10).
+    let alt_path = proj_root.join("tile_v2.png");
+    image::save_buffer_with_format(
+        &alt_path,
+        &[30u8; 6 * 6 * 4],
+        6,
+        6,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    image::save_buffer_with_format(
+        &img_path,
+        &[60u8; 20 * 10 * 4],
+        20,
+        10,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    app.editor
+        .media
+        .trigger_reload_for_test(&ctx, doc_id, &alt_path);
+    app.editor
+        .media
+        .trigger_reload_for_test(&ctx, doc_id, &canonical);
+    run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, texts| {
+            app.editor.media.pane_loaded_state(doc_id) == Some((20, 10, true))
+                && texts.iter().any(|t| t.contains("20×10 px"))
+        },
+    );
+
+    // Removing the file and clicking Recarregar clears stale dimensions and shows error state.
+    fs::remove_file(&img_path).unwrap();
+    app.editor
+        .media
+        .trigger_reload_for_test(&ctx, doc_id, &canonical);
+    let err_texts = run_workspace_until(
+        &mut app,
+        &ctx,
+        &raw,
+        std::time::Duration::from_secs(5),
+        |app, texts| {
+            app.editor.media.pane_error(doc_id).is_some()
+                && texts
+                    .iter()
+                    .any(|t| t.contains("Não foi possível decodificar a imagem"))
+        },
+    );
+    assert!(
+        !err_texts.iter().any(|t| t.contains("20×10 px")),
+        "stale dimensions must not remain after reload failure: {err_texts:?}"
+    );
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .is_some_and(|d| matches!(
+                d.kind,
+                crate::documents::DocumentKind::Image {
+                    width: 0,
+                    height: 0,
+                    file_size: 0,
+                    ..
+                }
+            ))
+    );
+}
+
+#[test]
+fn markdown_inline_images_async_lru_handles_more_than_24_images_without_thrashing() {
+    let proj_root = temp_project_dir("md-inline-lru");
+    fs::create_dir_all(&proj_root).unwrap();
+
+    let mut image_paths = Vec::new();
+    let mut md_content = String::from("# Galeria com 30 imagens\n\n");
+    let pixel = vec![180u8; 16 * 16 * 4];
+    for idx in 0..30 {
+        let filename = format!("img_{idx:02}.png");
+        let path = proj_root.join(&filename);
+        image::save_buffer_with_format(
+            &path,
+            &pixel,
+            16,
+            16,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        image_paths.push(path);
+        md_content.push_str(&format!("![img-{idx:02}]({filename})\n\n"));
+    }
+
+    let md_path = proj_root.join("GALLERY.md");
+    fs::write(&md_path, &md_content).unwrap();
+
+    let mut app = BlackHoleApp::new_with_runtime(ExecutionCoordinator::new(Arc::new(|| {})));
+    assert!(app.open_path(md_path));
+    let ctx = egui::Context::default();
+    let tall_raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1024.0, 3200.0),
+        )),
+        ..Default::default()
+    };
+
+    // Wait for all 30 inline images to finish decoding asynchronously.
+    run_workspace_until(
+        &mut app,
+        &ctx,
+        &tall_raw,
+        std::time::Duration::from_secs(10),
+        |app, texts| {
+            app.editor.media.inline_decode_count() >= 30
+                && !texts.iter().any(|t| t.contains("Carregando imagem:"))
+        },
+    );
+    assert_eq!(app.editor.media.inline_cache_len(), 30);
+    assert_eq!(app.editor.media.inline_decode_count(), 30);
+
+    // Rendering 10 additional frames must not clear cache or re-decode any image.
+    for _ in 0..10 {
+        let mut out = ctx.run_ui(tall_raw.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.workspace_area_ui(ui));
+        });
+        out.textures_delta.clear();
+    }
+    assert_eq!(app.editor.media.inline_cache_len(), 30);
+    assert_eq!(app.editor.media.inline_decode_count(), 30);
+
+    // Direct LRU unit verification with capacity 24: evicts only the single least-recently-used key.
+    let mut lru = super::media::MediaViewerState::with_inline_capacity(24);
+    for path in &image_paths[..24] {
+        let _ = lru.load_inline_image(&ctx, path);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let ready_count = image_paths[..24]
+            .iter()
+            .filter(|p| {
+                matches!(
+                    lru.peek_inline_image(&ctx, p, false),
+                    Some(super::media::InlineImageStatus::Ready(_))
+                )
+            })
+            .count();
+        if ready_count == 24 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(lru.inline_cache_len(), 24);
+
+    // Offscreen peek (touch_lru = false) must NOT refresh recency of image 0 or 1.
+    assert!(matches!(
+        lru.peek_inline_image(&ctx, &image_paths[1], false),
+        Some(super::media::InlineImageStatus::Ready(_))
+    ));
+    // Touch image 0 as visible (touch_lru = true) so image 1 remains the oldest LRU entry.
+    assert!(matches!(
+        lru.peek_inline_image(&ctx, &image_paths[0], true),
+        Some(super::media::InlineImageStatus::Ready(_))
+    ));
+
+    // Requesting the 25th image must evict ONLY image 1 and keep the other 23 entries intact.
+    let _ = lru.load_inline_image(&ctx, &image_paths[24]);
+    assert_eq!(lru.inline_cache_len(), 24);
+    assert!(!lru.inline_cache_contains(&image_paths[1]));
+    assert!(lru.inline_cache_contains(&image_paths[0]));
+    assert!(lru.inline_cache_contains(&image_paths[24]));
+    for path in &image_paths[2..24] {
+        assert!(lru.inline_cache_contains(path));
+    }
 }

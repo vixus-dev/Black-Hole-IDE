@@ -104,7 +104,7 @@ impl Document {
                 .and_then(|e| e.to_str())
                 .map(|e| e.to_ascii_uppercase())
                 .unwrap_or_else(|| "IMG".to_owned());
-            let (width, height) = image::image_dimensions(&path).unwrap_or((0, 0));
+            // Dimensions are resolved asynchronously in the media viewer to avoid blocking the UI thread.
             return Ok(Self {
                 id,
                 name,
@@ -113,8 +113,8 @@ impl Document {
                 encoding: TextEncoding::Utf8,
                 kind: DocumentKind::Image {
                     format,
-                    width,
-                    height,
+                    width: 0,
+                    height: 0,
                     file_size,
                 },
                 baseline: String::new(),
@@ -1240,8 +1240,8 @@ mod tests {
             doc_img.kind,
             DocumentKind::Image {
                 format: "PNG".to_owned(),
-                width: 1,
-                height: 1,
+                width: 0,
+                height: 0,
                 file_size: fs::metadata(&img_path).unwrap().len(),
             }
         );

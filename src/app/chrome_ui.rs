@@ -523,8 +523,10 @@ impl BlackHoleApp {
                             SECONDARY,
                             12.,
                         );
-                        ui.add_space(12.);
-                        label(ui, format!("{width}×{height} px"), SECONDARY, 12.);
+                        if *width > 0 && *height > 0 {
+                            ui.add_space(12.);
+                            label(ui, format!("{width}×{height} px"), SECONDARY, 12.);
+                        }
                         ui.add_space(12.);
                         label(ui, format.clone(), ACCENT, 12.);
                     }

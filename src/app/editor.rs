@@ -259,6 +259,9 @@ impl BlackHoleApp {
     }
 
     pub(super) fn workspace_area_ui(&mut self, ui: &mut egui::Ui) {
+        self.editor
+            .media
+            .poll_and_sync(ui.ctx(), &mut self.editor.documents);
         self.editor.layout.ensure_console(self.ui.console_open);
         self.editor.sync_from_layout();
 
@@ -1051,6 +1054,9 @@ impl BlackHoleApp {
                         height,
                         file_size,
                     );
+                    self.editor
+                        .media
+                        .sync_resolved_doc_metrics(&mut self.editor.documents);
                 }
                 return;
             }

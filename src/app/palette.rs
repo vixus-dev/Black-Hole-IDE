@@ -1038,11 +1038,12 @@ impl BlackHoleApp {
                             file_size,
                         } => {
                             let size_kb = (*file_size as f64 / 1024.0).max(0.1);
-                            PreviewContent::Binary {
-                                summary: format!(
-                                    "Imagem {format} ({width}×{height} px · {size_kb:.1} KiB)"
-                                ),
-                            }
+                            let summary = if *width > 0 && *height > 0 {
+                                format!("Imagem {format} ({width}×{height} px · {size_kb:.1} KiB)")
+                            } else {
+                                format!("Imagem {format} ({size_kb:.1} KiB)")
+                            };
+                            PreviewContent::Binary { summary }
                         }
                         DocumentKind::Binary {
                             extension,

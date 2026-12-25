@@ -27,6 +27,29 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.12",
+        date: "2026-12-24",
+        title: "Carregamento assíncrono e cache LRU de imagens",
+        summary: "Decodificação de imagens movida para background sem congelar a interface, troca instantânea entre Pixelado/Suave em memória e cache LRU assíncrono para imagens inline em Markdown.",
+        banner_teaser: "Abertura instantânea de imagens em background, filtro Pixelado/Suave sem re-ler disco e cache LRU no Markdown",
+        sections: &[
+            ChangelogSection {
+                title: "Melhorias de Desempenho",
+                items: &[
+                    "Visualizador de mídia agora decodifica imagens em thread worker assíncrona com controle de geração e estado de carregamento não bloqueante, eliminando travamentos ao abrir arquivos grandes.",
+                    "Alternar entre filtros Pixelado e Suave reaproveita o buffer RGBA em memória (zero-copy) sem re-ler nem re-decodificar o disco, eliminando também a dupla decodificação inicial em imagens <= 256 px.",
+                    "Imagens inline no preview de Markdown passam a ser carregadas de forma assíncrona sob demanda com cache LRU de evicção unitária, evitando limpeza total do cache em documentos com 24+ imagens.",
+                ],
+            },
+            ChangelogSection {
+                title: "Correções",
+                items: &[
+                    "Removidas chamadas síncronas de fs::metadata e exists() por frame na renderização de imagens e na abertura inicial de Document::open; o botão Recarregar atualiza sob demanda e limpa dimensões obsoletas em caso de erro.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
         version: "0.6.11",
         date: "2026-12-24",
         title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",
