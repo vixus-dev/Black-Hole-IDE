@@ -1,5 +1,10 @@
 # Conhecimento do projeto
 
+## Backlog e issues de desempenho (GitHub) — 2026-12-24
+
+- Registro rastreável de áreas, épicos, issues e tarefas em [work-items.md](work-items.md).
+- Após investigação de lentidão na `v0.6.11` (`005c7eb`), foram abertas 6 issues independentes no formato WWAI em `vixus-dev/Black-Hole-IDE`: [#1](https://github.com/vixus-dev/Black-Hole-IDE/issues/1) (`issue-interface-003`, carregamento assíncrono de imagens), [#2](https://github.com/vixus-dev/Black-Hole-IDE/issues/2) (`issue-interface-004`, `draw_checkerboard`), [#3](https://github.com/vixus-dev/Black-Hole-IDE/issues/3) (`issue-core-003`, pré-flight de execução sem varredura na UI), [#4](https://github.com/vixus-dev/Black-Hole-IDE/issues/4) (`issue-interface-005`, clonagem do buffer do Terminal), [#5](https://github.com/vixus-dev/Black-Hole-IDE/issues/5) (`issue-core-004`, persistência assíncrona do workspace e varredura da árvore) e [#6](https://github.com/vixus-dev/Black-Hole-IDE/issues/6) (`issue-interface-006`, cache Markdown e custo por frame no editor).
+
 ## Bug recorrente: expansão contínua de janelas redimensionáveis e seções expansíveis (egui) — 2026-12-24
 
 - **Sintoma recorrente**: ao adicionar seções expansíveis/retráteis ou janelas `egui::Window` com `.resizable(true)`, o painel ou a janela cresce continuamente quadro a quadro até preencher toda a tela (ou estourar a largura), em vez de manter tamanho estático.
