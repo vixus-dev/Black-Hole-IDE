@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.12",
+        date: "2026-12-25",
+        title: "Pré-flight de execução em memória sem varredura na UI",
+        summary: "Eliminada a varredura síncrona de disco, leitura de arquivos .class e sondagem bloqueante de JDK na thread de UI durante o pré-flight de execução, movendo a descoberta de snapshots para o worker em segundo plano.",
+        banner_teaser: "Botão Executar e modal pré-Run instantâneos mesmo em projetos Java/Maven grandes",
+        sections: &[ChangelogSection {
+            title: "Melhorias de Desempenho",
+            items: &[
+                "prepare_run_preflight agora opera estritamente em memória sobre o cache de snapshots e documentos abertos, eliminando varreduras recursivas em target/classes, bin e .black-hole na thread de UI.",
+                "Descoberta de snapshots válidos em disco movida para a thread worker (black-hole-launcher) com evento reativo RuntimeEvent::SnapshotDiscovered para atualizar o modal INV-04 em segundo plano e pré-aquecimento ao abrir projetos.",
+                "Status do JDK (cached_jdk_status) é sondado em background no worker sem disparar javac -version na thread de UI, e trigger_run evita chamada duplicada a prepare_run_preflight quando auto_save_run está ativo.",
+                "Análise de package e método main em arquivos Java do disco consolidada em passagem única de remoção de comentários e strings (parse_package_and_has_main).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.11",
         date: "2026-12-24",
         title: "Janela com snap de tela cheia, filtros e atalhos multi-tecla",

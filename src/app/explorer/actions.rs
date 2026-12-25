@@ -337,9 +337,13 @@ impl BlackHoleApp {
         let filter = self.project_tree_filter();
         match read_project_tree_with_options(path, filter) {
             Ok(root) => {
+                let root_path = root.path.clone();
                 self.explorer.projects.push(root);
                 self.explorer.invalidate_tree_cache();
                 self.ui.explorer_open = true;
+                self.exec
+                    .runtime
+                    .prewarm_project_snapshot(root_path, None, None, Vec::new());
                 self.ui.notification = Some((
                     "Projeto importado para o explorador desta sessão".into(),
                     false,

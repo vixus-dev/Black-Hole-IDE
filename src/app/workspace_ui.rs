@@ -475,16 +475,11 @@ impl BlackHoleApp {
         match manifest.settings.jdk_home.clone() {
             Some(jdk_home) => {
                 self.exec.jdk_path_input = jdk_home.display().to_string();
-                if let Err(error) = self.exec.runtime.set_custom_jdk_home(Some(jdk_home)) {
-                    self.ui.notification = Some((
-                        format!("JDK configurado no workspace indisponível: {error}"),
-                        true,
-                    ));
-                }
+                self.exec.runtime.set_custom_jdk_home_async(Some(jdk_home));
             }
             None => {
                 self.exec.jdk_path_input.clear();
-                let _ = self.exec.runtime.set_custom_jdk_home(None);
+                self.exec.runtime.set_custom_jdk_home_async(None);
             }
         }
 
@@ -592,6 +587,7 @@ impl BlackHoleApp {
 
         self.sync_workspace_libs();
         self.refresh_workspace_summaries();
+        self.prewarm_active_project_snapshot();
 
         if missing_count > 0 {
             self.ui.notification = Some((
@@ -619,6 +615,7 @@ impl BlackHoleApp {
         self.ui.palette.invalidate();
         self.sync_workspace_libs();
         self.refresh_workspace_summaries();
+        self.prewarm_active_project_snapshot();
     }
 
     #[cfg_attr(not(test), allow(dead_code))]

@@ -1142,12 +1142,26 @@ pub(super) fn load_latest_snapshot_for_incremental(
 }
 
 fn find_any_valid_main_class(classes_dir: &Path, max_major: Option<u16>) -> Option<String> {
+    find_any_valid_main_class_cancellable(classes_dir, max_major, &|| false)
+}
+
+fn find_any_valid_main_class_cancellable(
+    classes_dir: &Path,
+    max_major: Option<u16>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<String> {
     let mut stack = vec![classes_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if cancelled() {
+            return None;
+        }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            if cancelled() {
+                return None;
+            }
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
@@ -1678,14 +1692,34 @@ pub(super) fn import_reusable_external_build(
     Ok(None)
 }
 
-/// Descoberta rápida para `prepare_run_preflight` (thread de UI):
-/// não executa subprocessos (`mvn`/`javac`) nem varre a árvore inteira do projeto.
+/// Descoberta de snapshot válido em disco executada na thread worker (`black-hole-launcher`),
+/// nunca na thread de UI: não executa subprocessos (`mvn`/`javac`) nem bloqueia `prepare_run_preflight`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn discover_last_valid_snapshot_fast(
     project_key: &ProjectKey,
     main_source_hint: Option<&str>,
     active_doc_path: Option<&Path>,
     open_java_docs: &[SourceInput],
 ) -> Option<SnapshotSummary> {
+    discover_last_valid_snapshot_cancellable(
+        project_key,
+        main_source_hint,
+        active_doc_path,
+        open_java_docs,
+        &|| false,
+    )
+}
+
+pub(super) fn discover_last_valid_snapshot_cancellable(
+    project_key: &ProjectKey,
+    main_source_hint: Option<&str>,
+    active_doc_path: Option<&Path>,
+    open_java_docs: &[SourceInput],
+    cancelled: &dyn Fn() -> bool,
+) -> Option<SnapshotSummary> {
+    if cancelled() {
+        return None;
+    }
     let ProjectKey::Directory(project_root) = project_key else {
         return None;
     };
@@ -1700,6 +1734,9 @@ pub(super) fn discover_last_valid_snapshot_fast(
     .ok();
 
     for (dir_num, snap_dir) in list_disk_snapshot_dirs(project_root) {
+        if cancelled() {
+            return None;
+        }
         let Some(classes_dir) = snapshot_classes_dir(&snap_dir) else {
             continue;
         };
@@ -1735,7 +1772,7 @@ pub(super) fn discover_last_valid_snapshot_fast(
             .as_deref()
             .filter(|m| validate_class_header(&classes_dir.join(main_class_to_rel_path(m)), None))
             .map(str::to_owned)
-            .or_else(|| find_any_valid_main_class(&classes_dir, None));
+            .or_else(|| find_any_valid_main_class_cancellable(&classes_dir, None, cancelled));
         if let Some(main_class) = chosen_main {
             return Some(SnapshotSummary {
                 id: next_sequence(),
@@ -1749,9 +1786,16 @@ pub(super) fn discover_last_valid_snapshot_fast(
         }
     }
 
+    if cancelled() {
+        return None;
+    }
+
     let search_dirs = ancestor_dirs_up_to(active_doc_path, project_root);
     let mut candidate_dirs: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     for dir in &search_dirs {
+        if cancelled() {
+            return None;
+        }
         let local_jars = collect_project_local_jars(project_root, Some(dir));
         candidate_dirs.push((dir.join("target").join("classes"), local_jars.clone()));
         candidate_dirs.push((
@@ -1786,6 +1830,9 @@ pub(super) fn discover_last_valid_snapshot_fast(
     if let Some(target_main) = hint_main {
         let rel_main = main_class_to_rel_path(&target_main);
         for (classes_dir, extra_classpath) in &candidate_dirs {
+            if cancelled() {
+                return None;
+            }
             if validate_class_header(&classes_dir.join(&rel_main), None) {
                 return Some(SnapshotSummary {
                     id: next_sequence(),
@@ -1801,8 +1848,12 @@ pub(super) fn discover_last_valid_snapshot_fast(
     }
 
     for (classes_dir, extra_classpath) in candidate_dirs {
+        if cancelled() {
+            return None;
+        }
         if classes_dir.is_dir()
-            && let Some(found_main) = find_any_valid_main_class(&classes_dir, None)
+            && let Some(found_main) =
+                find_any_valid_main_class_cancellable(&classes_dir, None, cancelled)
         {
             return Some(SnapshotSummary {
                 id: next_sequence(),

@@ -249,7 +249,7 @@ impl BlackHoleApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(16.);
-                let jdk_ok = self.exec.runtime.jdk_status().is_ok();
+                let jdk_ok = !matches!(self.exec.runtime.cached_jdk_status(), Some(Err(_)));
                 let has_target =
                     self.editor.target_document().is_some() || !self.explorer.projects.is_empty();
                 let can_run = jdk_ok && has_target;
@@ -443,7 +443,7 @@ impl BlackHoleApp {
             .format_label();
         ui.horizontal_centered(|ui| {
             ui.add_space(12.);
-            if let Err(error) = self.exec.runtime.jdk_status() {
+            if let Some(Err(error)) = self.exec.runtime.cached_jdk_status() {
                 let warn_resp = ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.;
                     let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.), Sense::hover());

@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Pré-flight de execução estritamente em memória (`issue-core-003` / GitHub #3) — 2026-12-25
+
+- **Entrega local (`v0.6.12`, branch `fix/issue-03-preflight-no-ui-scan`, derivada de `develop`)**: implementadas `tarefa-core-003-01` e `tarefa-core-003-02` cobrindo `CA-IS-01` a `CA-IS-04`.
+- **Mudanças principais**:
+  - `prepare_run_preflight` ([coordinator.rs](../../../src/runtime/coordinator.rs)) passou a operar estritamente em memória via `cached_last_valid_snapshot`, sem `fs::read_dir`, `fs::read`, `stat` de classpath ou chamada duplicada a `discover_last_valid_snapshot_fast` na thread de UI.
+  - Descoberta de snapshots em disco (`discover_last_valid_snapshot_cancellable` em [snapshot_cache.rs](../../../src/runtime/snapshot_cache.rs)) movida para a thread worker (`black-hole-launcher`) via `WorkerCommand::DiscoverSnapshot`, cancelável por geração (`discovery_gen`) quando uma execução real é iniciada, emitindo `RuntimeEvent::SnapshotDiscovered` ([types.rs](../../../src/runtime/types.rs)) para preencher `pre_run_modal.last_valid_snapshot` reativamente ([execution.rs](../../../src/app/execution.rs)) e com pré-aquecimento ao montar workspace/projeto ([workspace_ui.rs](../../../src/app/workspace_ui.rs), [actions.rs](../../../src/app/explorer/actions.rs)).
+  - Sondagem de JDK movida para background no startup/restauração de workspace (`WorkerCommand::ProbeJdk` + `cached_jdk_status` + `set_custom_jdk_home_async`), removendo chamadas síncronas a `jdk_status()` da UI ([chrome_ui.rs](../../../src/app/chrome_ui.rs), [settings_ui.rs](../../../src/app/settings_ui.rs), [execution.rs](../../../src/app/execution.rs), [workspace_ui.rs](../../../src/app/workspace_ui.rs)).
+  - Eliminada a segunda chamada redundante a `prepare_run_preflight` em `trigger_run` quando `auto_save_run` está ativo (`dirty_project_doc_ids` antes de `prepare_run_preflight`), e consolidada a análise de `package` + `main` em passagem única (`parse_package_and_has_main` em [java_source.rs](../../../src/runtime/java_source.rs)).
+- **Testes automatizados e revisão**: `prepare_run_preflight_does_not_scan_populated_target_classes_or_block_ui` ([src/runtime/tests.rs](../../../src/runtime/tests.rs)) com 1.500 arquivos `.class` em `target/classes`, `pre_run_modal_receives_async_snapshot_discovery_and_shows_preparing_state` e `inv04_matrix_all_eight_cases_and_ui_flows` ([src/app/tests.rs](../../../src/app/tests.rs)). Revisão técnica independente apontou 2 achados Médios (`apply_jdk_path` síncrono em Configurações e `is_custom` em `set_custom_jdk_home_async(None)`) e 4 Baixos (guardas de `Condvar`, corrida após `cancelled()`, evicção de snapshot ausente em `handle_run_snapshot` e guarda em `probe_jdk_and_cache`), todos corrigidos e revalidados com `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` e `cargo test --locked`. A issue remota [#3](https://github.com/vixus-dev/Black-Hole-IDE/issues/3) permanece aberta até publicação/merge explícito.
+
 ## Backlog e issues de desempenho (GitHub) — 2026-12-24
 
 - Registro rastreável de áreas, épicos, issues e tarefas em [work-items.md](work-items.md).
