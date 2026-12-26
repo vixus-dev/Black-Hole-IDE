@@ -1,21 +1,6 @@
 use super::*;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn temp_project_dir(label: &str) -> PathBuf {
-    let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!(
-        "black-hole-projects-{}-{}-{seq}",
-        label,
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    root
-}
 
 #[test]
 fn supported_java_versions_cover_1_8_through_25_with_exact_lts_flags() {
@@ -88,7 +73,6 @@ fn java_version_parsing_handles_jdk_strings_and_rejects_out_of_range() {
         Some(JavaVersionSpec::JAVA_25)
     );
 
-    // Versões fora da faixa 1.8–25 são extraídas como major, mas rejeitadas por `parse`.
     assert_eq!(JavaVersionSpec::parse_major_number("1.7.0_80"), Some(7));
     assert_eq!(JavaVersionSpec::parse("1.7.0_80"), None);
     assert_eq!(JavaVersionSpec::parse_major_number("26.0.1"), Some(26));
@@ -125,7 +109,6 @@ fn project_metadata_atomic_roundtrip_preserves_all_fields_and_unicode() {
     assert!(saved_path.is_file());
     assert!(project_dir.join(".black-hole").join(".gitignore").is_file());
 
-    // Nenhum arquivo temporário deve permanecer após gravação atômica.
     let leftover_tmps: Vec<_> = fs::read_dir(project_dir.join(".black-hole"))
         .unwrap()
         .flatten()
@@ -136,7 +119,6 @@ fn project_metadata_atomic_roundtrip_preserves_all_fields_and_unicode() {
     let reloaded = load_project_metadata(&project_dir).unwrap().unwrap();
     assert_eq!(reloaded, metadata);
 
-    // Sobrescrita atômica posterior atualiza para Maven + Java 1.8.
     let updated = ProjectMetadata {
         schema_version: PROJECT_METADATA_SCHEMA_VERSION,
         kind: ProjectKind::Maven,
@@ -209,20 +191,17 @@ fn corrupted_or_unsafe_project_metadata_fails_safely() {
         );
     }
 
-    // Arquivo corrompido em disco retorna Err em load_project_metadata.
     let project_dir = temp_project_dir("corrupted-disk");
     let meta_path = project_metadata_path(&project_dir);
     fs::create_dir_all(meta_path.parent().unwrap()).unwrap();
     fs::write(&meta_path, "conteudo_totalmente_corrompido").unwrap();
     assert!(load_project_metadata(&project_dir).is_err());
 
-    // Arquivo acima do limite de tamanho é recusado antes da leitura.
     let oversized = "a".repeat((MAX_PROJECT_METADATA_BYTES as usize) + 64);
     fs::write(&meta_path, oversized).unwrap();
     let size_err = load_project_metadata(&project_dir).unwrap_err();
     assert!(size_err.contains("tamanho máximo"));
 
-    // Validação bloqueia CopyToLib absoluto, root-relative, drive-relative, '.' e controle em jdk_home.
     for bad_rel in [r"C:\libs\abs.jar", r"\lib\evil.jar", r"C:evil.jar", "."] {
         let mut bad_copy = ProjectMetadata::default();
         bad_copy.classpath.push(ClasspathEntry::new(
