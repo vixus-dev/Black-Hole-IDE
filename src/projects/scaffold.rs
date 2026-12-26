@@ -2,7 +2,8 @@ use super::fs_io::{
     ScaffoldRollbackGuard, path_to_utf8, validate_empty_or_new_project_root, validate_path_field,
     validate_regular_source_file,
 };
-use super::model::ProjectKind;
+use super::metadata::MAX_DESCRIPTION_LEN;
+use super::model::{JavaVersionSpec, ProjectKind};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -431,6 +432,50 @@ fn prevalidate_binary_sources(plan: &[PlannedFile]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(super) fn normalize_description(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    if text.contains('\0') {
+        return Err("A descrição do projeto contém byte NUL inválido.".to_owned());
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_DESCRIPTION_LEN {
+        return Err(format!(
+            "A descrição do projeto excede o limite de {MAX_DESCRIPTION_LEN} bytes."
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+pub(super) fn render_standard_main_java(base_package: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(pkg) = base_package {
+        out.push_str(&format!("package {pkg};\n\n"));
+    }
+    out.push_str(
+        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, World!\");\n    }\n}\n",
+    );
+    out
+}
+
+pub(super) fn render_project_readme(
+    project_name: &str,
+    description: Option<&str>,
+    java_version: JavaVersionSpec,
+) -> String {
+    match description {
+        Some(desc) => format!("# {project_name}\n\n{desc}\n"),
+        None => format!(
+            "# {project_name}\n\nProjeto criado na Black Hole IDE ({}).\n",
+            java_version.display_label()
+        ),
+    }
 }
 
 pub(super) fn is_forbidden_filename_char(ch: char) -> bool {

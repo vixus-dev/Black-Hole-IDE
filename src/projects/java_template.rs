@@ -1,12 +1,12 @@
 use super::fs_io::{path_to_utf8, validate_path_field};
-use super::metadata::{MAX_CLASSPATH_ENTRIES, MAX_DESCRIPTION_LEN, serialize_project_metadata};
+use super::metadata::{MAX_CLASSPATH_ENTRIES, serialize_project_metadata};
 use super::model::{
     ClasspathEntry, ClasspathEntryKind, JavaVersionSpec, ProjectCreationMode, ProjectKind,
     ProjectMetadata,
 };
 use super::scaffold::{
     PlannedFile, ProjectScaffoldProvider, is_forbidden_filename_char, is_reserved_windows_name,
-    validate_java_package, validate_project_name,
+    normalize_description, render_project_readme, validate_java_package, validate_project_name,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -111,7 +111,7 @@ impl JavaProjectConfig {
             let main_path = code_dir.join("Main.java");
             plan.push(PlannedFile::text(
                 main_path,
-                render_main_java(package_dotted),
+                super::scaffold::render_standard_main_java(package_dotted),
             ));
         }
 
@@ -127,7 +127,7 @@ impl JavaProjectConfig {
         if create_readme {
             plan.push(PlannedFile::text(
                 "README.md",
-                render_readme(
+                render_project_readme(
                     project_name,
                     metadata.description.as_deref(),
                     self.java_version,
@@ -280,51 +280,7 @@ fn normalize_dedup_key(raw: &str) -> String {
     }
 }
 
-fn normalize_description(raw: Option<&str>) -> Result<Option<String>, String> {
-    let Some(text) = raw else {
-        return Ok(None);
-    };
-    if text.contains('\0') {
-        return Err("A descrição do projeto contém byte NUL inválido.".to_owned());
-    }
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    if trimmed.len() > MAX_DESCRIPTION_LEN {
-        return Err(format!(
-            "A descrição do projeto excede o limite de {MAX_DESCRIPTION_LEN} bytes."
-        ));
-    }
-    Ok(Some(trimmed.to_owned()))
-}
-
-fn render_main_java(base_package: Option<&str>) -> String {
-    let mut out = String::new();
-    if let Some(pkg) = base_package {
-        out.push_str(&format!("package {pkg};\n\n"));
-    }
-    out.push_str(
-        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, World!\");\n    }\n}\n",
-    );
-    out
-}
-
 fn render_java_gitignore() -> String {
     "# Black Hole IDE\n.black-hole/\n\n# Artefatos compilados Java\n*.class\n*.war\n*.ear\nout/\nbuild/\ntarget/\n\n# Logs da JVM\nhs_err_pid*.log\nreplay_pid*.log\n*.log\n"
         .to_owned()
-}
-
-fn render_readme(
-    project_name: &str,
-    description: Option<&str>,
-    java_version: JavaVersionSpec,
-) -> String {
-    match description {
-        Some(desc) => format!("# {project_name}\n\n{desc}\n"),
-        None => format!(
-            "# {project_name}\n\nProjeto criado na Black Hole IDE ({}).\n",
-            java_version.display_label()
-        ),
-    }
 }

@@ -8,6 +8,10 @@ mod fs_io;
 #[cfg_attr(not(test), allow(dead_code))]
 mod java_template;
 #[cfg_attr(not(test), allow(dead_code))]
+mod maven_catalog;
+#[cfg_attr(not(test), allow(dead_code))]
+mod maven_template;
+#[cfg_attr(not(test), allow(dead_code))]
 mod metadata;
 #[cfg_attr(not(test), allow(dead_code))]
 mod model;
@@ -19,6 +23,20 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use java_template::JavaProjectConfig;
+#[allow(unused_imports)]
+pub use maven_catalog::{
+    LOMBOK_VERSION, MAVEN_COMPILER_PLUGIN_VERSION, MAVEN_SUREFIRE_PLUGIN_VERSION,
+    MavenCatalogDependency, MavenCatalogModule, MavenCompatibilityIssue, MavenCoordinate,
+    MavenModuleCatalogProvider, MavenModuleCategory, MavenScope, MavenSpecialEffect,
+    OFFLINE_MAVEN_MODULES, OfflineMavenCatalog, SPRING_BOOT_PARENT_VERSION,
+    recommended_java_for_modules, validate_maven_coordinate_part,
+    validate_maven_module_compatibility, validate_maven_version,
+};
+#[allow(unused_imports)]
+pub use maven_template::{
+    DEFAULT_MAVEN_GROUP_ID, DEFAULT_MAVEN_VERSION, MavenProjectConfig, escape_xml_text,
+    slugify_maven_artifact_id,
+};
 #[allow(unused_imports)]
 pub use metadata::{
     MAX_CLASSPATH_ENTRIES, MAX_DESCRIPTION_LEN, MAX_PROJECT_METADATA_BYTES,

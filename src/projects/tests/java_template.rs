@@ -2,26 +2,6 @@ use super::*;
 use std::fs;
 use std::path::PathBuf;
 
-fn assert_plan_matches_disk_exactly(plan: &[PlannedFile], project_root: &std::path::Path) {
-    let disk_tree = collect_disk_tree(project_root);
-    let mut expected = std::collections::BTreeMap::new();
-    for item in plan {
-        let key = item.relative_display_path();
-        match &item.kind {
-            PlannedFileKind::Directory => {
-                expected.insert(key, DiskEntrySnapshot::Dir);
-            }
-            PlannedFileKind::TextFile { content } => {
-                expected.insert(key, DiskEntrySnapshot::File(content.as_bytes().to_vec()));
-            }
-            PlannedFileKind::BinaryCopy { source } => {
-                expected.insert(key, DiskEntrySnapshot::File(fs::read(source).unwrap()));
-            }
-        }
-    }
-    assert_eq!(disk_tree, expected);
-}
-
 #[test]
 fn plan_project_files_never_touches_disk_and_matches_java_simple_materialization() {
     let base = temp_project_dir("java-simple");

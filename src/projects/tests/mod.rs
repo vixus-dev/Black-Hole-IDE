@@ -5,8 +5,30 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod java_template;
+mod maven_catalog;
+mod maven_template;
 mod metadata;
 mod scaffold;
+
+pub(super) fn assert_plan_matches_disk_exactly(plan: &[PlannedFile], project_root: &Path) {
+    let disk_tree = collect_disk_tree(project_root);
+    let mut expected = BTreeMap::new();
+    for item in plan {
+        let key = item.relative_display_path();
+        match &item.kind {
+            PlannedFileKind::Directory => {
+                expected.insert(key, DiskEntrySnapshot::Dir);
+            }
+            PlannedFileKind::TextFile { content } => {
+                expected.insert(key, DiskEntrySnapshot::File(content.as_bytes().to_vec()));
+            }
+            PlannedFileKind::BinaryCopy { source } => {
+                expected.insert(key, DiskEntrySnapshot::File(fs::read(source).unwrap()));
+            }
+        }
+    }
+    assert_eq!(disk_tree, expected);
+}
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
