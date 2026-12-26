@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Color32, Key, Modifiers};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// Identificador dos temas disponíveis na IDE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -412,6 +413,7 @@ pub struct IdePreferences {
     pub theme_id: ThemeId,
     pub shortcuts: ShortcutMap,
     pub last_seen_changelog_version: Option<String>,
+    pub default_projects_dir: Option<PathBuf>,
     // Configurações gerais adicionais (comportamento da IDE)
     pub restore_last_workspace: bool,
     pub confirm_before_exit: bool,
@@ -442,6 +444,7 @@ impl Default for IdePreferences {
             theme_id: ThemeId::ObsidianGlacier,
             shortcuts: ShortcutMap::default(),
             last_seen_changelog_version: None,
+            default_projects_dir: None,
             restore_last_workspace: true,
             confirm_before_exit: true,
             auto_check_updates: true,

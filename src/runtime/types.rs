@@ -13,8 +13,29 @@ pub type RunInstanceId = u64;
 pub struct JdkInfo {
     pub home: PathBuf,
     pub version: String,
+    pub major_version: u16,
     pub java_bin: PathBuf,
     pub javac_bin: PathBuf,
+}
+
+impl JdkInfo {
+    #[allow(dead_code)]
+    pub fn version_spec(&self) -> Option<crate::projects::JavaVersionSpec> {
+        crate::projects::JavaVersionSpec::from_major(self.major_version)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct JdkDiscoveryResult {
+    pub jdks: Vec<JdkInfo>,
+    pub preferred_index: Option<usize>,
+}
+
+impl JdkDiscoveryResult {
+    #[allow(dead_code)]
+    pub fn preferred(&self) -> Option<&JdkInfo> {
+        self.preferred_index.and_then(|idx| self.jdks.get(idx))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

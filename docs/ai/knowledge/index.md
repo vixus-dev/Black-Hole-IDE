@@ -1,5 +1,14 @@
 # Conhecimento do projeto
 
+## Detector assíncrono multi-JDK (1.8–25) e metadados por projeto (`issue-core-005` / GitHub #12) — 2026-12-26
+
+- **Entrega na branch `feat/issue-12-multi-jdk-project-metadata` (`v0.6.20`, gate pré-MR Jacquin aprovado após correção de `M-01`/`B-01`/`B-02`):** implementada `tarefa-core-005-01` (1/9 do `epico-002`) cobrindo `CA-IS-01` a `CA-IS-04`.
+- **Mudanças principais:**
+  - Novo módulo de domínio `src/projects/` (`mod.rs`, `model.rs`, `metadata.rs`, `fs_io.rs`, `tests.rs`, sem dependência de `egui`/`eframe`/`crate::app`): `JavaVersionSpec` com lista fixa `SUPPORTED_JAVA_VERSIONS` (`1.8`–`25`, LTS em `8, 11, 17, 21, 25`, formatação `--release`/`pom.xml` e `parse_exact_code`), `ProjectKind`, `ClasspathEntryKind`, `ClasspathEntry`, `ProjectMetadata` e persistência atômica `.dat` em `<projeto>/.black-hole/project.dat` com rejeição de path traversal, caminhos *root-relative*/*drive-relative* no Windows (`CopyToLib`) e symlinks/reparse points em `.black-hole` e `project.dat`.
+  - Evolução de `src/runtime/jdk.rs` e `src/runtime/types.rs`: `JdkInfo.major_version`, `validate_jdk_home` generalizado para JDKs válidos de `1.8` a `25`, `discover_jdks_in_roots` / `discover_installed_jdks` (ordenação numérica descendente, deduplicação canônica e prioridade JDK 21 → maior LTS → mais recente) e `discover_installed_jdks_async` / `JdkDiscoveryHandle` não bloqueante com `WakeCallback`.
+  - Preferência global `default_projects_dir: Option<PathBuf>` em `IdePreferences` (`src/settings.rs`) persistida em `preferences.dat` (`src/workspace/codec_state.rs`).
+- **Validação:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (136 passed, 0 failed, 1 ignored), `check-modularity.ps1` (`WorkingTree` e `Diff`, 15/15 `OK`, `0` violações) e gate pré-MR Jacquin `APROVADO` (`4b833e2`).
+
 ## Regras de modularidade de código e governança WWAI (`issue-core-011` / GitHub #21) — 2026-12-25
 
 - **Entrega validada na branch `docs/issue-21-modularity-governance` (`v0.6.18`, gate pré-MR Jacquin aprovado):** implementada `tarefa-core-011-01` cobrindo `CA-IS-01` a `CA-IS-03`.

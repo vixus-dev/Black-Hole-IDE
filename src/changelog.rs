@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.20",
+        date: "2026-12-26",
+        title: "Detector assíncrono multi-JDK (1.8–25) e metadados por projeto",
+        summary: "Fundação do ciclo de criação real de projetos da v0.7.0: catálogo fixo de versões Java 1.8–25 com identificação de LTS, descoberta assíncrona de múltiplos JDKs sem bloquear a UI, persistência atômica de metadados em .black-hole/project.dat e preferência global de pasta padrão de projetos.",
+        banner_teaser: "Suporte multi-JDK (1.8–25) com detecção assíncrona e metadados .black-hole/project.dat",
+        sections: &[ChangelogSection {
+            title: "Novidades (Base v0.7.0)",
+            items: &[
+                "Novo módulo src/projects/ (model, metadata, fs_io) com catálogo fixo JavaVersionSpec (1.8 a 25, LTS em 8/11/17/21/25), ProjectKind, ClasspathEntry e persistência atômica em <projeto>/.black-hole/project.dat com validação defensiva contra path traversal e symlinks.",
+                "Validação generalizada de JDKs em src/runtime/jdk.rs para qualquer JDK completo de 1.8 a 25 (removendo restrições a JDK 21) e descoberta assíncrona em background (discover_installed_jdks_async) com deduplicação e prioridade para JDK 21 → maior LTS → mais recente.",
+                "Nova preferência global default_projects_dir persistida em IdePreferences (preferences.dat).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.19",
         date: "2026-12-25",
         title: "Modularização dos monolitos em submódulos coesos",

@@ -18,7 +18,12 @@ fn jvm_safe_path_strips_windows_verbatim_prefix() {
 fn invalid_jdk_home_returns_clear_actionable_error() {
     let missing = test_root("invalid-jdk").join("absent-jdk");
     let err = validate_jdk_home(&missing).unwrap_err();
-    assert!(err.contains("JDK 21"));
+    assert!(err.contains("JDK não encontrado"), "err={err}");
+    assert!(err.contains("1.8 a 25"), "err={err}");
+    assert!(
+        !err.contains("JDK 21"),
+        "mensagem não deve restringir a JDK 21: {err}"
+    );
 }
 
 #[test]
