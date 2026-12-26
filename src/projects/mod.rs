@@ -18,6 +18,8 @@ mod model;
 #[cfg_attr(not(test), allow(dead_code))]
 mod post_create;
 #[cfg_attr(not(test), allow(dead_code))]
+mod presets;
+#[cfg_attr(not(test), allow(dead_code))]
 mod scaffold;
 
 #[cfg(test)]
@@ -58,6 +60,15 @@ pub use post_create::{
     PostCreateRequest, PostCreateStep, PostCreateStepOutcome, PostCreateWorker, ToolAvailability,
     ToolProbeHandle, ToolProbeSources, probe_creation_tools, probe_creation_tools_async,
     probe_creation_tools_with, probe_creation_tools_with_async,
+};
+#[allow(unused_imports)]
+pub use presets::{
+    BUILTIN_JAVA_21_CLI_ID, BUILTIN_MAVEN_21_STANDARD_ID, BUILTIN_SPRING_BOOT_WEB_21_ID,
+    MAX_PRESET_FILE_BYTES, MAX_PRESET_ID_LEN, MAX_PRESET_MANUAL_DEPS, MAX_PRESET_MODULES,
+    MAX_PRESET_NAME_LEN, PROJECT_PRESET_SCHEMA_VERSION, ProjectPreset, ProjectPresetStore,
+    builtin_presets, deserialize_project_preset, export_preset_to_file, find_builtin_preset,
+    is_builtin_preset_id, parse_bhpreset_file, serialize_project_preset, slugify_preset_id,
+    validate_preset_id, validate_preset_name, validate_project_preset,
 };
 #[allow(unused_imports)]
 pub use scaffold::{
