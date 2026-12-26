@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod core;
+mod jdk;
 mod libs;
 mod maven;
 mod preflight;

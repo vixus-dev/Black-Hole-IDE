@@ -176,6 +176,12 @@ pub(super) fn serialize_preferences(prefs: &IdePreferences) -> String {
             escape_value(version)
         ));
     }
+    if let Some(projects_dir) = prefs.default_projects_dir.as_deref()
+        && let Ok(utf8) = path_to_utf8(projects_dir)
+        && !utf8.trim().is_empty()
+    {
+        out.push_str(&format!("default_projects_dir={}\n", escape_value(utf8)));
+    }
     out.push_str(&format!(
         "restore_last_workspace={}\n",
         prefs.restore_last_workspace
@@ -265,6 +271,12 @@ pub(super) fn deserialize_preferences(input: &str) -> Result<IdePreferences, Str
                 let decoded = unescape_value(value)?;
                 if !decoded.trim().is_empty() {
                     prefs.last_seen_changelog_version = Some(decoded);
+                }
+            }
+            "default_projects_dir" => {
+                let decoded = decode_path_value(value, key)?;
+                if !decoded.to_string_lossy().trim().is_empty() {
+                    prefs.default_projects_dir = Some(decoded);
                 }
             }
             "restore_last_workspace" => {
