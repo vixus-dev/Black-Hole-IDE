@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.4",
+        date: "2026-12-26",
+        title: "Persistência global de Presets de Projeto, presets nativos e Exportar/Importar (.bhpreset)",
+        summary: "Novo armazenamento global de Presets de Projeto em src/projects/presets/ (%LOCALAPPDATA%\\.blackhole\\presets/) com CRUD completo, 3 presets nativos de fábrica somente leitura e exportação/importação validada em .bhpreset com resolução automática de colisões.",
+        banner_teaser: "Presets globais de projeto, presets nativos e Exportar/Importar (.bhpreset)",
+        sections: &[ChangelogSection {
+            title: "Presets de Projeto (#17)",
+            items: &[
+                "Novo módulo src/projects/presets/ (ProjectPreset e ProjectPresetStore) persistindo especificações completas de projetos Java e Maven (incluindo módulos, coordenadas manuais, classpath, flags de scaffolding, pasta-base e cluster opcionais) em <root>/presets/<id>.dat.",
+                "Três presets nativos de fábrica somente leitura (Java 21 CLI (Simples), Maven Java 21 Padrão e Spring Boot Web API (Java 21)) protegidos contra exclusão/sobrescrita direta e duplicáveis para personalização.",
+                "Exportação e importação em arquivo .bhpreset (export_preset_to_file / import_preset_from_file) com schema_version=1, limite de 512 KiB, validação defensiva contra dados corrompidos/path traversal e resolução automática de colisões de ID e nome.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.3",
         date: "2026-12-26",
         title: "Pós-processamento assíncrono na criação de projetos (git init e Maven Wrapper mvnw)",

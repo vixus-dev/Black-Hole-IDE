@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Persistência global de Presets de Projeto, presets nativos e Exportar/Importar (`.bhpreset`) (`issue-core-010` / GitHub #17) — 2026-12-26
+
+- **Entrega na branch `feat/issue-17-project-presets` (`v0.7.4`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-010-01` (6/9 do `epico-002`, empilhada sobre `feat/issue-16-post-create-git-mvnw`).
+- **Mudanças principais:**
+  - `src/projects/presets/{mod.rs, builtins.rs, codec.rs, store.rs}`: modelo `ProjectPreset`, store global `ProjectPresetStore` em `<root>/presets/<id>.dat` (`default_workspace_root()`), CRUD completo (`list_presets`, `load_preset`, `create_preset`, `update_preset`, `duplicate_preset`, `delete_preset`) com escrita atômica e guarda contra links simbólicos/junções.
+  - Três presets nativos de fábrica (`Java 21 CLI (Simples)`, `Maven Java 21 Padrão`, `Spring Boot Web API (Java 21)`) somente leitura, protegidos contra exclusão/sobrescrita e duplicáveis.
+  - Exportar/Importar `.bhpreset` (`export_preset_to_file`, `parse_bhpreset_file`, `import_preset_from_file`) com `schema_version=1`, limite de `512 KiB`, validação estrita de entradas e resolução automática de colisões de ID e nome.
+  - Suíte modular estendida com `src/projects/tests/presets.rs` (4 testes).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=1` (`157 passed, 0 failed, 1 ignored` pré-existente fora do sandbox), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO`.
+
 ## Pós-processamento assíncrono na criação de projetos (`git init` e Maven Wrapper `mvnw`) (`issue-core-009` / GitHub #16) — 2026-12-26
 
 - **Entrega na branch `feat/issue-16-post-create-git-mvnw` (`v0.7.3`, `CA-IS-01` a `CA-IS-03`):** implementada `tarefa-core-009-01` (5/9 do `epico-002`, empilhada sobre `issue-core-008` / `#15`).
