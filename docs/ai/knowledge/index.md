@@ -1,5 +1,14 @@
 # Conhecimento do projeto
 
+## Catálogo curado offline de Módulos Maven e scaffolding Maven (Simples e Avançado) (`issue-core-008` / GitHub #15) — 2026-12-26
+
+- **Entrega na branch `feat/issue-15-maven-catalog-scaffolding` (`v0.7.2`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-008-01` (4/9 do `epico-002`, empilhada sobre `issue-core-007` / `#14`).
+- **Mudanças principais:**
+  - `src/projects/maven_catalog/{mod.rs, offline_data.rs}`: abstração `MavenModuleCatalogProvider` + `OfflineMavenCatalog` com 16 módulos curados em 5 categorias (`@Lombok`, `.env`/`dotenv-java`, Spring Boot Web/Data JPA/Security/Validation/DevTools, JUnit 5, Mockito, Jackson Databind, Gson, SLF4J + Logback e drivers JDBC PostgreSQL/MySQL/SQLite/H2), parser/validador `MavenCoordinate::parse_manual` (`groupId:artifactId:version` + escopo opcional) e `validate_maven_module_compatibility` / `recommended_java_for_modules` (ex.: Spring Boot 3.x exigindo Java 17+, Mockito e Logback exigindo Java 11+).
+  - `src/projects/maven_template.rs` e `src/projects/scaffold.rs`: `MavenProjectConfig` (`simple`/`advanced`), `slugify_maven_artifact_id`, `escape_xml_text`, `preview_pom_xml`, geração completa de `pom.xml` (Java `1.8` via `<maven.compiler.source>`/`<maven.compiler.target>` e `9`–`25` via `<maven.compiler.release>`), segmentação de `groupId` em `src/main/java/<grupo>/` e `src/test/java/<grupo>/`, efeitos completos de `@Lombok` (`annotationProcessorPaths`), `.env` (`.env.example`, `.env` vazio e `.env` garantido no `.gitignore`), Spring Boot (`<parent>`, `@SpringBootApplication`, `application.properties`, `spring-boot-maven-plugin`) e Testes (`maven-surefire-plugin`), compartilhando `normalize_description`, `render_standard_main_java` e `render_project_readme` em `scaffold.rs`.
+  - Suíte modular estendida com `src/projects/tests/{maven_catalog.rs, maven_template.rs}` (17 testes em `projects::tests`).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=4` (`149 passed, 0 failed, 1 ignored` pré-existente fora do sandbox), `check-modularity.ps1` (`Diff`: 14/14 `OK` + 1 `EXEMPT`, `0` `WARN`, `0` violações; `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO`.
+
 ## Motor de scaffolding de projetos Java (Simples e Avançado) (`issue-core-007` / GitHub #14) — 2026-12-26
 
 - **Entrega na branch `feat/issue-14-java-project-scaffolding` (`v0.7.1`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-007-01` (3/9 do `epico-002`).

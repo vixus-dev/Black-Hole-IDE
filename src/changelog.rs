@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.2",
+        date: "2026-12-26",
+        title: "Catálogo curado offline de módulos Maven e scaffolding Maven (Simples e Avançado)",
+        summary: "Novo catálogo curado offline de módulos inteligentes Maven em src/projects/maven_catalog/ (Lombok, dotenv-java, Spring Boot 3.x, JUnit 5, Mockito, Jackson/Gson/SLF4J e drivers JDBC), validação de coordenadas manuais e compatibilidade Java, e gerador Maven Simples/Avançado com preview e geração completa de pom.xml.",
+        banner_teaser: "Catálogo offline de módulos Maven, validação Java e scaffolding Maven (Simples/Avançado)",
+        sections: &[ChangelogSection {
+            title: "Scaffolding e Catálogo Maven (#15)",
+            items: &[
+                "Novo catálogo curado offline em src/projects/maven_catalog/ (MavenModuleCatalogProvider e OfflineMavenCatalog) cobrindo @Lombok, .env (dotenv-java), Spring Boot (Web, Data JPA, Security, Validation, DevTools), JUnit 5, Mockito, Jackson Databind, Gson, SLF4J + Logback e drivers JDBC (PostgreSQL, MySQL, SQLite, H2).",
+                "Parser/validador de coordenadas manuais (groupId:artifactId:version com escopo opcional) e verificador de compatibilidade módulo × versão Java com mensagem acionável e versão recomendada (ex.: Spring Boot 3.x exigindo Java 17+).",
+                "Gerador Maven Simples e Avançado em src/projects/maven_template.rs (MavenProjectConfig) gerando pom.xml com escape XML, <parent> e application.properties no Spring Boot, annotationProcessorPaths para Lombok, .env/.env.example + .env no .gitignore, src/test/java/<grupo>/ e suporte a Java 1.8 e 9–25.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.1",
         date: "2026-12-26",
         title: "Motor de scaffolding Java (Simples e Avançado) com preview em memória e cópia de JARs",
