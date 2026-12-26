@@ -103,14 +103,20 @@ impl BlackHoleApp {
     }
 
     pub(super) fn trigger_run(&mut self) {
-        if let Some(Err(error)) = self.exec.runtime.cached_jdk_status() {
-            self.failure(error);
-            return;
-        }
         let Some(active_doc) = self.editor.target_document().cloned() else {
             self.failure("Abra ou selecione um arquivo Java antes de executar.".into());
             return;
         };
+        if active_doc.path.is_none()
+            && !self
+                .exec
+                .runtime
+                .has_project_jdk_override(&active_doc, &self.explorer.projects)
+            && let Some(Err(error)) = self.exec.runtime.cached_jdk_status()
+        {
+            self.failure(error);
+            return;
+        }
         if self.ui.auto_save_run {
             let dirty_ids = self.exec.runtime.dirty_project_doc_ids(
                 &active_doc,

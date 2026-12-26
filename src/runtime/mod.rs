@@ -9,9 +9,13 @@ mod launcher;
 mod maven;
 mod output;
 mod process_job;
+mod project_config;
 mod snapshot_cache;
+mod snapshot_meta;
 mod timing;
 mod types;
+mod worker;
+mod worker_build;
 mod workspace;
 
 #[cfg(test)]

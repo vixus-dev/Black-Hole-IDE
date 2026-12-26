@@ -63,6 +63,7 @@ impl BlackHoleApp {
                             kept_dirty_tabs += self.prune_explorer_refs_under_path(path);
                         }
                         self.persist_active_workspace_and_flush();
+                        self.sync_project_jdk_homes();
                     }
                     self.explorer.projects = loaded;
                     self.workspace.missing_projects.clear();

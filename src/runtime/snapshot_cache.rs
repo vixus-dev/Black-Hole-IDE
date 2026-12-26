@@ -1,15 +1,16 @@
-use super::build::{BuildError, SnapshotCacheMeta, detect_resource_dirs, fnv1a_64};
+use super::build::{BuildError, SnapshotCacheMeta, detect_resource_dirs};
 use super::java_source::{
-    DiskSourceCacheEntry, normalized_path_key, resolve_main_class, resolve_main_class_from_inputs,
-    source_package_name,
+    DiskSourceCacheEntry, resolve_main_class, resolve_main_class_from_inputs, source_package_name,
 };
 use super::jdk::jvm_safe_path;
 use super::maven::{
     pom_declares_external_dependencies, probe_maven, resolve_maven_runtime_classpath,
 };
-use super::types::{
-    BuildMode, FileStamp, JdkInfo, ProjectKey, RunTargetPlan, SnapshotSummary, SourceInput,
+use super::project_config::{
+    ResolvedProjectRuntimeConfig, fnv1a_64, resolve_project_runtime_config,
 };
+use super::snapshot_meta::{PersistedSnapshotMeta, read_snapshot_meta, write_snapshot_meta};
+use super::types::{BuildMode, JdkInfo, ProjectKey, RunTargetPlan, SnapshotSummary, SourceInput};
 use super::workspace::{
     copy_compiled_dir_contents, is_symlink_or_reparse, prepare_build_root, promote_staging_snapshot,
 };
@@ -22,19 +23,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const ECLIPSE_ERROR_MARKER: &[u8] = b"Unresolved compilation problem";
-
-#[derive(Clone, Debug)]
-pub(super) struct PersistedSnapshotMeta {
-    pub(super) build_number: u64,
-    pub(super) main_class: String,
-    pub(super) jdk_home: PathBuf,
-    pub(super) pom_hash: Option<u64>,
-    pub(super) resources_hash: Option<u64>,
-    pub(super) workspace_libs_hash: Option<u64>,
-    pub(super) extra_classpath: Vec<PathBuf>,
-    pub(super) file_hashes: HashMap<String, u64>,
-    pub(super) file_meta: HashMap<String, DiskSourceCacheEntry>,
-}
 
 pub(super) struct ReusedSnapshot {
     pub(super) summary: SnapshotSummary,
@@ -72,220 +60,6 @@ struct ExternalBuildCandidate {
     extra_classpath: Vec<PathBuf>,
     main_class_mtime: SystemTime,
     class_files_only: bool,
-}
-
-fn encode_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
-fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    let bytes = s.as_bytes();
-    if !bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.as_chunks::<2>().0 {
-        let hi = hex_nibble(pair[0])?;
-        let lo = hex_nibble(pair[1])?;
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn decode_hex_string(s: &str) -> Option<String> {
-    String::from_utf8(decode_hex(s)?).ok()
-}
-
-pub(super) fn write_snapshot_meta(
-    snap_dir: &Path,
-    meta: &PersistedSnapshotMeta,
-) -> Result<(), String> {
-    let mut content = String::new();
-    content.push_str("version=1\n");
-    content.push_str(&format!("build_number={}\n", meta.build_number));
-    content.push_str(&format!(
-        "main_class_hex={}\n",
-        encode_hex(meta.main_class.as_bytes())
-    ));
-    content.push_str(&format!(
-        "jdk_home_hex={}\n",
-        encode_hex(meta.jdk_home.to_string_lossy().as_bytes())
-    ));
-    if let Some(pom_h) = meta.pom_hash {
-        content.push_str(&format!("pom_hash={pom_h:016x}\n"));
-    }
-    if let Some(res_h) = meta.resources_hash {
-        content.push_str(&format!("resources_hash={res_h:016x}\n"));
-    }
-    if let Some(libs_h) = meta.workspace_libs_hash {
-        content.push_str(&format!("workspace_libs_hash={libs_h:016x}\n"));
-    }
-    for cp in &meta.extra_classpath {
-        content.push_str(&format!(
-            "extra_cp_hex={}\n",
-            encode_hex(cp.to_string_lossy().as_bytes())
-        ));
-    }
-    let mut entries: Vec<(&String, &u64)> = meta.file_hashes.iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(b.0));
-    for (key, hash) in entries {
-        content.push_str(&format!(
-            "file={hash:016x}:{}\n",
-            encode_hex(key.as_bytes())
-        ));
-    }
-    let mut meta_entries: Vec<(&String, &DiskSourceCacheEntry)> = meta.file_meta.iter().collect();
-    meta_entries.sort_by(|a, b| a.0.cmp(b.0));
-    for (key, info) in meta_entries {
-        let pkg_hex = info
-            .package_name
-            .as_deref()
-            .map(|p| encode_hex(p.as_bytes()))
-            .unwrap_or_default();
-        let has_main_flag = if info.has_main { 1 } else { 0 };
-        content.push_str(&format!(
-            "fmeta={:016x}:{}:{}:{}:{}:{}:{}\n",
-            info.content_hash,
-            info.stamp.len,
-            info.stamp.modified_secs,
-            info.stamp.modified_nanos,
-            has_main_flag,
-            pkg_hex,
-            encode_hex(key.as_bytes())
-        ));
-    }
-    let meta_path = snap_dir.join("snapshot.meta");
-    fs::write(&meta_path, content.as_bytes()).map_err(|error| {
-        format!(
-            "Não foi possível gravar metadados do snapshot {}: {error}.",
-            meta_path.display()
-        )
-    })
-}
-
-pub(super) fn read_snapshot_meta(snap_dir: &Path) -> Option<PersistedSnapshotMeta> {
-    let meta_path = snap_dir.join("snapshot.meta");
-    let raw = fs::read_to_string(&meta_path).ok()?;
-    let mut version: Option<u32> = None;
-    let mut build_number: Option<u64> = None;
-    let mut main_class: Option<String> = None;
-    let mut jdk_home: Option<PathBuf> = None;
-    let mut pom_hash: Option<u64> = None;
-    let mut resources_hash: Option<u64> = None;
-    let mut workspace_libs_hash: Option<u64> = None;
-    let mut extra_classpath = Vec::new();
-    let mut file_hashes = HashMap::new();
-    let mut file_meta = HashMap::new();
-
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Some((key, val)) = trimmed.split_once('=') else {
-            continue;
-        };
-        match key {
-            "version" => version = val.parse::<u32>().ok(),
-            "build_number" => build_number = val.parse::<u64>().ok(),
-            "main_class_hex" => main_class = decode_hex_string(val),
-            "main_class" => main_class = Some(val.to_owned()),
-            "jdk_home_hex" => jdk_home = decode_hex_string(val).map(PathBuf::from),
-            "pom_hash" => pom_hash = u64::from_str_radix(val, 16).ok(),
-            "resources_hash" => resources_hash = u64::from_str_radix(val, 16).ok(),
-            "workspace_libs_hash" => workspace_libs_hash = u64::from_str_radix(val, 16).ok(),
-            "extra_cp_hex" => {
-                if let Some(cp) = decode_hex_string(val) {
-                    extra_classpath.push(PathBuf::from(cp));
-                }
-            }
-            "file" => {
-                if let Some((hash_hex, path_hex)) = val.split_once(':')
-                    && let Ok(hash) = u64::from_str_radix(hash_hex, 16)
-                    && let Some(path_key) = decode_hex_string(path_hex)
-                {
-                    file_hashes.insert(path_key, hash);
-                }
-            }
-            "fmeta" => {
-                let mut parts = val.splitn(7, ':');
-                if let (
-                    Some(hash_hex),
-                    Some(len_s),
-                    Some(secs_s),
-                    Some(nanos_s),
-                    Some(main_s),
-                    Some(pkg_hex),
-                    Some(path_hex),
-                ) = (
-                    parts.next(),
-                    parts.next(),
-                    parts.next(),
-                    parts.next(),
-                    parts.next(),
-                    parts.next(),
-                    parts.next(),
-                ) && let (Ok(content_hash), Ok(len), Ok(modified_secs), Ok(modified_nanos)) = (
-                    u64::from_str_radix(hash_hex, 16),
-                    len_s.parse::<u64>(),
-                    secs_s.parse::<u64>(),
-                    nanos_s.parse::<u32>(),
-                ) && let Some(path_key) = decode_hex_string(path_hex)
-                {
-                    let package_name = if pkg_hex.is_empty() {
-                        None
-                    } else {
-                        decode_hex_string(pkg_hex)
-                    };
-                    let has_main = main_s == "1";
-                    file_meta.insert(
-                        normalized_path_key(Path::new(&path_key)),
-                        DiskSourceCacheEntry {
-                            stamp: FileStamp {
-                                len,
-                                modified_secs,
-                                modified_nanos,
-                            },
-                            content_hash,
-                            package_name,
-                            has_main,
-                        },
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if version != Some(1) {
-        return None;
-    }
-    Some(PersistedSnapshotMeta {
-        build_number: build_number?,
-        main_class: main_class?,
-        jdk_home: jdk_home?,
-        pom_hash,
-        resources_hash,
-        workspace_libs_hash,
-        extra_classpath,
-        file_hashes,
-        file_meta,
-    })
 }
 
 pub(super) fn preload_disk_source_cache_from_latest_snapshot(
@@ -904,6 +678,7 @@ pub(super) fn find_reusable_black_hole_snapshot(
     current_resources_hash: Option<u64>,
     workspace_libs: &[PathBuf],
     current_workspace_libs_hash: Option<u64>,
+    project_config: &ResolvedProjectRuntimeConfig,
     cached_maven_cp: Option<&[PathBuf]>,
     log: &dyn Fn(String),
 ) -> Option<ReusedSnapshot> {
@@ -913,6 +688,8 @@ pub(super) fn find_reusable_black_hole_snapshot(
     let resolved_main =
         resolve_main_class_from_inputs(&plan.sources, plan.main_source_hint.as_deref()).ok()?;
     let max_major = jdk_max_class_major(jdk);
+    let current_java_release = project_config.java_release_major();
+    let current_project_cp_hash = project_config.project_classpath_hash;
 
     for (dir_num, snap_dir) in list_disk_snapshot_dirs(project_root) {
         let Some(classes_dir) = snapshot_classes_dir(&snap_dir) else {
@@ -920,6 +697,12 @@ pub(super) fn find_reusable_black_hole_snapshot(
         };
 
         if let Some(meta) = read_snapshot_meta(&snap_dir) {
+            if !same_file_path(&meta.jdk_home, &jdk.home) {
+                continue;
+            }
+            if meta.java_release != current_java_release {
+                continue;
+            }
             if meta.pom_hash != current_pom_hash {
                 continue;
             }
@@ -929,10 +712,20 @@ pub(super) fn find_reusable_black_hole_snapshot(
             if meta.workspace_libs_hash != current_workspace_libs_hash {
                 continue;
             }
+            if meta.project_classpath_hash != current_project_cp_hash {
+                continue;
+            }
             if !source_hashes_match(&meta.file_hashes, current_hashes) {
                 continue;
             }
             if !meta.extra_classpath.iter().all(|p| p.exists()) {
+                continue;
+            }
+            if !project_config.project_classpath.iter().all(|cp| {
+                meta.extra_classpath
+                    .iter()
+                    .any(|existing| same_file_path(existing, cp))
+            }) {
                 continue;
             }
             if !workspace_libs.iter().all(|lib| {
@@ -951,6 +744,7 @@ pub(super) fn find_reusable_black_hole_snapshot(
                 continue;
             }
             let maven_cp = if workspace_libs.is_empty()
+                && project_config.project_classpath.is_empty()
                 && matches!(plan.build_mode, BuildMode::Maven { .. })
                 && !meta.extra_classpath.is_empty()
             {
@@ -969,9 +763,11 @@ pub(super) fn find_reusable_black_hole_snapshot(
             };
             let cache_meta = SnapshotCacheMeta {
                 jdk_home: meta.jdk_home,
+                java_release: current_java_release,
                 pom_hash: current_pom_hash,
                 resources_hash: current_resources_hash,
                 workspace_libs_hash: current_workspace_libs_hash,
+                project_classpath_hash: current_project_cp_hash,
                 file_hashes: current_hashes.clone(),
                 file_meta: current_file_meta.clone(),
             };
@@ -987,8 +783,11 @@ pub(super) fn find_reusable_black_hole_snapshot(
         }
 
         // Snapshot legado (versão mais antiga da Black Hole sem snapshot.meta):
-        // não reaproveita se workspace_libs estiver ativo, pois não há metadados de classpath.
-        if current_workspace_libs_hash.is_some() {
+        // não reaproveita se workspace_libs, classpath do projeto ou java_release estiver ativo.
+        if current_workspace_libs_hash.is_some()
+            || current_project_cp_hash.is_some()
+            || current_java_release.is_some()
+        {
             continue;
         }
         let main_class_file = classes_dir.join(main_class_to_rel_path(&resolved_main));
@@ -1040,9 +839,11 @@ pub(super) fn find_reusable_black_hole_snapshot(
             build_number,
             main_class: resolved_main.clone(),
             jdk_home: jdk.home.clone(),
+            java_release: None,
             pom_hash: current_pom_hash,
             resources_hash: current_resources_hash,
             workspace_libs_hash: None,
+            project_classpath_hash: None,
             extra_classpath: extra_classpath.clone(),
             file_hashes: current_hashes.clone(),
             file_meta: current_file_meta.clone(),
@@ -1060,9 +861,11 @@ pub(super) fn find_reusable_black_hole_snapshot(
         };
         let cache_meta = SnapshotCacheMeta {
             jdk_home: jdk.home.clone(),
+            java_release: None,
             pom_hash: current_pom_hash,
             resources_hash: current_resources_hash,
             workspace_libs_hash: None,
+            project_classpath_hash: None,
             file_hashes: current_hashes.clone(),
             file_meta: current_file_meta.clone(),
         };
@@ -1108,9 +911,11 @@ pub(super) fn load_latest_snapshot_for_incremental(
             };
             let cache_meta = SnapshotCacheMeta {
                 jdk_home: meta.jdk_home,
+                java_release: meta.java_release,
                 pom_hash: meta.pom_hash,
                 resources_hash: meta.resources_hash,
                 workspace_libs_hash: meta.workspace_libs_hash,
+                project_classpath_hash: meta.project_classpath_hash,
                 file_hashes: meta.file_hashes,
                 file_meta: meta.file_meta,
             };
@@ -1129,9 +934,11 @@ pub(super) fn load_latest_snapshot_for_incremental(
             };
             let cache_meta = SnapshotCacheMeta {
                 jdk_home: jdk.home.clone(),
+                java_release: None,
                 pom_hash: None,
                 resources_hash: None,
                 workspace_libs_hash: None,
+                project_classpath_hash: None,
                 file_hashes: HashMap::new(),
                 file_meta: HashMap::new(),
             };
@@ -1566,12 +1373,16 @@ pub(super) fn import_reusable_external_build(
     current_pom_hash: Option<u64>,
     current_resources_hash: Option<u64>,
     current_workspace_libs_hash: Option<u64>,
+    project_config: &ResolvedProjectRuntimeConfig,
     cached_maven_cp: Option<&[PathBuf]>,
     log: &dyn Fn(String),
 ) -> Result<Option<ReusedSnapshot>, BuildError> {
-    // Quando bibliotecas externas de workspace estão ativas, compila diretamente com
-    // o classpath completo do workspace em vez de importar builds feitos fora da IDE.
-    if current_workspace_libs_hash.is_some() {
+    // Quando bibliotecas externas de workspace, classpath do projeto ou versão Java alvo estão ativos,
+    // compila diretamente com o runtime configurado em vez de importar builds feitos fora da IDE.
+    if current_workspace_libs_hash.is_some()
+        || project_config.project_classpath_hash.is_some()
+        || project_config.java_release_major().is_some()
+    {
         return Ok(None);
     }
     let ProjectKey::Directory(project_root) = &plan.project_key else {
@@ -1620,9 +1431,11 @@ pub(super) fn import_reusable_external_build(
 
         let cache_meta = SnapshotCacheMeta {
             jdk_home: jdk.home.clone(),
+            java_release: None,
             pom_hash: current_pom_hash,
             resources_hash: current_resources_hash,
             workspace_libs_hash: None,
+            project_classpath_hash: None,
             file_hashes: current_hashes.clone(),
             file_meta: current_file_meta.clone(),
         };
@@ -1700,12 +1513,16 @@ pub(super) fn discover_last_valid_snapshot_fast(
     main_source_hint: Option<&str>,
     active_doc_path: Option<&Path>,
     open_java_docs: &[SourceInput],
+    workspace_project_jdk: Option<&Path>,
+    workspace_jdk_home: Option<&Path>,
 ) -> Option<SnapshotSummary> {
     discover_last_valid_snapshot_cancellable(
         project_key,
         main_source_hint,
         active_doc_path,
         open_java_docs,
+        workspace_project_jdk,
+        workspace_jdk_home,
         &|| false,
     )
 }
@@ -1715,6 +1532,8 @@ pub(super) fn discover_last_valid_snapshot_cancellable(
     main_source_hint: Option<&str>,
     active_doc_path: Option<&Path>,
     open_java_docs: &[SourceInput],
+    workspace_project_jdk: Option<&Path>,
+    workspace_jdk_home: Option<&Path>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<SnapshotSummary> {
     if cancelled() {
@@ -1723,6 +1542,9 @@ pub(super) fn discover_last_valid_snapshot_cancellable(
     let ProjectKey::Directory(project_root) = project_key else {
         return None;
     };
+    let project_config =
+        resolve_project_runtime_config(project_key, workspace_project_jdk, workspace_jdk_home)
+            .ok()?;
     let display_name = project_key.display_name();
 
     let hint_main = resolve_main_class(
@@ -1741,6 +1563,20 @@ pub(super) fn discover_last_valid_snapshot_cancellable(
             continue;
         };
         if let Some(meta) = read_snapshot_meta(&snap_dir) {
+            if meta.java_release != project_config.java_release_major() {
+                continue;
+            }
+            if meta.project_classpath_hash != project_config.project_classpath_hash {
+                continue;
+            }
+            if let Some(ref jdk_override) = project_config.jdk_home_override {
+                let canon_override = fs::canonicalize(jdk_override)
+                    .map(|p| jvm_safe_path(&p))
+                    .unwrap_or_else(|_| jdk_override.clone());
+                if !same_file_path(&meta.jdk_home, &canon_override) {
+                    continue;
+                }
+            }
             if !meta.extra_classpath.iter().all(|p| p.exists()) {
                 continue;
             }
@@ -1767,6 +1603,12 @@ pub(super) fn discover_last_valid_snapshot_cancellable(
                     extra_classpath: meta.extra_classpath,
                 });
             }
+        }
+        if project_config.java_release_major().is_some()
+            || project_config.project_classpath_hash.is_some()
+            || project_config.jdk_home_override.is_some()
+        {
+            continue;
         }
         let chosen_main = hint_main
             .as_deref()

@@ -1,5 +1,5 @@
-use super::build::fnv1a_64;
 use super::jdk::jvm_safe_path;
+use super::project_config::fnv1a_64;
 use super::types::{BuildMode, FileStamp, ProjectKey, SourceInput};
 use super::workspace::is_symlink_or_reparse;
 use crate::documents::{
@@ -201,15 +201,7 @@ pub(super) fn detect_source_roots_for_path(
 }
 
 pub(super) fn normalized_path_key(path: &Path) -> String {
-    let safe = jvm_safe_path(path);
-    #[cfg(windows)]
-    {
-        safe.to_string_lossy().to_ascii_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        safe.to_string_lossy().into_owned()
-    }
+    crate::documents::normalized_path_key(path)
 }
 
 fn canonical_path_key(path: &Path) -> String {
