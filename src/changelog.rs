@@ -27,6 +27,51 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.6.20",
+        date: "2026-12-26",
+        title: "Detector assíncrono multi-JDK (1.8–25) e metadados por projeto",
+        summary: "Fundação do ciclo de criação real de projetos da v0.7.0: catálogo fixo de versões Java 1.8–25 com identificação de LTS, descoberta assíncrona de múltiplos JDKs sem bloquear a UI, persistência atômica de metadados em .black-hole/project.dat e preferência global de pasta padrão de projetos.",
+        banner_teaser: "Suporte multi-JDK (1.8–25) com detecção assíncrona e metadados .black-hole/project.dat",
+        sections: &[ChangelogSection {
+            title: "Novidades (Base v0.7.0)",
+            items: &[
+                "Novo módulo src/projects/ (model, metadata, fs_io) com catálogo fixo JavaVersionSpec (1.8 a 25, LTS em 8/11/17/21/25), ProjectKind, ClasspathEntry e persistência atômica em <projeto>/.black-hole/project.dat com validação defensiva contra path traversal e symlinks.",
+                "Validação generalizada de JDKs em src/runtime/jdk.rs para qualquer JDK completo de 1.8 a 25 (removendo restrições a JDK 21) e descoberta assíncrona em background (discover_installed_jdks_async) com deduplicação e prioridade para JDK 21 → maior LTS → mais recente.",
+                "Nova preferência global default_projects_dir persistida em IdePreferences (preferences.dat).",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.19",
+        date: "2026-12-25",
+        title: "Modularização dos monolitos em submódulos coesos",
+        summary: "Decomposição estrutural dos seis maiores arquivos monolíticos da IDE em submódulos semânticos dentro do orçamento de linhas, preservando integralmente contratos públicos, fronteiras e suíte de testes.",
+        banner_teaser: "Arquitetura modular em submódulos coesos com 100% da suíte preservada",
+        sections: &[ChangelogSection {
+            title: "Engenharia e Refatoração",
+            items: &[
+                "Decompostos src/workspace.rs em src/workspace/ (13 submódulos) e src/runtime/tests.rs em src/runtime/tests/ (6 submódulos), mantendo fronteiras sem dependência de egui/crate::app.",
+                "Decompostos src/app/workspace_ui.rs (14 submódulos), src/app/palette.rs (10 submódulos), src/app/settings_ui.rs (6 submódulos) e src/app/tests.rs (15 submódulos), todos abaixo de 600 linhas.",
+                "Atualizada a catraca descendente em scripts/modularity-baseline.json (legacy_frozen reduzido de 21 para 15 arquivos) com fmt, clippy e 130 testes preservados.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.6.18",
+        date: "2026-12-25",
+        title: "Regras de modularidade de código e governança WWAI",
+        summary: "Estabelecidas diretrizes objetivas de tamanho por arquivo Rust, arquitetura por submódulos semânticos, baseline congelado para monolitos legados e auditoria automatizada em PowerShell.",
+        banner_teaser: "Governança modular com limites por arquivo e verificação automática pré-MR",
+        sections: &[ChangelogSection {
+            title: "Engenharia e Governança",
+            items: &[
+                "Documentadas em AGENTS.md e docs/ai/knowledge/code-modularity.md a faixa alvo de 250–600 linhas, zona de atenção (601–800) e teto rígido de 800 linhas para arquivos .rs (com exceção nominal declarativa de src/changelog.rs até 1.500 linhas).",
+                "Definida a convenção <modulo>/mod.rs + submódulos semânticos (incluindo tests/mod.rs + submódulos por domínio), fronteiras de dependência entre domínio e egui/crate::app e catraca descendente para os 21 monolitos legados congelados em scripts/modularity-baseline.json.",
+                "Adicionado o verificador somente leitura scripts/check-modularity.ps1 (modos WorkingTree e Diff contra develop, compatível com Windows PowerShell 5.1) e os critérios objetivos do gate único pré-MR do Jacquin.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.17",
         date: "2026-12-25",
         title: "Cache de AST/highlight no Markdown e editor otimizado",

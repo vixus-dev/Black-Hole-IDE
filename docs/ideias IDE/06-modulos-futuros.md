@@ -163,3 +163,10 @@ Capacidades planejadas:
 - Abertura automática no diretório raiz do projeto ou módulo ativo do workspace.
 - Injeção controlada de variáveis de ambiente do projeto (como `JAVA_HOME` configurado na IDE e `PATH` de ferramentas locais) apenas na sessão do terminal, sem alterar variáveis globais do sistema.
 - Execução assistida de comandos de build e ferramentas (Maven, Git, scripts PowerShell) com links clicáveis na saída para navegar diretamente a arquivos e linhas no editor.
+
+## 12. Criador Unificado Multilinguagem & Marketplace Interativo de Dependências
+**Objetivo:** evoluir a base modular de criação de projetos introduzida na `v0.7.0` (Java e Maven) para um ponto único de criação multilinguagem e um buscador/instalador visual de pacotes por ecossistema.
+
+Capacidades planejadas:
+- **Botão único "Novo Projeto" (Assistente Multilinguagem):** reunir em uma tela única os provedores de linguagem (Java, Rust, Python, Node/TypeScript, C#, etc.), reaproveitando o motor de templates, pré-visualização em memória e Presets globais (`.bhpreset`).
+- **Marketplace Interativo de Dependências:** busca online em registros oficiais por linguagem (Maven Central para Java, npm para Node/TypeScript, PyPI para Python, crates.io para Rust), permitindo pesquisar termos como `.env`, `express` ou `pytorch` e adicionar a dependência ao projeto de forma visual e interativa (atualizando `pom.xml`, `package.json`, `pyproject.toml`, `Cargo.toml` e gerando arquivos acompanhantes), sem exigir comandos manuais ou arrastar arquivos — mantendo sempre o suporte a arquivos/bibliotecas locais fornecidos pelo usuário.

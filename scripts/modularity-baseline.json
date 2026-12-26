@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "hard_limit": 800,
+  "target_max": 600,
+  "target_min": 250,
+  "frozen_at_version": "0.6.17",
+  "legacy_frozen": {
+    "src/runtime/snapshot_cache.rs": 1871,
+    "src/app/editor.rs": 1560,
+    "src/documents.rs": 1557,
+    "src/runtime/coordinator.rs": 1556,
+    "src/app/split.rs": 1457,
+    "src/app/markdown.rs": 1269,
+    "src/app/state.rs": 1257,
+    "src/app/media.rs": 1183,
+    "src/app/explorer/context_menu.rs": 1172,
+    "src/app/overlays_ui.rs": 1091,
+    "src/runtime/build.rs": 1013,
+    "src/app/explorer/panel_ui.rs": 994,
+    "src/app/explorer/actions.rs": 976,
+    "src/app/console/terminal_ui.rs": 878,
+    "src/app/explorer/tree.rs": 802
+  },
+  "exemptions": {
+    "src/changelog.rs": {
+      "max_lines": 1500,
+      "condition": "Permitido apenas enquanto permanecer puramente declarativo (tipos + tabela const CHANGELOG_RELEASES + consultas simples)."
+    }
+  }
+}

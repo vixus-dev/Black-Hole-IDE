@@ -47,16 +47,20 @@ pub use coordinator::ExecutionCoordinator;
 #[allow(unused_imports)]
 pub use diagnostics::parse_javac_diagnostics;
 #[allow(unused_imports)]
-pub use jdk::{jvm_safe_path, probe_jdk, validate_jdk_home};
+pub use jdk::{
+    JdkDiscoveryHandle, discover_installed_jdks, discover_installed_jdks_async,
+    discover_jdks_in_roots, discover_jdks_in_roots_async, jvm_safe_path, parse_jdk_major_version,
+    probe_jdk, select_preferred_jdk, select_preferred_jdk_index, validate_jdk_home,
+};
 #[allow(unused_imports)]
 pub use output::InstanceOutputBuffer;
 pub use timing::InstanceTimingSnapshot;
 #[allow(unused_imports)]
 pub use types::{
-    BuildMode, CompileDiagnostic, DEFAULT_WINDOWS_JDK_HOME, JdkInfo, MAX_OUTPUT_BYTES,
-    MAX_OUTPUT_LINES, ProjectKey, RunInstanceId, RunPreflight, RunState, RunTargetPlan,
-    RuntimeEvent, SnapshotId, SnapshotSummary, SourceInput, StreamKind, TerminalEntry,
-    WakeCallback,
+    BuildMode, CompileDiagnostic, DEFAULT_WINDOWS_JDK_HOME, JdkDiscoveryResult, JdkInfo,
+    MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, ProjectKey, RunInstanceId, RunPreflight, RunState,
+    RunTargetPlan, RuntimeEvent, SnapshotId, SnapshotSummary, SourceInput, StreamKind,
+    TerminalEntry, WakeCallback,
 };
 #[allow(unused_imports)]
 pub use workspace::{mark_directory_hidden, session_hidden_root};
