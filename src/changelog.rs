@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.1",
+        date: "2026-12-26",
+        title: "Motor de scaffolding Java (Simples e Avançado) com preview em memória e cópia de JARs",
+        summary: "Novo motor genérico de planejamento/materialização de projetos em src/projects/scaffold.rs e gerador Java Simples/Avançado em src/projects/java_template.rs com preview determinístico em memória (Vec<PlannedFile>), validações de segurança, rollback controlado e suporte a CopyToLib/Reference/WorkspaceLib.",
+        banner_teaser: "Motor de scaffolding Java (Simples e Avançado) com preview em memória e cópia de JARs",
+        sections: &[ChangelogSection {
+            title: "Scaffolding de Projetos Java (#14)",
+            items: &[
+                "Novo motor desacoplado por provedor em src/projects/scaffold.rs (ProjectScaffoldProvider, PlannedFile, plan_project_files sem I/O em disco e materialize_project/scaffold_project com rollback automático em falhas parciais).",
+                "Validações estritas de nome de projeto (Windows/POSIX e nomes reservados), pasta destino (anti path traversal, symlinks e pasta existente não vazia) e pacote base Java (identificadores Java válidos e segmentação em subpastas).",
+                "Gerador Java Simples e Avançado em src/projects/java_template.rs com Main.java compatível com Java 1.8–25, pacote base opcional, descrição, .gitignore, README.md, cópia segura de JARs para lib/ (CopyToLib) e preservação de Reference/WorkspaceLib em .black-hole/project.dat.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.0",
         date: "2026-12-26",
         title: "Início do ciclo v0.7.0 — Base multi-JDK (1.8–25), arquitetura modular e README atualizado",

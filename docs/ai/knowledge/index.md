@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Motor de scaffolding de projetos Java (Simples e Avançado) (`issue-core-007` / GitHub #14) — 2026-12-26
+
+- **Entrega na branch `feat/issue-14-java-project-scaffolding` (`v0.7.1`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-007-01` (3/9 do `epico-002`).
+- **Mudanças principais:**
+  - `src/projects/model.rs`: novo enum `ProjectCreationMode` (`Simple`, `Advanced`) compartilhável com Maven (`#15`) e Wizard (`#18`).
+  - `src/projects/scaffold.rs` e `src/projects/fs_io.rs`: motor desacoplado `ProjectScaffoldProvider` / `PlannedFile` / `PlannedFileKind`, `plan_project_files` determinístico sem I/O em disco, validações estritas (`validate_project_name`, `validate_target_dir_syntax`, `resolve_project_root`, `validate_java_package`, `validate_planned_files`), checagem de pasta vazia/symlinks e `materialize_project` / `scaffold_project` com `ScaffoldRollbackGuard` para limpeza controlada em falhas parciais.
+  - `src/projects/java_template.rs`: `JavaProjectConfig` (`simple`/`advanced`) gerando `src/`, subpastas de pacote base, `Main.java` compatível com Java `1.8`–`25`, cópia de `.jar` para `lib/` (`CopyToLib` com deduplicação e desambiguação `<stem>-2.jar`), preservação de `Reference`/`WorkspaceLib`, `.gitignore`, `README.md` e `.black-hole/project.dat`.
+  - Suíte modular em `src/projects/tests/{mod.rs, metadata.rs, scaffold.rs, java_template.rs}` (substituindo `src/projects/tests.rs`).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=4` (142 passed, 0 failed, 1 ignored pré-existente), `check-modularity.ps1` (`Diff`: 9/9 `OK`, `0` `WARN`, `0` violações; `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO`.
+
 ## Detector assíncrono multi-JDK (1.8–25) e metadados por projeto (`issue-core-005` / GitHub #12) e marco `v0.7.0` — 2026-12-26
 
 - **Entrega na `develop` (`v0.6.20` via PR #26, seguida da transição para `v0.7.0` com atualização integral do `README.md`):** implementada `tarefa-core-005-01` (1/9 do `epico-002`) cobrindo `CA-IS-01` a `CA-IS-04`. Próximas issues do `epico-002` (`#13`–`#20`) seguem com bump PATCH (`0.7.1`, `0.7.2`, ...).
