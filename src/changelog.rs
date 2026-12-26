@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.0",
+        date: "2026-12-26",
+        title: "Início do ciclo v0.7.0 — Base multi-JDK (1.8–25), arquitetura modular e README atualizado",
+        summary: "Transição para a série 0.7.x após o merge da fundação multi-JDK e metadados por projeto (#12), consolidando as otimizações de desempenho (#1–#6), a modularização da base de código (#21–#22) e a atualização integral do README.md.",
+        banner_teaser: "Série v0.7.0 iniciada: fundação multi-JDK (1.8–25), desempenho assíncrono e arquitetura modular",
+        sections: &[ChangelogSection {
+            title: "Marco da Série 0.7.x",
+            items: &[
+                "Consolidada a transição para v0.7.0 com atualização completa do README.md (estado atual, roadmap, requisitos multi-JDK 1.8–25 e estrutura modular do repositório).",
+                "Integradas na develop as entregas acumuladas desde v0.6.11: mídia/Markdown/árvore/workspace/pré-flight assíncronos (#1–#6), governança e refatoração modular (#21–#22) e detector multi-JDK + .black-hole/project.dat (#12).",
+                "Próximas issues do epico-002 (#13–#20) seguem em incrementos PATCH (0.7.1, 0.7.2, ...).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.20",
         date: "2026-12-26",
         title: "Detector assíncrono multi-JDK (1.8–25) e metadados por projeto",

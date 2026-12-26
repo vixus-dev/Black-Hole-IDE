@@ -8,7 +8,7 @@
 <h3 align="center">Uma futura IDE desktop nativa em Rust feita para unificar executores, linguagens, containers e ferramentas de desenvolvimento em um único workspace.</h3>
 
 <p align="center">
-  <a href="src/changelog.rs"><img src="https://img.shields.io/badge/Vers%C3%A3o-0.6.11-48b8cc?style=for-the-badge&labelColor=0d1015" alt="Versão 0.6.11"></a>
+  <a href="src/changelog.rs"><img src="https://img.shields.io/badge/Vers%C3%A3o-0.7.0-48b8cc?style=for-the-badge&labelColor=0d1015" alt="Versão 0.7.0"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Stack-Rust_2024-2c3645?style=for-the-badge&labelColor=0d1015&logo=rust&logoColor=66dde8" alt="Rust 2024"></a>
   <a href="#executar-no-windows"><img src="https://img.shields.io/badge/Alvo-Windows_64--bit-2c3645?style=for-the-badge&labelColor=0d1015" alt="Windows 64-bit"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a-MIT_%2B_No_Claude_(MITNC--1.0)-c93b4b?style=for-the-badge&labelColor=0d1015" alt="Licença MIT + No Claude (MITNC-1.0)"></a>
@@ -39,7 +39,7 @@
 A base nasce com foco em **Java** e evolui sobre uma arquitetura de **executores e *providers* plugáveis** — sem reimplementar compiladores ou navegadores, aproveitando motores maduros como Eclipse JDT LS, JVM, Node.js, Docker Engine e modelos de IA locais ou remotos.
 
 > [!NOTE]
-> **Em desenvolvimento ativo (`v0.6.11`).** O editor nativo, splits em árvore (até 16 painéis), workspaces/clusters, visualizadores integrados e o ciclo direto de compilação/execução Java (JDK 21) já funcionam no Windows. Integração com Eclipse JDT LS, Node.js, containers e IA estão planejados nas próximas fases do [Roadmap](#roadmap).
+> **Em desenvolvimento ativo (`v0.7.0`).** O editor nativo, splits em árvore (até 16 painéis), workspaces/clusters com persistência e varredura assíncronas, visualizadores integrados com cache em background, arquitetura modular e o ciclo direto de compilação/execução Java com base multi-JDK (`1.8`–`25`) já funcionam no Windows. As próximas entregas da série `0.7.x` (`#13`–`#20`) completam o criador real de projetos Java/Maven, presets globais e runtime por projeto; Eclipse JDT LS, Node.js, containers e IA seguem no [Roadmap](#roadmap).
 
 | Nativa & Local-First | Executores Unificados | Sua HUD, Seu Fluxo | Modular & Segura |
 |---|---|---|---|
@@ -49,14 +49,14 @@ A base nasce com foco em **Java** e evolui sobre uma arquitetura de **executores
 
 ## O que já funciona hoje
 
-A versão atual (`v0.6.11`) já entrega o núcleo interativo da interface e a execução direta de projetos Java no Windows:
+A versão atual (`v0.7.0`) entrega o núcleo interativo da interface em arquitetura modular, pipeline assíncrono de UI/Core e a base multi-JDK para projetos Java no Windows:
 
-- **Editor multi-abas com splits em árvore.** Divida o workspace em até **16 painéis** horizontais e verticais com arraste de abas no estilo VS Code e preservação de múltiplos encodings.
-- **Workspaces locais e Clusters.** Agrupe projetos em clusters coloridos com restauração automática de arquivos, estado e preferências.
-- **Visualizadores integrados.** Preview nativo de **Markdown**, visualizador de **imagens/mídia** e inspeção segura de **binários** direto no editor.
-- **Execução Java sem poluir o projeto.** Compilação com JDK 21 isolando `.class` em snapshots ocultos (`.black-hole/build/snapshots/`) e salvaguarda pré-Run (`INV-04`) para escolher entre *Salvar e executar* ou *Executar última compilação válida*.
-- **Terminal Nativo multi-instância & aba Problemas.** Streaming UTF-8 em tempo real (inclusive prompts sem quebra de linha), envio de `stdin`, encerramento limpo da árvore de processos via Win32 Job Objects e erros clicáveis do `javac`.
-- **Configurações completas e Changelog integrado.** Janela em abas (*Geral, Editor, Temas, Atalhos*) com redimensionamento livre, snap no topo para tela cheia, gravador de atalhos com detecção de conflitos e histórico de versões embutido.
+- **Editor multi-abas com splits em árvore.** Divida o workspace em até **16 painéis** horizontais e verticais com arraste de abas no estilo VS Code, preservação de múltiplos encodings, cache de `Ln`/`Col` e culling vertical da gutter em arquivos extensos.
+- **Workspaces locais e Clusters não bloqueantes.** Agrupe projetos em clusters coloridos com persistência assíncrona coalescida (`workspace.dat`), varredura de árvore em background com cancelamento por geração, filtro configurável de pastas de build/IDE (`build`, `out`, `dist`, `.gradle`, `.idea`) e preferência global de pasta padrão de projetos (`default_projects_dir`).
+- **Visualizadores integrados em background.** Preview nativo de **Markdown** com cache de AST/highlight e imagens inline em cache LRU assíncrono; visualizador de **imagens/mídia** com decodificação em worker, filtros *Pixelado/Suave* zero-copy e grade de transparência em GPU (`O(1)`); e inspeção segura de **binários**.
+- **Base multi-JDK (`1.8`–`25`) e execução Java sem poluir o projeto.** Catálogo fixo de versões Java `1.8`–`25` (com identificação de LTS), descoberta assíncrona de JDKs instalados (priorizando JDK 21 → maior LTS → mais recente), metadados atômicos por projeto em `.black-hole/project.dat`, compilação com `.class` isolados em snapshots ocultos (`.black-hole/build/snapshots/`), pré-flight estritamente em memória e salvaguarda pré-Run (`INV-04`).
+- **Terminal Nativo multi-instância & aba Problemas.** Streaming UTF-8 em tempo real (inclusive prompts sem quebra de linha) sem clonagem por frame e com cache de galleys, envio de `stdin`, encerramento limpo da árvore de processos via Win32 Job Objects e erros clicáveis do `javac`.
+- **Configurações completas, Changelog e Governança Modular.** Janela em abas (*Geral, Editor, Temas, Atalhos*) com redimensionamento livre, snap no topo para tela cheia, filtros de visibilidade, gravador de atalhos multi-tecla com detecção de conflitos, histórico de versões embutido e auditoria modular automatizada (`scripts/check-modularity.ps1`).
 
 ---
 
@@ -124,10 +124,12 @@ Proposta consolidada a partir dos documentos de arquitetura e módulos futuros d
 |---|---|---|---|
 | **Base** | Shell Nativo & Workspace | Editor, 16× splits em árvore, clusters, viewers Markdown/mídia/binário, configurações e atalhos | Entregue (`v0.6.11`) |
 | **Base** | Execução Java Direta | JDK 21, snapshots `.class` ocultos, modal `INV-04`, Terminal Nativo e aba Problemas | Entregue (`v0.6.11`) |
-| **MVP Java** | Performance UI & Core | Carregamento assíncrono de mídia, cache Markdown, pré-flight e persistência não bloqueantes ([#1](https://github.com/vixus-dev/Black-Hole-IDE/issues/1)–[#6](https://github.com/vixus-dev/Black-Hole-IDE/issues/6)) | Em andamento |
+| **MVP Java** | Performance UI & Core | Mídia assíncrona, checkerboard GPU `O(1)`, pré-flight em memória, Terminal sem clones, workspace/árvore assíncronos e cache Markdown ([#1](https://github.com/vixus-dev/Black-Hole-IDE/issues/1)–[#6](https://github.com/vixus-dev/Black-Hole-IDE/issues/6)) | Entregue (`v0.6.12`–`v0.6.17`) |
+| **Engenharia** | Modularidade & Governança WWAI | Limites por arquivo `.rs`, baseline descendente, verificador `check-modularity.ps1` e decomposição dos 6 maiores monolitos ([#21](https://github.com/vixus-dev/Black-Hole-IDE/issues/21)–[#22](https://github.com/vixus-dev/Black-Hole-IDE/issues/22)) | Entregue (`v0.6.18`–`v0.6.19`) |
+| **MVP Java** | Criação Real de Projetos Java/Maven & Multi-JDK | Detector multi-JDK `1.8`–`25`, `.black-hole/project.dat`, `--release`/classpath por projeto, scaffolding Java/Maven, catálogo offline de módulos, presets `.bhpreset`, Wizard e Propriedades (`epico-002`, [#12](https://github.com/vixus-dev/Black-Hole-IDE/issues/12)–[#20](https://github.com/vixus-dev/Black-Hole-IDE/issues/20)) | Em andamento (`v0.7.0+` — `#12` entregue) |
 | **MVP Java** | Eclipse JDT LS & Maven | LSP completo (autocomplete, diagnósticos, hover, *go-to-definition*) e ciclo Maven | Planejado |
 | **MVP Java** | Terminal Integrado (ConPTY) | Sessões interativas PowerShell (`pwsh`/`powershell`), `cmd` e WSL com ANSI/VT | Planejado |
-| **Unificação** | Universal Task Runner & Multi-Runtime | Provedores **Node.js/TS**, **Python**, **Gradle**, tasks paralelas/sequenciais e grupos *Full Stack* | Planejado |
+| **Unificação** | Universal Task Runner & Multi-Runtime | Provedores **Node.js/TS**, **Python**, **Gradle**, Criador Unificado Multilinguagem, Marketplace de Dependências, tasks paralelas/sequenciais e grupos *Full Stack* | Planejado |
 | **Dev Tools** | Git, SQL, HTTP & Web Preview | Git visual, Database Manager (JDBC+), API Client HTTP e Browser/Live Preview local | Planejado |
 | **Infra** | Docker / Container Manager | Docker Engine/API, Compose, logs, `exec`, redes/volumes e suporte futuro a Podman | Visão futura |
 | **Inteligência** | Project, Quality & Security | Grafo de módulos/símbolos, testes/cobertura (JaCoCo) e SAST (SonarQube, SpotBugs, Semgrep) | Visão futura |
@@ -142,7 +144,7 @@ Proposta consolidada a partir dos documentos de arquitetura e módulos futuros d
 |---|---|
 | **Sistema** | Windows 64-bit com PowerShell e `tar.exe` |
 | **Toolchain Rust** | Provisionada localmente em `.tools/` pelo script de bootstrap (`Rust 1.100.0` GNU, com validação SHA-256) |
-| **Runtime Java** | **JDK 21** (via `JAVA_HOME`, caminho padrão ou configurável em `Ctrl+,`) |
+| **Runtime Java** | **JDK 1.8 a 25** (recomendado **JDK 21 LTS**, detectado automaticamente ou configurável em `Ctrl+,`) |
 | **Gráficos** | Ambiente compatível com OpenGL / Glow |
 
 Clone o repositório e execute na raiz:
@@ -155,13 +157,14 @@ Clone o repositório e execute na raiz:
 > Após o primeiro download da toolchain e das crates, adicione `--offline` aos comandos do Cargo. A IDE inicia com o projeto de exemplo `orbit-demo` pronto para compilar e executar com `F5`.
 
 <details>
-<summary>Comandos de verificação (build, testes, fmt e clippy)</summary>
+<summary>Comandos de verificação (build, testes, fmt, clippy e modularidade)</summary>
 
 ```powershell
 .\scripts\cargo-local.ps1 build --locked
 .\scripts\cargo-local.ps1 test --locked '--' --test-threads=1
 .\scripts\cargo-local.ps1 fmt --check
 .\scripts\cargo-local.ps1 clippy --locked --all-targets '--' -D warnings
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-modularity.ps1
 ```
 
 No PowerShell, mantenha as aspas em `'--'` para encaminhar argumentos ao `cargo test` e ao `clippy`.
@@ -191,11 +194,14 @@ No PowerShell, mantenha as aspas em `'--'` para encaminhar argumentos ao `cargo 
 
 | Diretório / Documento | O que contém |
 |---|---|
-| [`src/app/`](src/app/) | Interface nativa (`egui/eframe`), editor, splits em árvore, explorador, console, viewers e configurações |
-| [`src/runtime/`](src/runtime/) | Compilação e execução Java (JDK 21), snapshots `.class` ocultos, diagnósticos e controle de processos |
+| [`src/app/`](src/app/) | Interface nativa (`egui/eframe`), editor, splits em árvore, explorador (`explorer/`), console (`console/`), busca rápida (`palette/`), workspace UI (`workspace_ui/`), configurações (`settings_ui/`), viewers e suíte modular (`tests/`) |
+| [`src/projects/`](src/projects/) | Domínio de projetos: catálogo Java `1.8`–`25` (`model.rs`), metadados atômicos `.black-hole/project.dat` (`metadata.rs`) e utilitários seguros de I/O (`fs_io.rs`) |
+| [`src/runtime/`](src/runtime/) | Validação e descoberta assíncrona multi-JDK (`1.8`–`25`), compilação e execução Java/Maven, snapshots `.class` ocultos, diagnósticos e controle de processos |
+| [`src/workspace/`](src/workspace/) | Persistência assíncrona de workspaces (`workspace.dat`), clusters, preferências globais (`preferences.dat`), varredura de árvores em background e exportação `.zip` |
+| [`scripts/`](scripts/) | Bootstrap da toolchain Rust local (`bootstrap-rust.ps1`, `cargo-local.ps1`) e auditoria de modularidade (`check-modularity.ps1`, `modularity-baseline.json`) |
 | [`docs/ideias IDE/`](docs/ideias%20IDE/00_LEIA-ME.md) | [Visão geral](docs/ideias%20IDE/01-visao-geral.md), [escopo](docs/ideias%20IDE/02-escopo-produto.md), [arquitetura](docs/ideias%20IDE/03-arquitetura-conceitual.md), [Universal Task Runner](docs/ideias%20IDE/05-execucao-e-task-runner.md) e [módulos futuros](docs/ideias%20IDE/06-modulos-futuros.md) |
 | [`docs/prototipo 01/`](docs/prototipo%2001/00-LEIA-ME.md) | Especificações do [Épico 001](docs/prototipo%2001/05-epico-001.md), investigações técnicas (`INV-01`–`INV-05`) e registros de validação |
-| [`docs/ai/knowledge/`](docs/ai/knowledge/index.md) | Índice de conhecimento técnico e rastreabilidade de [épicos, issues e tarefas](docs/ai/knowledge/work-items.md) |
+| [`docs/ai/knowledge/`](docs/ai/knowledge/index.md) | Índice de conhecimento técnico, [regras de modularidade](docs/ai/knowledge/code-modularity.md) e rastreabilidade de [épicos, issues e tarefas](docs/ai/knowledge/work-items.md) |
 
 ---
 
