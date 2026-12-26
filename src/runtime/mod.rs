@@ -47,11 +47,15 @@ pub use coordinator::ExecutionCoordinator;
 #[allow(unused_imports)]
 pub use diagnostics::parse_javac_diagnostics;
 #[allow(unused_imports)]
+pub(crate) use jdk::configure_child_command;
+#[allow(unused_imports)]
 pub use jdk::{
     JdkDiscoveryHandle, discover_installed_jdks, discover_installed_jdks_async,
     discover_jdks_in_roots, discover_jdks_in_roots_async, jvm_safe_path, parse_jdk_major_version,
     probe_jdk, select_preferred_jdk, select_preferred_jdk_index, validate_jdk_home,
 };
+#[allow(unused_imports)]
+pub(crate) use maven::probe_system_maven;
 #[allow(unused_imports)]
 pub use output::InstanceOutputBuffer;
 pub use timing::InstanceTimingSnapshot;

@@ -16,6 +16,8 @@ mod metadata;
 #[cfg_attr(not(test), allow(dead_code))]
 mod model;
 #[cfg_attr(not(test), allow(dead_code))]
+mod post_create;
+#[cfg_attr(not(test), allow(dead_code))]
 mod scaffold;
 
 #[cfg(test)]
@@ -49,6 +51,13 @@ pub use model::{
     ClasspathEntry, ClasspathEntryKind, JavaVersionSpec, MAX_SUPPORTED_JAVA_MAJOR,
     MIN_SUPPORTED_JAVA_MAJOR, PROJECT_METADATA_SCHEMA_VERSION, ProjectCreationMode, ProjectKind,
     ProjectMetadata, SUPPORTED_JAVA_VERSIONS,
+};
+#[allow(unused_imports)]
+pub use post_create::{
+    CreationToolsAvailability, PostCreateEvent, PostCreateJobId, PostCreateJobSummary,
+    PostCreateRequest, PostCreateStep, PostCreateStepOutcome, PostCreateWorker, ToolAvailability,
+    ToolProbeHandle, ToolProbeSources, probe_creation_tools, probe_creation_tools_async,
+    probe_creation_tools_with, probe_creation_tools_with_async,
 };
 #[allow(unused_imports)]
 pub use scaffold::{

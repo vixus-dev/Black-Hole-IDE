@@ -213,7 +213,7 @@ pub(super) fn pom_declares_external_dependencies(pom_path: &Path) -> bool {
     text.contains("<dependency>") || text.contains("<parent>")
 }
 
-pub(super) fn probe_maven(workspace_root: &Path, module_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn probe_maven(workspace_root: &Path, module_dir: &Path) -> Option<PathBuf> {
     let wrapper_name = if cfg!(windows) { "mvnw.cmd" } else { "mvnw" };
     for dir in [module_dir, workspace_root] {
         let wrapper = dir.join(wrapper_name);
@@ -222,6 +222,10 @@ pub(super) fn probe_maven(workspace_root: &Path, module_dir: &Path) -> Option<Pa
         }
     }
 
+    probe_system_maven()
+}
+
+pub(crate) fn probe_system_maven() -> Option<PathBuf> {
     let mvn_names: &[&str] = if cfg!(windows) {
         &["mvn.cmd", "mvn.bat", "mvn"]
     } else {

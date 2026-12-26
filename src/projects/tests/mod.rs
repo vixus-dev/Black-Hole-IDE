@@ -8,6 +8,7 @@ mod java_template;
 mod maven_catalog;
 mod maven_template;
 mod metadata;
+mod post_create;
 mod scaffold;
 
 pub(super) fn assert_plan_matches_disk_exactly(plan: &[PlannedFile], project_root: &Path) {
