@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.1",
+        date: "2026-12-26",
+        title: "JDK, compilação (--release/1.8) e classpath por projeto no Runtime",
+        summary: "Execução e compilação isoladas por projeto no ExecutionCoordinator: precedência de JDK próprio (manifesto do workspace ou .black-hole/project.dat), flags javac --release <N> / -source 1.8 -target 1.8, coleta sanitizada de lib/*.jar e ProjectMetadata.classpath, e invalidação automática do cache de snapshots.",
+        banner_teaser: "Suporte completo a JDK, --release/1.8 e classpath isolados por projeto no Runtime",
+        sections: &[ChangelogSection {
+            title: "Runtime Java por Projeto (#13)",
+            items: &[
+                "Precedência de JDK por projeto no ExecutionCoordinator (WorkspaceProjectRef.jdk_home -> .black-hole/project.dat -> workspace.jdk_home -> JDK padrão), mantendo o JDK do workspace e dos demais projetos isolados e segregando o launcher de stdin por versão major do JDK.",
+                "Compilação BaseJavac aplicando --release <N> (JDK 9+) ou -source 1.8 -target 1.8 (JDK 8), com validação prévia e erro acionável caso a versão alvo configurada seja superior à do JDK efetivo.",
+                "Resolução e sanitização de entradas de ProjectMetadata.classpath (.jar e diretórios com .jar/.class), descoberta automática de <projeto>/lib/*.jar e workspace_libs com deduplicação e rejeição de symlinks/reparse points.",
+                "Invalidação automática do cache de snapshots (SnapshotCacheMeta / PersistedSnapshotMeta) ao alterar JDK efetivo, java_release ou JARs/diretórios do classpath do projeto, mantendo prepare_run_preflight estritamente em memória.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.0",
         date: "2026-12-26",
         title: "Início do ciclo v0.7.0 — Base multi-JDK (1.8–25), arquitetura modular e README atualizado",
