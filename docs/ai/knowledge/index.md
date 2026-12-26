@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Pós-processamento assíncrono na criação de projetos (`git init` e Maven Wrapper `mvnw`) (`issue-core-009` / GitHub #16) — 2026-12-26
+
+- **Entrega na branch `feat/issue-16-post-create-git-mvnw` (`v0.7.3`, `CA-IS-01` a `CA-IS-03`):** implementada `tarefa-core-009-01` (5/9 do `epico-002`, empilhada sobre `issue-core-008` / `#15`).
+- **Mudanças principais:**
+  - `src/projects/post_create/{mod.rs, probe.rs, worker.rs}`: sonda de disponibilidade `probe_creation_tools` / `probe_creation_tools_async` (`ToolProbeHandle`, `ToolProbeSources`) e worker assíncrono `PostCreateWorker` com `mpsc` + `WakeCallback` executando `git init` e `mvn -B -N wrapper:wrapper` com `CREATE_NO_WINDOW` e `JAVA_HOME` efetivo do projeto.
+  - `src/runtime/{jdk.rs, maven.rs, mod.rs}`: reuso de `configure_child_command` (`pub(crate)`) e extração de `probe_system_maven` (`pub(crate)`) compartilhada com `probe_maven`.
+  - Tratamento resiliente de falhas/offline (`looks_like_offline_error`, ausência de `pom.xml` ou ferramentas ausentes) emitindo `PostCreateStepOutcome::Warning` sem alterar nem apagar os arquivos do projeto, com `refresh_explorer` em `StepFinished` e `PostCreateJobSummary`.
+  - Suíte modular estendida com `src/projects/tests/post_create.rs` (4 testes).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=1` (`153 passed, 0 failed, 1 ignored` pré-existente fora do sandbox), `check-modularity.ps1` (`Diff`: 22 analisados, 21 `OK`, 1 `EXEMPT`, 0 violações; `WorkingTree`: 0 violações) e gate pré-MR Jacquin `APROVADO`.
+
 ## Catálogo curado offline de Módulos Maven e scaffolding Maven (Simples e Avançado) (`issue-core-008` / GitHub #15) — 2026-12-26
 
 - **Entrega na branch `feat/issue-15-maven-catalog-scaffolding` (`v0.7.2`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-008-01` (4/9 do `epico-002`, empilhada sobre `issue-core-007` / `#14`).

@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.3",
+        date: "2026-12-26",
+        title: "Pós-processamento assíncrono na criação de projetos (git init e Maven Wrapper mvnw)",
+        summary: "Nova sonda de disponibilidade de ferramentas (git e mvn) e worker assíncrono em background em src/projects/post_create/ para executar git init e mvn -B -N wrapper:wrapper via WakeCallback após a criação do projeto, com atualização automática do Explorador e preservação integral do projeto em falhas ou modo offline.",
+        banner_teaser: "Sonda de ferramentas e execução em background de git init e mvnw na criação de projetos",
+        sections: &[ChangelogSection {
+            title: "Pós-processamento de Projetos (#16)",
+            items: &[
+                "Nova sonda em background em src/projects/post_create/probe.rs (probe_creation_tools / probe_creation_tools_async) que detecta disponibilidade e versão de git e mvn sem abrir janelas de console no Windows (CREATE_NO_WINDOW).",
+                "Novo worker assíncrono PostCreateWorker (src/projects/post_create/worker.rs) com mpsc + WakeCallback executando git init e mvn -B -N wrapper:wrapper (reutilizando probe_system_maven e configure_child_command com JAVA_HOME do projeto).",
+                "Eventos estruturados de progresso, conclusão e aviso para atualização do Explorador quando .git ou mvnw forem gerados, mantendo os arquivos do projeto intactos caso git/mvn falhem ou a máquina esteja offline.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.2",
         date: "2026-12-26",
         title: "Catálogo curado offline de módulos Maven e scaffolding Maven (Simples e Avançado)",
