@@ -9,7 +9,7 @@ use super::model::{
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Limite máximo de tamanho aceito para `.black-hole/project.dat` (512 KiB).
 pub const MAX_PROJECT_METADATA_BYTES: u64 = 512 * 1024;
@@ -70,13 +70,9 @@ pub fn validate_project_metadata(metadata: &ProjectMetadata) -> Result<(), Strin
     }
 
     for (index, entry) in metadata.classpath.iter().enumerate() {
-        let forbid_absolute = entry.kind == ClasspathEntryKind::CopyToLib;
         validate_path_field(&entry.path, &format!("classpath.{index}.path"), true)?;
-        if forbid_absolute && entry.path.is_absolute() {
-            return Err(format!(
-                "Entrada CopyToLib em classpath.{index}.path deve ser um caminho relativo ao projeto: {}.",
-                entry.path.display()
-            ));
+        if entry.kind == ClasspathEntryKind::CopyToLib {
+            validate_strict_relative_project_path(&entry.path, &format!("classpath.{index}.path"))?;
         }
     }
 
@@ -153,7 +149,7 @@ pub fn deserialize_project_metadata(input: &str) -> Result<ProjectMetadata, Stri
                 kind = Some(parsed);
             }
             "java_version" => {
-                let parsed = JavaVersionSpec::parse(value).ok_or_else(|| {
+                let parsed = JavaVersionSpec::parse_exact_code(value).ok_or_else(|| {
                     format!(
                         "Versão Java inválida ou fora da faixa (1.8 a 25) em project.dat: '{value}'."
                     )
@@ -269,6 +265,31 @@ pub fn save_project_metadata(
 
 /// Lê `<projeto>/.black-hole/project.dat`, retornando `Ok(None)` se ainda não existir.
 pub fn load_project_metadata(project_root: &Path) -> Result<Option<ProjectMetadata>, String> {
+    let hidden_dir = project_root.join(".black-hole");
+    match fs::symlink_metadata(&hidden_dir) {
+        Ok(meta) => {
+            if is_link_or_reparse(&meta) {
+                return Err(format!(
+                    "Recusando ler diretório oculto que é link simbólico ou ponto de junção em {}.",
+                    hidden_dir.display()
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(format!(
+                    "O caminho {} existe mas não é uma pasta válida.",
+                    hidden_dir.display()
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Não foi possível consultar {}: {error}.",
+                hidden_dir.display()
+            ));
+        }
+    }
+
     let path = project_metadata_path(project_root);
     match fs::symlink_metadata(&path) {
         Ok(_) => load_project_metadata_file(&path).map(Some),
@@ -350,6 +371,35 @@ fn parse_classpath_key(
                 "Subcampo desconhecido de classpath em project.dat: '{key}'."
             ));
         }
+    }
+    Ok(())
+}
+
+fn validate_strict_relative_project_path(path: &Path, field: &str) -> Result<(), String> {
+    if path.is_absolute() || path.has_root() {
+        return Err(format!(
+            "Entrada CopyToLib em {field} deve ser um caminho estritamente relativo ao projeto: {}.",
+            path.display()
+        ));
+    }
+    let mut has_normal_segment = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return Err(format!(
+                    "Entrada CopyToLib em {field} contém prefixo, raiz ou '..' proibidos: {}.",
+                    path.display()
+                ));
+            }
+            Component::Normal(_) => has_normal_segment = true,
+            Component::CurDir => {}
+        }
+    }
+    if !has_normal_segment {
+        return Err(format!(
+            "Entrada CopyToLib em {field} precisa apontar para um caminho relativo válido: {}.",
+            path.display()
+        ));
     }
     Ok(())
 }

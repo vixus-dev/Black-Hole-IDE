@@ -170,6 +170,14 @@ fn corrupted_or_unsafe_project_metadata_fails_safely() {
             "Versão Java",
         ),
         (
+            "schema_version=1\nkind=java\njava_version=corrompido21lixo\n",
+            "Versão Java",
+        ),
+        (
+            "schema_version=1\nkind=java\njava_version=21.0.10\n",
+            "Versão Java",
+        ),
+        (
             "schema_version=1\nkind=java\njava_version=21\nchave_invalida=1\n",
             "Chave desconhecida",
         ),
@@ -214,13 +222,37 @@ fn corrupted_or_unsafe_project_metadata_fails_safely() {
     let size_err = load_project_metadata(&project_dir).unwrap_err();
     assert!(size_err.contains("tamanho máximo"));
 
-    // Validação bloqueia CopyToLib absoluto e controle em jdk_home.
-    let mut bad_copy = ProjectMetadata::default();
-    bad_copy.classpath.push(ClasspathEntry::new(
-        ClasspathEntryKind::CopyToLib,
-        PathBuf::from(r"C:\libs\abs.jar"),
-    ));
-    assert!(validate_project_metadata(&bad_copy).is_err());
+    // Validação bloqueia CopyToLib absoluto, root-relative, drive-relative, '.' e controle em jdk_home.
+    for bad_rel in [r"C:\libs\abs.jar", r"\lib\evil.jar", r"C:evil.jar", "."] {
+        let mut bad_copy = ProjectMetadata::default();
+        bad_copy.classpath.push(ClasspathEntry::new(
+            ClasspathEntryKind::CopyToLib,
+            PathBuf::from(bad_rel),
+        ));
+        assert!(
+            validate_project_metadata(&bad_copy).is_err(),
+            "esperado erro para CopyToLib inseguro: {bad_rel:?}"
+        );
+    }
+
+    assert_eq!(
+        JavaVersionSpec::parse_exact_code("1.8"),
+        Some(JavaVersionSpec::JAVA_8)
+    );
+    assert_eq!(
+        JavaVersionSpec::parse_exact_code("8"),
+        Some(JavaVersionSpec::JAVA_8)
+    );
+    assert_eq!(
+        JavaVersionSpec::parse_exact_code("21"),
+        Some(JavaVersionSpec::JAVA_21)
+    );
+    assert_eq!(
+        JavaVersionSpec::parse_exact_code("25"),
+        Some(JavaVersionSpec::JAVA_25)
+    );
+    assert_eq!(JavaVersionSpec::parse_exact_code("corrompido21lixo"), None);
+    assert_eq!(JavaVersionSpec::parse_exact_code("21.0.10"), None);
 
     assert_eq!(ProjectKind::Java.display_name(), "Java");
     assert_eq!(ProjectKind::Maven.display_name(), "Maven");

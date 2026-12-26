@@ -153,6 +153,19 @@ impl JavaVersionSpec {
         Self::parse_major_number(raw).and_then(Self::from_major)
     }
 
+    /// Faz parsing estrito do código canônico persistido em `project.dat` (`"1.8"` ou `"8"`..`"25"`),
+    /// rejeitando qualquer caractere ou ruído extra ao redor da versão.
+    pub fn parse_exact_code(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed == "1.8" {
+            return Some(Self::JAVA_8);
+        }
+        if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        trimmed.parse::<u16>().ok().and_then(Self::from_major)
+    }
+
     /// Representação canônica curta (`"1.8"` para Java 8, `"9"`..`"25"` para 9+).
     pub const fn display_code(self) -> &'static str {
         match self.major {
