@@ -7,6 +7,7 @@ mod markdown;
 mod media;
 mod overlays_ui;
 mod palette;
+mod project_wizard;
 mod samples;
 mod settings_ui;
 mod split;
@@ -37,6 +38,7 @@ pub struct BlackHoleApp {
     ui: UiState,
     workspace: WorkspaceState,
     capture: CaptureState,
+    notify: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl BlackHoleApp {
@@ -87,8 +89,9 @@ impl BlackHoleApp {
             explorer: ExplorerState::new(Arc::clone(&notify)),
             exec: ExecutionState::new(runtime),
             ui: UiState::default(),
-            workspace: WorkspaceState::new(store, notify),
+            workspace: WorkspaceState::new(store, Arc::clone(&notify)),
             capture: CaptureState::default(),
+            notify,
         };
         app.restore_last_workspace_on_startup();
         app
@@ -229,6 +232,7 @@ impl eframe::App for BlackHoleApp {
         let ctx = ui.ctx().clone();
         self.process_runtime_events();
         self.poll_background_workspace_tasks();
+        self.poll_project_wizard_tasks();
         self.editor
             .media
             .poll_and_sync(&ctx, &mut self.editor.documents);
@@ -262,6 +266,10 @@ impl eframe::App for BlackHoleApp {
                     } else {
                         self.workspace.edit_modal.open = false;
                     }
+                }
+            } else if self.ui.project_wizard.open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.close_project_wizard();
                 }
             } else if self.workspace.wizard.open {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -325,6 +333,7 @@ impl eframe::App for BlackHoleApp {
         self.workspace_manager_ui(&ctx);
         self.pending_workspace_switch_modal_ui(&ctx);
         self.new_workspace_wizard_ui(&ctx);
+        self.project_wizard_ui(&ctx);
         self.edit_workspace_ui(&ctx);
         self.cluster_dialog_ui(&ctx);
         self.pre_run_modal_ui(&ctx);

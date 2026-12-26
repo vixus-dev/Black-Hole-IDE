@@ -146,6 +146,7 @@ impl BlackHoleApp {
             DetachCluster(String),
             DeleteClusterGlobal(String),
             MoveProjectToCluster(PathBuf, Option<String>),
+            NewJavaProject,
             NewMock(NewItemMockKind),
             ImportProject,
             Export(ExportFormat),
@@ -879,60 +880,40 @@ impl BlackHoleApp {
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
                             match nested {
                                 NewNestedSubmenu::Java => {
-                                    let project_items = [
-                                        (
-                                            Icon::Project,
-                                            SECONDARY,
-                                            "Projeto Java",
-                                            NewItemMockKind::JavaProject,
-                                        ),
-                                        (
-                                            Icon::Project,
-                                            SECONDARY,
-                                            "Projeto Maven",
+                                    if draw_context_menu_row(
+                                        ui,
+                                        Icon::Project,
+                                        ACCENT,
+                                        "Projeto Java",
+                                        None,
+                                        false,
+                                        true,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen_action = Some(MenuAction::NewJavaProject);
+                                    }
+                                    if draw_mock_row(ui, Icon::Project, SECONDARY, "Projeto Maven")
+                                    {
+                                        chosen_action = Some(MenuAction::NewMock(
                                             NewItemMockKind::MavenProject,
-                                        ),
-                                    ];
-                                    for (icon, color, label_txt, kind) in project_items {
-                                        if draw_mock_row(ui, icon, color, label_txt) {
-                                            chosen_action = Some(MenuAction::NewMock(kind));
-                                        }
+                                        ));
                                     }
                                     draw_context_menu_separator(ui);
                                     let java_items = [
-                                        (
-                                            Icon::Package,
-                                            SECONDARY,
-                                            "Novo Pacote",
-                                            NewItemMockKind::Package,
-                                        ),
-                                        (
-                                            Icon::JavaClass,
-                                            SECONDARY,
-                                            "Nova Classe",
-                                            NewItemMockKind::Class,
-                                        ),
+                                        (Icon::Package, "Novo Pacote", NewItemMockKind::Package),
+                                        (Icon::JavaClass, "Nova Classe", NewItemMockKind::Class),
                                         (
                                             Icon::JavaInterface,
-                                            SECONDARY,
                                             "Nova Interface",
                                             NewItemMockKind::Interface,
                                         ),
-                                        (
-                                            Icon::JavaRecord,
-                                            SECONDARY,
-                                            "Novo Record",
-                                            NewItemMockKind::Record,
-                                        ),
-                                        (
-                                            Icon::JavaEnum,
-                                            SECONDARY,
-                                            "Novo Enum",
-                                            NewItemMockKind::Enum,
-                                        ),
+                                        (Icon::JavaRecord, "Novo Record", NewItemMockKind::Record),
+                                        (Icon::JavaEnum, "Novo Enum", NewItemMockKind::Enum),
                                     ];
-                                    for (icon, color, label_txt, kind) in java_items {
-                                        if draw_mock_row(ui, icon, color, label_txt) {
+                                    for (icon, label_txt, kind) in java_items {
+                                        if draw_mock_row(ui, icon, SECONDARY, label_txt) {
                                             chosen_action = Some(MenuAction::NewMock(kind));
                                         }
                                     }
@@ -1012,6 +993,9 @@ impl BlackHoleApp {
                 }
                 MenuAction::MoveProjectToCluster(path, target_cluster_id) => {
                     self.move_project_to_cluster(path, target_cluster_id);
+                }
+                MenuAction::NewJavaProject => {
+                    self.open_java_project_wizard(target_cluster_id);
                 }
                 MenuAction::NewMock(kind) => self.trigger_new_item_mock(kind, target),
                 MenuAction::ImportProject => self.folder_dialog(),

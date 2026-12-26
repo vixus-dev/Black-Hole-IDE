@@ -23,6 +23,7 @@ mod explorer_tree;
 mod markdown;
 mod media_checkerboard;
 mod media_viewer;
+mod project_wizard;
 mod runtime;
 mod settings;
 mod split_screen;

@@ -528,3 +528,35 @@ impl Drop for ScaffoldRollbackGuard {
         self.rollback();
     }
 }
+
+/// Canonicaliza a raiz de um projeto recém-criado removendo o prefixo verbatim do Windows.
+pub fn canonicalize_project_root(project_root: &Path) -> PathBuf {
+    fs::canonicalize(project_root)
+        .map(|p| crate::runtime::jvm_safe_path(&p))
+        .unwrap_or_else(|_| project_root.to_path_buf())
+}
+
+/// Retorna a pasta-base padrão sugerida para criação de novos projetos Java/Maven.
+pub fn default_projects_base_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let trimmed = profile.to_string_lossy().trim().to_owned();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join("BlackHoleProjects");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let trimmed = home.to_string_lossy().trim().to_owned();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed).join("BlackHoleProjects");
+            }
+        }
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("BlackHoleProjects")
+}

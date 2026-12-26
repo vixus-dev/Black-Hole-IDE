@@ -1,7 +1,9 @@
+pub(super) use super::explorer::NewItemMockKind;
 use super::explorer::tree::{ExplorerNodeKind, ExplorerSections, default_expanded_nodes};
 use super::markdown::{MarkdownCache, MarkdownViewMode};
 use super::media::MediaViewerState;
 use super::palette::{PaletteState, SearchScopeMode};
+use super::project_wizard::ProjectWizardState;
 use super::samples::{GREETER, MAIN, POM, sample_text};
 use super::split::SplitLayout;
 use crate::{
@@ -18,8 +20,7 @@ use crate::{
     },
 };
 use eframe::egui;
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -366,20 +367,6 @@ pub(super) struct ExportToast {
     pub(super) title: String,
     pub(super) detail: String,
     pub(super) expires_at: Instant,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NewItemMockKind {
-    JavaProject,
-    MavenProject,
-    Package,
-    Class,
-    Interface,
-    Record,
-    Enum,
-    FileWithExtension,
-    Folder,
-    FileOfType(&'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -743,6 +730,7 @@ pub(super) struct UiState {
     pub(super) error: Option<String>,
     pub(super) pending_close: Option<PendingClose>,
     pub(super) allow_close: bool,
+    pub(super) project_wizard: ProjectWizardState,
 }
 
 impl Default for UiState {
@@ -776,6 +764,7 @@ impl Default for UiState {
             error: None,
             pending_close: None,
             allow_close: false,
+            project_wizard: ProjectWizardState::default(),
         }
     }
 }

@@ -26,6 +26,8 @@ mod scaffold;
 mod tests;
 
 #[allow(unused_imports)]
+pub use fs_io::{canonicalize_project_root, default_projects_base_dir};
+#[allow(unused_imports)]
 pub use java_template::JavaProjectConfig;
 #[allow(unused_imports)]
 pub use maven_catalog::{
