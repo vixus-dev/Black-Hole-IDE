@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.8",
+        date: "2026-12-27",
+        title: "Motor puro de texto, índice de linhas, cursor/seleção e Undo/Redo para o editor virtualizado",
+        summary: "Nova base do editor virtualizado (1/3 do epico-003) em src/app/code_editor/{mod,buffer,cursor,history}.rs desacoplada de egui, com revision incremental em Document, índice de linhas em O(1) UTF-8 seguro, estado por (pane_id, doc_id), pilha Undo/Redo com coalescência temporal e sincronização segura multi-split.",
+        banner_teaser: "Motor de texto, índice de linhas e Undo/Redo multi-split do editor virtualizado (#37)",
+        sections: &[ChangelogSection {
+            title: "Motor do Editor Virtualizado (#37)",
+            items: &[
+                "Adicionado contador monotônico revision: u64 e replace_text_range() em Document (src/documents.rs) com redução líquida do arquivo no baseline.",
+                "Implementado LineIndex incremental em src/app/code_editor/buffer.rs com conversões bidirecionais (line, col) <-> byte_offset / char_idx seguras em fronteiras UTF-8, CRLF/LF, acentos PT-BR e emojis 4-bytes.",
+                "Adicionados PaneEditorViewState por (pane_id, doc_id), navegação completa, DocumentHistory com coalescência temporal determinística e sincronização multi-split em src/app/code_editor/{cursor,history,mod}.rs.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.7",
         date: "2026-12-27",
         title: "Diálogo de Propriedades do Projeto pós-criação no menu de contexto do Explorador",

@@ -37,7 +37,7 @@ pub fn validate_project_metadata(metadata: &ProjectMetadata) -> Result<(), Strin
     let expected_spec =
         JavaVersionSpec::from_major(metadata.java_version.major).ok_or_else(|| {
             format!(
-                "Versão Java fora da faixa suportada (1.8 a 25): {}.",
+                "Versão Java fora da faixa suportada (1.8 a 26): {}.",
                 metadata.java_version.major
             )
         })?;
@@ -151,7 +151,7 @@ pub fn deserialize_project_metadata(input: &str) -> Result<ProjectMetadata, Stri
             "java_version" => {
                 let parsed = JavaVersionSpec::parse_exact_code(value).ok_or_else(|| {
                     format!(
-                        "Versão Java inválida ou fora da faixa (1.8 a 25) em project.dat: '{value}'."
+                        "Versão Java inválida ou fora da faixa (1.8 a 26) em project.dat: '{value}'."
                     )
                 })?;
                 java_version = Some(parsed);

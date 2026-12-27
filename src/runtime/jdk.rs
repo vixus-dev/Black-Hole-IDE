@@ -89,7 +89,7 @@ pub fn standard_jdk_direct_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-/// Varre os diretórios informados e retorna todos os JDKs válidos (`1.8`–`25`), ordenados e
+/// Varre os diretórios informados e retorna todos os JDKs válidos (`1.8`–`26`), ordenados e
 /// deduplicados por caminho canônico, juntamente com o índice do JDK padrão recomendado.
 pub fn discover_jdks_in_roots(
     vendor_dirs: &[PathBuf],
@@ -133,7 +133,7 @@ pub fn discover_jdks_in_roots(
     }
 }
 
-/// Varre os locais padrão da máquina e retorna os JDKs instalados (`1.8`–`25`).
+/// Varre os locais padrão da máquina e retorna os JDKs instalados (`1.8`–`26`).
 pub fn discover_installed_jdks() -> JdkDiscoveryResult {
     discover_jdks_in_roots(
         &standard_jdk_vendor_dirs(),
@@ -284,7 +284,7 @@ pub fn validate_jdk_home(home: &Path) -> Result<JdkInfo, String> {
     }
     let metadata = fs::metadata(home).map_err(|error| {
         format!(
-            "JDK não encontrado em {}: {error}. Configure uma pasta válida de JDK (versões 1.8 a 25).",
+            "JDK não encontrado em {}: {error}. Configure uma pasta válida de JDK (versões 1.8 a 26).",
             home.display()
         )
     })?;
@@ -307,7 +307,7 @@ pub fn validate_jdk_home(home: &Path) -> Result<JdkInfo, String> {
 
     if !java_bin.is_file() {
         return Err(format!(
-            "Executável java não encontrado em {}. Selecione a pasta raiz de um JDK completo (1.8 a 25).",
+            "Executável java não encontrado em {}. Selecione a pasta raiz de um JDK completo (1.8 a 26).",
             java_bin.display()
         ));
     }

@@ -29,7 +29,7 @@ fn create_fake_jdk(
 }
 
 #[test]
-fn validate_jdk_home_accepts_versions_1_8_through_25_and_rejects_invalid_homes() {
+fn validate_jdk_home_accepts_versions_1_8_through_26_and_rejects_invalid_homes() {
     let root = test_root("validate-multi-jdk");
 
     for (folder, version, expected_major, expected_lts) in [
@@ -39,6 +39,7 @@ fn validate_jdk_home_accepts_versions_1_8_through_25_and_rejects_invalid_homes()
         ("jdk-21.0.10", "21.0.10", 21, true),
         ("jdk-22.0.1", "22.0.1", 22, false),
         ("jdk-25.0.1", "25.0.1", 25, true),
+        ("jdk-26.0.1", "26.0.1", 26, false),
     ] {
         let home = create_fake_jdk(&root, folder, version, true, true);
         let info = validate_jdk_home(&home)
@@ -62,14 +63,14 @@ fn validate_jdk_home_accepts_versions_1_8_through_25_and_rejects_invalid_homes()
     assert!(java_err.contains("java"), "err={java_err}");
     assert!(!java_err.contains("JDK 21"), "err={java_err}");
 
-    // Versões fora da faixa 1.8–25 (ex.: 1.7 e 26) são rejeitadas com mensagem clara.
+    // Versões fora da faixa 1.8–26 (ex.: 1.7 e 27) são rejeitadas com mensagem clara.
     let jdk_7 = create_fake_jdk(&root, "jdk1.7.0_80", "1.7.0_80", true, true);
     let err_7 = validate_jdk_home(&jdk_7).unwrap_err();
-    assert!(err_7.contains("1.8") && err_7.contains("25"), "err={err_7}");
+    assert!(err_7.contains("1.8") && err_7.contains("26"), "err={err_7}");
 
-    let jdk_26 = create_fake_jdk(&root, "jdk-26.0.1", "26.0.1", true, true);
-    let err_26 = validate_jdk_home(&jdk_26).unwrap_err();
-    assert!(err_26.contains("26"), "err={err_26}");
+    let jdk_27 = create_fake_jdk(&root, "jdk-27.0.1", "27.0.1", true, true);
+    let err_27 = validate_jdk_home(&jdk_27).unwrap_err();
+    assert!(err_27.contains("27"), "err={err_27}");
 
     // Caminho com caractere de controle é rejeitado.
     let control_err = validate_jdk_home(Path::new("C:\\jdk\ninvalido")).unwrap_err();

@@ -20,13 +20,22 @@ fn sample_faculdade_preset() -> ProjectPreset {
         "junit5".to_owned(),
         "postgresql-jdbc".to_owned(),
     ];
-    preset.manual_dependencies = vec![MavenCoordinate {
-        group_id: "com.acme".to_owned(),
-        artifact_id: "academic-utils".to_owned(),
-        version: Some("1.2.3".to_owned()),
-        scope: MavenScope::Runtime,
-        optional: true,
-    }];
+    preset.manual_dependencies = vec![
+        MavenCoordinate {
+            group_id: "com.acme".to_owned(),
+            artifact_id: "academic-utils".to_owned(),
+            version: Some("1.2.3".to_owned()),
+            scope: MavenScope::Runtime,
+            optional: true,
+            description: Some("Utilitários acadêmicos da turma".to_owned()),
+        },
+        MavenCoordinate::new(
+            "org.example",
+            "sem-desc",
+            Some("0.1.0".to_owned()),
+            MavenScope::Compile,
+        ),
+    ];
     preset.classpath = vec![
         ClasspathEntry::new(ClasspathEntryKind::CopyToLib, r"C:\libs\sqlite-driver.jar"),
         ClasspathEntry::new(ClasspathEntryKind::Reference, r"D:\shared\math.jar"),
@@ -281,6 +290,14 @@ fn bhpreset_import_rejects_corrupted_invalid_and_oversized_files() {
     let big_payload = "x".repeat((MAX_PRESET_FILE_BYTES as usize) + 64);
     fs::write(&oversized, big_payload).unwrap();
     assert!(store.import_preset_from_file(&oversized).is_err());
+
+    // Compatibilidade retroativa: preset antigo sem manual_dependency.0.description.
+    let legacy = deserialize_project_preset(
+        "schema_version=1\nid=legado\nname=Legado\nkind=maven\nmode=advanced\njava_version=21\nmanual_dependencies_count=1\nmanual_dependency.0.group_id=com.acme\nmanual_dependency.0.artifact_id=legacy-lib\nmanual_dependency.0.version=1.0.0\nmanual_dependency.0.scope=compile\nmanual_dependency.0.optional=false\n",
+    )
+    .unwrap();
+    assert_eq!(legacy.manual_dependencies.len(), 1);
+    assert_eq!(legacy.manual_dependencies[0].description, None);
 
     let _ = fs::remove_dir_all(&root);
 }

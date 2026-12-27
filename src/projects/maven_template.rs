@@ -390,6 +390,17 @@ pub fn escape_xml_text(raw: &str) -> String {
     out
 }
 
+fn sanitize_xml_comment(raw: &str) -> String {
+    let mut out: String = raw
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\t'))
+        .collect();
+    while out.contains("--") {
+        out = out.replace("--", "- -");
+    }
+    out
+}
+
 fn fold_latin_char(ch: char) -> char {
     match ch {
         'á' | 'à' | 'â' | 'ã' | 'ä' | 'Á' | 'À' | 'Â' | 'Ã' | 'Ä' => 'a',
@@ -492,6 +503,14 @@ fn render_pom_xml(plan: &ResolvedMavenPlan<'_>) -> String {
     if !plan.dependencies.is_empty() {
         xml.push_str("\n    <dependencies>\n");
         for dep in &plan.dependencies {
+            if let Some(desc) = dep
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = writeln!(xml, "        <!-- {} -->", sanitize_xml_comment(desc));
+            }
             xml.push_str("        <dependency>\n");
             let _ = writeln!(
                 xml,

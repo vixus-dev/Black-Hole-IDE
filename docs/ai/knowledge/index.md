@@ -1,5 +1,20 @@
 # Conhecimento do projeto
 
+## Motor de texto, índice de linhas, cursor/seleção e Undo/Redo (`issue-interface-010` / GitHub #37) — 2026-12-27
+
+- **Entrega na branch `feat/issue-37-code-editor-engine` (`v0.7.8`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-010-01` (1/3 do `epico-003`).
+- **Mudanças principais:**
+  - `src/documents.rs`: campo monotônico `revision: u64` em `Document` (iniciado em `1`) e helpers `bump_revision` / `replace_text_range`, com redução do arquivo legado no baseline (`1557 -> 1550` linhas em `scripts/modularity-baseline.json`).
+  - `src/app/code_editor/{mod,buffer,cursor,history}.rs`: motor puro sem dependência de `egui`/`eframe` com `LineIndex` incremental e `max_line_chars`, conversões bidirecionais `(line, col) <-> byte_offset / char_idx` UTF-8 seguras (CRLF/LF, acentos PT-BR, emojis 4-bytes), `PaneEditorViewState` por `(pane_id, doc_id)` (`preferred_col`, `ScrollState`, navegação completa, seleção `Shift+...`, palavra/linha), `DocumentHistory` com coalescência temporal determinística e sincronização segura multi-split (`sync_sibling_panes` / `adjust_selection_for_edit`).
+  - `src/app/tests/code_editor_engine.rs`: suíte unitária cobrindo `CA-IS-01` a `CA-IS-04` (incluindo arquivos de 10.500 linhas e sincronização multi-split em fronteiras UTF-8).
+- **Validação:** `RUSTFLAGS='-D warnings' cargo check --all-targets`, `cargo test --locked` (`186 passed` no sandbox + teste de junction Windows verificado fora do sandbox, `1 ignored` pré-existente), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO` (`7cef10b`).
+
+## Planejamento do Editor Virtualizado (`epico-003`) e Fixes de Explorador/Wizard (`#37`–`#41`) — 2026-12-27
+
+- **Diagnóstico de performance do editor:** leitura de disco (`Document::open`) e retenção de abas em RAM já são instantâneas; os travamentos reais em arquivos > 500 linhas e principalmente na troca de abas vêm de: (1) evicção de 1 frame do `egui::FrameCache` usado por `egui_extras::syntax_highlighting::highlight` (forçando re-tokenização completa do `syntect` a cada troca de aba), (2) `fonts.layout_job(job)` reconstruindo o `Galley` do arquivo inteiro a cada frame em `TextEdit::multiline`, e (3) `TextFingerprint::of` fazendo duplo hash completo por frame.
+- **Épico `epico-003` — Editor de Código Virtualizado de Alta Performance (3 issues encadeadas):** [#37](https://github.com/vixus-dev/Black-Hole-IDE/issues/37) (`issue-interface-010`, motor de buffer, índice de linhas, cursor/seleção/undo e `revision` incremental), [#38](https://github.com/vixus-dev/Black-Hole-IDE/issues/38) (`issue-interface-011`, syntax highlighting incremental com checkpoints multilinha em background e cache persistente por aba fora do `FrameCache`) e [#39](https://github.com/vixus-dev/Black-Hole-IDE/issues/39) (`issue-interface-012`, widget virtualizado `O(linhas visíveis)` substituindo `TextEdit::multiline` com paridade de IME/clipboard/mouse/splits/`jump_to`/Markdown Split).
+- **Fixes independentes abertos no GitHub:** [#40](https://github.com/vixus-dev/Black-Hole-IDE/issues/40) (`issue-interface-013`, auto-expansão orientada a evento no Explorador para projetos recém-criados e projeto/cluster do arquivo ativo, corrigindo o race condition `expand_after_scan: None` no `WorkspaceTreeWorker`) e [#41](https://github.com/vixus-dev/Black-Hole-IDE/issues/41) (`issue-interface-014`, substituição de glifos `▾`/`▴` ausentes em Segoe UI por ícones vetoriais, correção da colisão das abas `Árvore`/`pom.xml` e desalinhamentos do Wizard + revisão de textos a confirmar com o usuário). Rastreabilidade registrada em [work-items.md](work-items.md).
+
 ## Diálogo de Propriedades do Projeto pós-criação no Explorador (`issue-interface-009` / GitHub #20) — 2026-12-27
 
 - **Entrega na branch `feat/issue-20-project-properties-dialog` (`v0.7.7`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-interface-009-01` (9/9 do `epico-002`, integrada sobre `#19`).

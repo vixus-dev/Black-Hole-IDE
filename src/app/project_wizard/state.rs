@@ -1,23 +1,51 @@
 use crate::app::java_project_widgets::{
-    ClasspathItem, add_classpath_dir_item, add_classpath_jar_item,
-    detected_jdk_for_version as find_detected_jdk_for_version, set_classpath_item_kind,
-    toggle_workspace_lib_item,
+    ClasspathItem, detected_jdk_for_version as find_detected_jdk_for_version,
 };
 use crate::projects::{
-    ClasspathEntryKind, CreationToolsAvailability, DEFAULT_MAVEN_VERSION, JavaVersionSpec,
-    MavenCompatibilityIssue, MavenCoordinate, MavenScope, PlannedFile, PostCreateEvent,
-    PostCreateJobId, PostCreateRequest, PostCreateWorker, ProjectCreationMode, ProjectKind,
-    ProjectPreset, ToolProbeHandle, default_projects_base_dir, probe_creation_tools_async,
-    recommended_java_for_modules, resolve_project_root, slugify_maven_artifact_id,
-    validate_maven_module_compatibility,
+    CreationToolsAvailability, DEFAULT_MAVEN_VERSION, JavaVersionSpec, MavenCoordinate, MavenScope,
+    PlannedFile, PostCreateEvent, PostCreateJobId, PostCreateRequest, PostCreateWorker,
+    ProjectCreationMode, ProjectKind, ProjectPreset, ToolProbeHandle, default_projects_base_dir,
+    probe_creation_tools_async, resolve_project_root, slugify_maven_artifact_id,
 };
 use crate::runtime::{
     JdkDiscoveryHandle, JdkDiscoveryResult, JdkInfo, WakeCallback, discover_installed_jdks_async,
     validate_jdk_home,
 };
+use eframe::egui::Pos2;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(in crate::app) enum WizardStep {
+    #[default]
+    Start,
+    Organization,
+    Modules,
+}
+
+impl WizardStep {
+    pub(in crate::app) const ALL: [Self; 3] = [Self::Start, Self::Organization, Self::Modules];
+
+    pub(in crate::app) const fn number(self) -> u8 {
+        match self {
+            Self::Start => 1,
+            Self::Organization => 2,
+            Self::Modules => 3,
+        }
+    }
+
+    pub(in crate::app) const fn label(self, kind: ProjectKind) -> &'static str {
+        match self {
+            Self::Start => "Início",
+            Self::Organization => "Organização",
+            Self::Modules => match kind {
+                ProjectKind::Maven => "Módulos",
+                ProjectKind::Java => "Bibliotecas",
+            },
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) enum WizardPreviewTab {
@@ -40,6 +68,17 @@ pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) open: bool,
     pub(in crate::app) kind: ProjectKind,
     pub(in crate::app) mode: ProjectCreationMode,
+    pub(in crate::app) step: WizardStep,
+    pub(in crate::app) extras_expanded: bool,
+    pub(in crate::app) active_workspace_id: Option<String>,
+    pub(in crate::app) active_workspace_name: Option<String>,
+    pub(in crate::app) create_in_workspace_dir: bool,
+    pub(in crate::app) previous_base_dir_before_workspace: Option<String>,
+    pub(in crate::app) maximized: bool,
+    pub(in crate::app) snap_top_preview: bool,
+    pub(in crate::app) pending_pos: Option<Pos2>,
+    pub(in crate::app) presets_popover_open: bool,
+    pub(in crate::app) presets_popover_just_opened: bool,
     pub(in crate::app) project_name: String,
     pub(in crate::app) base_dir_input: String,
     pub(in crate::app) save_as_default_projects_dir: bool,
@@ -62,6 +101,7 @@ pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) module_search_query: String,
     pub(in crate::app) manual_dep_input: String,
     pub(in crate::app) manual_dep_scope: MavenScope,
+    pub(in crate::app) manual_dep_description: String,
     pub(in crate::app) manual_dep_error: Option<String>,
     pub(in crate::app) classpath: Vec<WizardClasspathEntry>,
     pub(in crate::app) create_gitignore: bool,
@@ -96,6 +136,17 @@ impl Default for ProjectWizardState {
             open: false,
             kind: ProjectKind::Java,
             mode: ProjectCreationMode::Simple,
+            step: WizardStep::Start,
+            extras_expanded: false,
+            active_workspace_id: None,
+            active_workspace_name: None,
+            create_in_workspace_dir: false,
+            previous_base_dir_before_workspace: None,
+            maximized: false,
+            snap_top_preview: false,
+            pending_pos: None,
+            presets_popover_open: false,
+            presets_popover_just_opened: false,
             project_name: String::new(),
             base_dir_input: default_projects_base_dir().display().to_string(),
             save_as_default_projects_dir: false,
@@ -118,6 +169,7 @@ impl Default for ProjectWizardState {
             module_search_query: String::new(),
             manual_dep_input: String::new(),
             manual_dep_scope: MavenScope::Compile,
+            manual_dep_description: String::new(),
             manual_dep_error: None,
             classpath: Vec::new(),
             create_gitignore: true,
@@ -160,6 +212,15 @@ impl ProjectWizardState {
         self.open = true;
         self.kind = kind;
         self.mode = ProjectCreationMode::Simple;
+        self.step = WizardStep::Start;
+        self.extras_expanded = false;
+        self.create_in_workspace_dir = false;
+        self.previous_base_dir_before_workspace = None;
+        self.maximized = false;
+        self.snap_top_preview = false;
+        self.pending_pos = None;
+        self.presets_popover_open = false;
+        self.presets_popover_just_opened = false;
         self.project_name.clear();
         self.base_dir_input = default_base_dir.display().to_string();
         self.save_as_default_projects_dir = false;
@@ -182,6 +243,7 @@ impl ProjectWizardState {
         self.module_search_query.clear();
         self.manual_dep_input.clear();
         self.manual_dep_scope = MavenScope::Compile;
+        self.manual_dep_description.clear();
         self.manual_dep_error = None;
         self.classpath.clear();
         self.create_gitignore = true;
@@ -218,10 +280,79 @@ impl ProjectWizardState {
         self.refresh_preview_if_needed();
     }
 
+    pub(in crate::app) fn set_mode(&mut self, mode: ProjectCreationMode) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        if mode == ProjectCreationMode::Simple {
+            self.step = WizardStep::Start;
+        }
+        self.preview_fingerprint = None;
+        self.refresh_preview_if_needed();
+    }
+
+    pub(in crate::app) fn set_workspace_context(&mut self, workspace: Option<(String, String)>) {
+        match workspace {
+            Some((id, name)) => {
+                self.active_workspace_id = Some(id);
+                self.active_workspace_name = Some(name);
+            }
+            None => {
+                self.active_workspace_id = None;
+                self.active_workspace_name = None;
+            }
+        }
+        self.create_in_workspace_dir = false;
+        self.previous_base_dir_before_workspace = None;
+    }
+
+    pub(in crate::app) fn set_create_in_workspace_dir(&mut self, enabled: bool) {
+        if self.create_in_workspace_dir == enabled {
+            return;
+        }
+        let Some(ws_id) = self.active_workspace_id.as_deref() else {
+            self.create_in_workspace_dir = false;
+            return;
+        };
+        if enabled {
+            let cur = self.base_dir_input.trim().to_owned();
+            if self.previous_base_dir_before_workspace.is_none() {
+                self.previous_base_dir_before_workspace = Some(cur.clone());
+            }
+            let base_path = if cur.is_empty() {
+                default_projects_base_dir()
+            } else {
+                PathBuf::from(&cur)
+            };
+            let already_under_ws = base_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(ws_id));
+            let target = if already_under_ws {
+                base_path
+            } else {
+                base_path.join(ws_id)
+            };
+            self.base_dir_input = target.display().to_string();
+            self.create_in_workspace_dir = true;
+        } else {
+            if let Some(prev) = self.previous_base_dir_before_workspace.take() {
+                self.base_dir_input = prev;
+            } else {
+                self.base_dir_input = default_projects_base_dir().display().to_string();
+            }
+            self.create_in_workspace_dir = false;
+        }
+    }
+
     pub(in crate::app) fn close(&mut self) {
         self.open = false;
         self.error = None;
         self.preset_editor_mode = PresetEditorMode::None;
+        self.presets_popover_open = false;
+        self.presets_popover_just_opened = false;
+        self.snap_top_preview = false;
     }
 
     pub(in crate::app) fn poll_background(&mut self) -> Vec<PostCreateEvent> {
@@ -370,110 +501,6 @@ impl ProjectWizardState {
             }
         }
         None
-    }
-
-    pub(in crate::app) fn has_maven_module(&self, id: &str) -> bool {
-        self.selected_modules
-            .iter()
-            .any(|m| m.eq_ignore_ascii_case(id))
-    }
-
-    pub(in crate::app) fn toggle_maven_module(&mut self, id: &str) {
-        if let Some(pos) = self
-            .selected_modules
-            .iter()
-            .position(|m| m.eq_ignore_ascii_case(id))
-        {
-            self.selected_modules.remove(pos);
-        } else {
-            self.selected_modules.push(id.to_owned());
-        }
-        self.preview_fingerprint = None;
-    }
-
-    pub(in crate::app) fn maven_compatibility_issues(&self) -> Vec<MavenCompatibilityIssue> {
-        if self.kind != ProjectKind::Maven || self.mode == ProjectCreationMode::Simple {
-            return Vec::new();
-        }
-        validate_maven_module_compatibility(&self.selected_modules, self.java_version)
-    }
-
-    pub(in crate::app) fn recommended_java_for_selected_modules(&self) -> Option<JavaVersionSpec> {
-        if self.kind != ProjectKind::Maven || self.mode == ProjectCreationMode::Simple {
-            return None;
-        }
-        recommended_java_for_modules(&self.selected_modules, self.java_version)
-    }
-
-    pub(in crate::app) fn apply_recommended_java_for_modules(&mut self) {
-        if let Some(recommended) = self.recommended_java_for_selected_modules() {
-            self.java_version = recommended;
-            self.java_version_user_selected = true;
-            self.preview_fingerprint = None;
-        }
-    }
-
-    pub(in crate::app) fn add_manual_dependency_from_input(&mut self) -> Result<(), String> {
-        let coord = MavenCoordinate::parse_manual(
-            self.manual_dep_input.trim(),
-            Some(self.manual_dep_scope),
-        )?;
-        let duplicate = self.manual_dependencies.iter().any(|existing| {
-            existing.group_id.eq_ignore_ascii_case(&coord.group_id)
-                && existing
-                    .artifact_id
-                    .eq_ignore_ascii_case(&coord.artifact_id)
-        });
-        if duplicate {
-            let err = format!(
-                "A dependência '{}:{}' já foi adicionada manualmente.",
-                coord.group_id, coord.artifact_id
-            );
-            self.manual_dep_error = Some(err.clone());
-            return Err(err);
-        }
-        self.manual_dependencies.push(coord);
-        self.manual_dep_input.clear();
-        self.manual_dep_error = None;
-        self.preview_fingerprint = None;
-        Ok(())
-    }
-
-    pub(in crate::app) fn remove_manual_dependency(&mut self, index: usize) {
-        if index < self.manual_dependencies.len() {
-            self.manual_dependencies.remove(index);
-            self.preview_fingerprint = None;
-        }
-    }
-
-    pub(in crate::app) fn add_classpath_jar(&mut self, path: PathBuf) {
-        if add_classpath_jar_item(&mut self.classpath, path) {
-            self.preview_fingerprint = None;
-        }
-    }
-
-    pub(in crate::app) fn add_classpath_dir(&mut self, path: PathBuf) {
-        if add_classpath_dir_item(&mut self.classpath, path) {
-            self.preview_fingerprint = None;
-        }
-    }
-
-    pub(in crate::app) fn toggle_workspace_lib(&mut self, path: PathBuf) {
-        toggle_workspace_lib_item(&mut self.classpath, path);
-        self.preview_fingerprint = None;
-    }
-
-    pub(in crate::app) fn remove_classpath_index(&mut self, index: usize) {
-        if index < self.classpath.len() {
-            self.classpath.remove(index);
-            self.preview_fingerprint = None;
-        }
-    }
-
-    pub(in crate::app) fn set_classpath_kind(&mut self, index: usize, kind: ClasspathEntryKind) {
-        if set_classpath_item_kind(&mut self.classpath, index, kind) {
-            self.preview_fingerprint = None;
-        }
     }
 
     pub(in crate::app) fn display_target_path(&self) -> String {

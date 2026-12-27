@@ -7,7 +7,7 @@
   "legacy_frozen": {
     "src/runtime/snapshot_cache.rs": 1713,
     "src/app/editor.rs": 1560,
-    "src/documents.rs": 1557,
+    "src/documents.rs": 1550,
     "src/runtime/coordinator.rs": 887,
     "src/app/split.rs": 1457,
     "src/app/markdown.rs": 1269,

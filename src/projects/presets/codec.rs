@@ -83,6 +83,15 @@ pub fn serialize_project_preset(preset: &ProjectPreset) -> Result<String, String
             dep.scope.as_str()
         );
         let _ = writeln!(out, "manual_dependency.{index}.optional={}", dep.optional);
+        if let Some(desc) = dep.description.as_deref()
+            && !desc.trim().is_empty()
+        {
+            let _ = writeln!(
+                out,
+                "manual_dependency.{index}.description={}",
+                escape_value(desc.trim())
+            );
+        }
     }
 
     let _ = writeln!(out, "classpath_count={}", preset.classpath.len());
@@ -126,6 +135,7 @@ struct ManualDependencySlot {
     version: Option<String>,
     scope: Option<MavenScope>,
     optional: Option<bool>,
+    description: Option<String>,
 }
 
 /// Desserializa e valida estritamente o conteúdo textual de um preset (`.dat` ou `.bhpreset`).
@@ -210,7 +220,7 @@ pub fn deserialize_project_preset(input: &str) -> Result<ProjectPreset, String> 
             "java_version" => {
                 java_version = Some(JavaVersionSpec::parse_exact_code(value).ok_or_else(|| {
                     format!(
-                        "Versão Java inválida ou fora da faixa (1.8 a 25) no preset: '{value}'."
+                        "Versão Java inválida ou fora da faixa (1.8 a 26) no preset: '{value}'."
                     )
                 })?);
             }
@@ -390,6 +400,12 @@ fn parse_manual_dependency_key(
             );
         }
         "optional" => slot.optional = Some(parse_bool(key, value)?),
+        "description" => {
+            let decoded = unescape_value(value)?;
+            if !decoded.trim().is_empty() {
+                slot.description = Some(decoded);
+            }
+        }
         _ => {
             return Err(format!(
                 "Subcampo desconhecido de dependência manual no preset: '{key}'."
@@ -476,13 +492,17 @@ fn assemble_manual_dependencies(
         let artifact_id = slot.artifact_id.ok_or_else(|| {
             format!("Campo obrigatório 'manual_dependency.{index}.artifact_id' ausente no preset.")
         })?;
-        deps.push(MavenCoordinate {
-            group_id,
-            artifact_id,
-            version: slot.version,
-            scope: slot.scope.unwrap_or_default(),
-            optional: slot.optional.unwrap_or(false),
-        });
+        deps.push(
+            MavenCoordinate {
+                group_id,
+                artifact_id,
+                version: slot.version,
+                scope: slot.scope.unwrap_or_default(),
+                optional: slot.optional.unwrap_or(false),
+                description: None,
+            }
+            .with_description(slot.description),
+        );
     }
     Ok(deps)
 }

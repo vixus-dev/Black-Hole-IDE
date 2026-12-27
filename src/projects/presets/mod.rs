@@ -236,7 +236,7 @@ pub fn validate_project_preset(preset: &ProjectPreset) -> Result<(), String> {
     let expected_spec =
         JavaVersionSpec::from_major(preset.java_version.major).ok_or_else(|| {
             format!(
-                "Versão Java fora da faixa suportada (1.8 a 25) no preset: {}.",
+                "Versão Java fora da faixa suportada (1.8 a 26) no preset: {}.",
                 preset.java_version.major
             )
         })?;

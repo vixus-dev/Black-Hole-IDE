@@ -1,4 +1,4 @@
-use super::super::project_wizard::{PresetEditorMode, WizardPreviewTab};
+use super::super::project_wizard::{PresetEditorMode, WizardPreviewTab, WizardStep};
 use super::*;
 use crate::projects::{
     BUILTIN_SPRING_BOOT_WEB_21_ID, CreationToolsAvailability, JavaVersionSpec, MavenScope,
@@ -105,9 +105,10 @@ fn maven_wizard_opens_from_context_menu_warns_group_dots_and_previews_pom() {
         "não deve exibir toast [Mock] ao abrir o Wizard Maven"
     );
 
-    // Atualiza nome -> artifactId sincroniza e Avançado exibe aviso explícito de '.' -> subpasta
+    // Atualiza nome -> artifactId sincroniza e Avançado (Etapa 2) exibe aviso explícito de '.' -> subpasta
     app.ui.project_wizard.project_name = "Pedidos API".to_owned();
     app.ui.project_wizard.mode = ProjectCreationMode::Advanced;
+    app.ui.project_wizard.step = WizardStep::Organization;
     app.ui.project_wizard.use_group = true;
     app.ui.project_wizard.group_id_input = "com.gemini.inc".to_owned();
     app.ui.project_wizard.preview_tab = WizardPreviewTab::PomXml;
@@ -188,6 +189,7 @@ fn maven_modules_catalog_compatibility_alert_and_disk_generation() {
 
     app.open_maven_project_wizard(None);
     app.ui.project_wizard.mode = ProjectCreationMode::Advanced;
+    app.ui.project_wizard.step = WizardStep::Modules;
     app.ui.project_wizard.project_name = "loja-spring".to_owned();
     app.ui.project_wizard.base_dir_input = base_dir.display().to_string();
     app.ui.project_wizard.java_version = JavaVersionSpec::JAVA_8;
@@ -200,6 +202,7 @@ fn maven_modules_catalog_compatibility_alert_and_disk_generation() {
     app.ui.project_wizard.toggle_maven_module("dotenv-java");
     app.ui.project_wizard.manual_dep_input = "org.apache.commons:commons-lang3:3.17.0".to_owned();
     app.ui.project_wizard.manual_dep_scope = MavenScope::Compile;
+    app.ui.project_wizard.manual_dep_description = "Utilitários Apache para strings".to_owned();
     app.ui
         .project_wizard
         .add_manual_dependency_from_input()
@@ -236,6 +239,14 @@ fn maven_modules_catalog_compatibility_alert_and_disk_generation() {
         joined.contains("Ajustar para Java 17"),
         "botão de correção em 1 clique deve aparecer: {texts:?}"
     );
+    assert!(
+        joined.contains("Descrição (opcional)"),
+        "campo 'Descrição (opcional)' de dependência manual deve aparecer em Módulos: {texts:?}"
+    );
+    assert!(
+        joined.contains("Utilitários Apache para strings"),
+        "descrição da dependência manual deve aparecer na lista de Módulos: {texts:?}"
+    );
 
     // Aplica correção em 1 clique -> Java 17 e 0 incompatibilidades
     app.ui.project_wizard.apply_recommended_java_for_modules();
@@ -254,6 +265,7 @@ fn maven_modules_catalog_compatibility_alert_and_disk_generation() {
     assert!(pom_preview.contains("annotationProcessorPaths"));
     assert!(pom_preview.contains("dotenv-java"));
     assert!(pom_preview.contains("commons-lang3"));
+    assert!(pom_preview.contains("<!-- Utilitários Apache para strings -->"));
     assert!(pom_preview.contains("<description>Sistema Maven completo</description>"));
 
     // Materializa no disco e verifica arquivos acompanhantes e metadados
@@ -522,6 +534,10 @@ fn settings_default_projects_dir_persists_prefills_wizard_and_25_frame_stability
                     reopened.project_wizard_ui(&ctx);
                 });
                 out.textures_delta.clear();
+                let frame_texts = collect_all_texts(&out.shapes).join(" ");
+                assert!(!frame_texts.contains("Java 21 · Avançado"));
+                assert!(!frame_texts.contains("Maven 21 · Simples"));
+                assert!(!frame_texts.contains("Simples / Avançado"));
                 let rect = ctx
                     .memory(|m| m.area_rect(egui::Id::unique("project-wizard-modal")))
                     .expect("project-wizard-modal rect must exist");
@@ -546,4 +562,96 @@ fn settings_default_projects_dir_persists_prefills_wizard_and_25_frame_stability
             }
         }
     }
+}
+
+fn click_wizard_label(
+    ctx: &egui::Context,
+    app: &mut BlackHoleApp,
+    screen: egui::Vec2,
+    target: &str,
+) {
+    let mut pos = None;
+    for _ in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+        out.textures_delta.clear();
+        pos = find_text_pos(&out.shapes, target);
+    }
+    let click_pos = pos.unwrap_or_else(|| panic!("texto '{target}' não encontrado")) + egui::vec2(6.0, 4.0);
+    for pressed in [true, false] {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            events: vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+        out.textures_delta.clear();
+    }
+}
+
+fn render_wizard_texts(
+    ctx: &egui::Context,
+    app: &mut BlackHoleApp,
+    screen: egui::Vec2,
+) -> Vec<String> {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+        ..Default::default()
+    };
+    let mut warm = ctx.run_ui(raw.clone(), |ui| app.project_wizard_ui(&ui.ctx().clone()));
+    warm.textures_delta.clear();
+    let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+    out.textures_delta.clear();
+    collect_all_texts(&out.shapes)
+}
+
+#[test]
+fn presets_popover_hidden_by_default_opens_and_saves_named_preset() {
+    let store = temp_workspace_store("maven-wiz-popover");
+    let mut app = new_headless_app_with_store(store);
+    app.create_and_activate_workspace("Popover WS", false).unwrap();
+    app.open_maven_project_wizard(None);
+    app.ui.project_wizard.project_name = "api-popover".to_owned();
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let screen = egui::Vec2::new(1280.0, 800.0);
+
+    assert!(!app.ui.project_wizard.presets_popover_open);
+    let closed_texts = render_wizard_texts(&ctx, &mut app, screen);
+    assert!(closed_texts.iter().any(|t| t == "Presets ▾"));
+    assert!(!closed_texts.iter().any(|t| t == "Presets salvos"));
+    assert!(!closed_texts.iter().any(|t| t == "Salvar preset atual…"));
+
+    click_wizard_label(&ctx, &mut app, screen, "Presets ▾");
+    assert!(app.ui.project_wizard.presets_popover_open);
+    let open_texts = render_wizard_texts(&ctx, &mut app, screen);
+    assert!(open_texts.iter().any(|t| t == "Presets salvos"));
+    assert!(open_texts.iter().any(|t| t == "Salvar preset atual…"));
+
+    click_wizard_label(&ctx, &mut app, screen, "Salvar preset atual…");
+    assert_eq!(app.ui.project_wizard.preset_editor_mode, PresetEditorMode::SaveNew);
+    app.ui.project_wizard.preset_name_input = "Preset Popover UI".to_owned();
+    click_wizard_label(&ctx, &mut app, screen, "Salvar");
+
+    assert_eq!(
+        app.ui.project_wizard.selected_preset_id.as_deref(),
+        Some("preset-popover-ui")
+    );
+    let persisted = app
+        .preset_store()
+        .load_preset("preset-popover-ui")
+        .expect("preset salvo pelo popover deve persistir");
+    assert_eq!(persisted.name, "Preset Popover UI");
 }
