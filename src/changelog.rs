@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.6",
+        date: "2026-12-27",
+        title: "Fluxo Maven (Simples/Avançado), Catálogo de Módulos, Preview de pom.xml e Presets no Wizard",
+        summary: "Integração completa do fluxo Maven no Wizard de Projetos (Simples/Avançado), catálogo curado offline de módulos (@Lombok, .env, Spring Boot, JUnit 5, Mockito, JSON, JDBC) + coordenadas manuais, preview ao vivo de Árvore/pom.xml, gerenciamento de Presets Globais (.bhpreset) e preferência 'Pasta padrão de projetos' em Configurações.",
+        banner_teaser: "Fluxo Maven no Wizard, Catálogo de Módulos, Preview pom.xml e Presets Globais (.bhpreset)",
+        sections: &[ChangelogSection {
+            title: "Wizard Maven, Presets e Configurações (#19)",
+            items: &[
+                "Menu de contexto do Explorador (Novo -> Java -> Projeto Maven) integrado ao Wizard real (sem toast [Mock]), com alternador rápido Java/Maven e modos Simples e Avançado.",
+                "Maven Avançado com sincronização automática de artifactId, version (1.0-SNAPSHOT), toggle 'Pertence a um grupo' com aviso explícito de subpastas para cada '.', descrição, catálogo agrupado de Módulos Maven com busca rápida, alerta de incompatibilidade Java com correção em 1 clique, coordenadas manuais e Maven Wrapper (mvnw) condicional.",
+                "Preview ao vivo com alternância Árvore de arquivos / pom.xml, barra completa de Presets Globais (carregar, salvar, editar, duplicar, excluir e exportar/importar .bhpreset) e campo 'Pasta padrão de projetos' com botão 'Procurar...' em Configurações (Ctrl+,).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.5",
         date: "2026-12-27",
         title: "Wizard de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo",

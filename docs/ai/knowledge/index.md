@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Fluxo Maven (Simples/Avançado), Catálogo de Módulos, Preview de `pom.xml` e Presets no Wizard (`issue-interface-008` / GitHub #19) — 2026-12-27
+
+- **Entrega na branch `feat/issue-19-maven-wizard-presets` (`v0.7.6`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-008-01` (8/9 do `epico-002`, integrada sobre `#18`).
+- **Mudanças principais:**
+  - `src/app/project_wizard/{mod.rs, actions.rs, state.rs, config_mapping.rs, common_step.rs, maven_step.rs, modules_picker.rs, presets_bar.rs, preview_panel.rs}`: Wizard modular para Java e Maven (Simples/Avançado), sincronização automática de `artifactId` até edição manual, `version` (`1.0-SNAPSHOT`), toggle *"Pertence a um grupo"* + `groupId` com aviso explícito de subpastas (`.` → subpasta), catálogo de módulos agrupado com busca rápida, alerta inline de incompatibilidade Java + correção em 1 clique, coordenadas manuais (`groupId:artifactId:version` + escopo), `mvnw` condicional, alternador `Árvore de arquivos` / `pom.xml` no preview ao vivo e barra completa de **Presets Globais** (carregar, salvar, editar, duplicar, excluir e exportar/importar `.bhpreset`).
+  - `src/app/explorer/{mod.rs, context_menu.rs, actions.rs}`: remoção de `NewItemMockKind::MavenProject` e abertura do Wizard no modo Maven (`MenuAction::NewProject(ProjectKind::Maven)`).
+  - `src/app/settings_ui/{mod.rs, general_appearance.rs, modal.rs}` e `src/app/state.rs`: campo *"Pasta padrão de projetos"* com botão `Procurar...` em Configurações (`Ctrl+,` -> `Geral`), persistido em `IdePreferences.default_projects_dir` e pré-preenchido no Wizard.
+  - Catraca descendente aplicada em `scripts/modularity-baseline.json` (`state.rs: 1204`, `context_menu.rs: 1154`, `actions.rs: 974`) e suíte automatizada `src/app/tests/maven_wizard_presets.rs` (4 testes ponta a ponta + estabilidade 25 frames em 1440×900 e 960×640).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=1` (`170 passed, 0 failed, 1 ignored` pré-existente fora do sandbox), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO` (`e664cee`).
+
 ## Wizard de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo (`issue-interface-007` / GitHub #18) — 2026-12-27
 
 - **Entrega na branch `feat/issue-18-java-project-wizard` (`v0.7.5`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-007-01` (7/9 do `epico-002`, integrando pré-requisitos `#13`, `#14` e `#16`).
