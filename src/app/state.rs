@@ -1,4 +1,5 @@
 pub(super) use super::explorer::NewItemMockKind;
+use super::code_editor::highlight::CodeEditorHighlightCache;
 use super::explorer::tree::{ExplorerNodeKind, ExplorerSections, default_expanded_nodes};
 use super::markdown::{MarkdownCache, MarkdownViewMode};
 use super::media::MediaViewerState;
@@ -397,11 +398,12 @@ pub(super) struct EditorState {
     pub(super) markdown_modes: HashMap<u64, MarkdownViewMode>,
     pub(super) markdown_cache: MarkdownCache,
     pub(super) metrics_cache: EditorMetricsCache,
+    pub(super) highlight_cache: CodeEditorHighlightCache,
     pub(super) media: MediaViewerState,
 }
 
 impl EditorState {
-    pub(super) fn new_with_samples() -> Self {
+    pub(super) fn new_with_samples(notify: Arc<dyn Fn() + Send + Sync>) -> Self {
         let tabs = vec![1, 2];
         let active = 1;
         Self {
@@ -421,6 +423,7 @@ impl EditorState {
             markdown_modes: HashMap::new(),
             markdown_cache: MarkdownCache::default(),
             metrics_cache: EditorMetricsCache::default(),
+            highlight_cache: CodeEditorHighlightCache::new(notify),
             media: MediaViewerState::default(),
         }
     }
@@ -482,18 +485,23 @@ impl EditorState {
         self.pending_jump_pane = Some(target_pane);
     }
 
-    pub(super) fn close_tab(&mut self, id: u64) {
+    fn evict_doc_caches(&mut self, id: u64) {
         self.documents.retain(|d| d.id != id);
         self.markdown_modes.remove(&id);
         self.markdown_cache.evict_doc(id);
         self.metrics_cache.evict_doc(id);
+        self.highlight_cache.evict_doc(id);
         self.media.evict_doc(id);
-        self.layout.remove_doc_from_all_panes(id);
-        self.sync_from_layout();
         if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
             self.pending_jump = None;
             self.pending_jump_pane = None;
         }
+    }
+
+    pub(super) fn close_tab(&mut self, id: u64) {
+        self.evict_doc_caches(id);
+        self.layout.remove_doc_from_all_panes(id);
+        self.sync_from_layout();
     }
 
     pub(super) fn close_tab_in_pane(&mut self, pane_id: u64, id: u64) {
@@ -509,15 +517,7 @@ impl EditorState {
             self.metrics_cache.evict_pane(pane_id);
         }
         if !self.layout.doc_open_in_other_pane(id, 0) {
-            self.documents.retain(|d| d.id != id);
-            self.markdown_modes.remove(&id);
-            self.markdown_cache.evict_doc(id);
-            self.metrics_cache.evict_doc(id);
-            self.media.evict_doc(id);
-            if self.pending_jump.is_some_and(|(target, _, _)| target == id) {
-                self.pending_jump = None;
-                self.pending_jump_pane = None;
-            }
+            self.evict_doc_caches(id);
         }
         self.sync_from_layout();
     }

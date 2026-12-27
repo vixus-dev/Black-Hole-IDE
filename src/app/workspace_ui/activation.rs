@@ -6,6 +6,7 @@ use crate::documents::{Document, normalized_path_key, same_file_path};
 use crate::workspace::{self, TreeScanJobKind, WorkspaceManifest};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 impl BlackHoleApp {
@@ -133,6 +134,7 @@ impl BlackHoleApp {
         self.editor.markdown_modes.clear();
         self.editor.markdown_cache.clear();
         self.editor.metrics_cache.clear();
+        self.editor.highlight_cache.clear();
         self.editor.media.clear_panes();
         self.editor.tabs.clear();
         self.editor.active = 0;
@@ -181,7 +183,7 @@ impl BlackHoleApp {
                 && show_sample_demo
                 && manifest.settings.open_files.is_empty()
             {
-                self.editor = EditorState::new_with_samples();
+                self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
                 self.editor.layout.ensure_console(self.ui.console_open);
             } else {
                 self.editor.layout = layout;
@@ -207,7 +209,7 @@ impl BlackHoleApp {
                 .or_else(|| tabs.first().copied())
                 .unwrap_or(0);
             if tabs.is_empty() && show_sample_demo {
-                self.editor = EditorState::new_with_samples();
+                self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
                 self.editor.layout.ensure_console(self.ui.console_open);
             } else {
                 self.editor
@@ -266,7 +268,7 @@ impl BlackHoleApp {
         self.explorer.selected = None;
         self.explorer.context_menu = None;
         self.explorer.pending_delete = None;
-        self.editor = EditorState::new_with_samples();
+        self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
         self.exec.diagnostics.clear();
         self.exec.pre_run_modal = None;
         self.ui.palette.invalidate();

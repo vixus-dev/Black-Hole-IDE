@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 mod clusters;
 mod code_editor_engine;
+mod code_editor_highlight;
 mod console;
 mod editor;
 mod explorer_layout;

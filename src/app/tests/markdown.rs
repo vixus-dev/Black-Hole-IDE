@@ -445,4 +445,5 @@ fn main() {
     app.editor.close_tab(doc_id);
     assert!(!app.editor.markdown_cache.has_doc(doc_id));
     assert!(!app.editor.metrics_cache.has_doc(doc_id));
+    assert!(!app.editor.highlight_cache.has_doc(doc_id));
 }

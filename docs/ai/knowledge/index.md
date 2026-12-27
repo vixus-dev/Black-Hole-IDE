@@ -1,5 +1,16 @@
 # Conhecimento do projeto
 
+## Syntax highlighting incremental com checkpoints e cache persistente por aba (`issue-interface-011` / GitHub #38) — 2026-12-27
+
+- **Entrega na branch `feat/issue-38-incremental-syntax-highlighting` (`v0.7.9`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-011-01` (2/3 do `epico-003`), derivada da branch da `#37` (`feat/issue-37-code-editor-engine`).
+- **Mudanças principais:**
+  - `Cargo.toml` / `Cargo.lock`: exposta a dependência `syntect = "5.3.0"` (`default-fancy`, já travada no `Cargo.lock`) para uso direto de `ParseState` e `HighlightState` sem alterar versões de crates.
+  - `src/app/code_editor/highlight_worker.rs`: `SyntaxAssets` compartilhado (`OnceLock<Arc<SyntaxAssets>>`), `CHECKPOINT_INTERVAL = 64`, mapeamento de comentário Base16 Mocha para `MUTED`, e `HighlightWorker` em thread dedicada (`bh-highlight-worker`) com cancelamento cooperativo por `(doc_id, generation)` e wakeup via `notify`.
+  - `src/app/code_editor/highlight.rs`: `CodeEditorHighlightCache` persistente fora do `egui::FrameCache` keyed por `doc_id` com LRU (`DEFAULT_MAX_CACHED_DOCS = 32`), fallback viewport-first de 0 ms com convergência automática pós-worker, invalidação cirúrgica `invalidate_from_line` (`< edited_line` preservado) e cache de `LayoutJob` + `Arc<egui::Galley>` por linha.
+  - `src/app/{state,mod,workspace_ui/activation}.rs`: ciclo de vida integrado ao fechar abas (`evict_doc_caches`, mantendo `src/app/state.rs` em 1.138 linhas sem crescimento líquido), polling por frame e troca de workspace (`clear()`).
+  - `src/app/tests/code_editor_highlight.rs`: suíte cobrindo troca de abas sem re-tokenização/Galley, salto imediato a linha 1.500 em arquivo de 3.200 linhas com convergência `/* ... */`/`"""..."""`, invalidação cirúrgica na linha 1.200, ciclo de vida (escala, fechar aba, workspace, LRU) e cancelamento em edições rápidas.
+- **Validação:** `RUSTFLAGS='-D warnings' cargo check --all-targets --locked`, `cargo test --locked` (`191 passed` no sandbox + `reparse_point_junction_is_rejected_for_projects_and_libs` verificado fora do sandbox, `1 ignored` pré-existente), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate único pré-MR Jacquin `APROVADO` (`f4826d1`).
+
 ## Motor de texto, índice de linhas, cursor/seleção e Undo/Redo (`issue-interface-010` / GitHub #37) — 2026-12-27
 
 - **Entrega na branch `feat/issue-37-code-editor-engine` (`v0.7.8`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-010-01` (1/3 do `epico-003`).
