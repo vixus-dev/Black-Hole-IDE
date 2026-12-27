@@ -134,6 +134,7 @@ impl BlackHoleApp {
         self.editor.markdown_modes.clear();
         self.editor.markdown_cache.clear();
         self.editor.metrics_cache.clear();
+        self.editor.code_editor.clear();
         self.editor.highlight_cache.clear();
         self.editor.media.clear_panes();
         self.editor.tabs.clear();

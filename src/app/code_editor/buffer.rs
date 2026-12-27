@@ -129,6 +129,7 @@ pub(crate) struct LineIndex {
     line_starts: Vec<usize>,
     line_char_lens: Vec<usize>,
     max_line_chars: usize,
+    text_len: usize,
     revision: u64,
 }
 
@@ -141,6 +142,7 @@ impl LineIndex {
             line_starts,
             line_char_lens,
             max_line_chars,
+            text_len: text.len(),
             revision,
         }
     }
@@ -149,9 +151,13 @@ impl LineIndex {
         self.revision
     }
 
+    pub(crate) fn text_len(&self) -> usize {
+        self.text_len
+    }
+
     /// Garante que o índice reflita `revision`, reconstruindo apenas quando desatualizado.
     pub(crate) fn sync(&mut self, text: &str, revision: u64) {
-        if self.revision != revision {
+        if self.revision != revision || self.text_len != text.len() {
             *self = Self::build(text, revision);
         }
     }
@@ -198,6 +204,7 @@ impl LineIndex {
         } else {
             self.max_line_chars = self.max_line_chars.max(seg_max);
         }
+        self.text_len = new_text.len();
         self.revision = new_revision;
     }
 

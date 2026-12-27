@@ -7,12 +7,15 @@ pub(crate) mod cursor;
 pub(crate) mod highlight;
 pub(crate) mod highlight_worker;
 pub(crate) mod history;
+pub(crate) mod input;
+pub(crate) mod metrics;
+pub(crate) mod render;
 
 use buffer::{LineCol, LineIndex, next_char_boundary, prev_char_boundary};
 use cursor::{
     CursorSelection, EditorViewKey, NavMove, PaneEditorViewState, ScrollState,
-    adjust_selection_for_edit, apply_navigation, word_left_boundary, word_range_at,
-    word_right_boundary,
+    adjust_block_selection, adjust_selection_for_edit, apply_navigation, leading_indent_bytes,
+    word_left_boundary, word_range_at, word_right_boundary,
 };
 use history::{DocumentHistory, EditEntry, UndoRedoOutcome};
 use crate::documents::Document;
@@ -30,6 +33,7 @@ pub(crate) struct CodeEditorEngine {
     histories: HashMap<u64, DocumentHistory>,
     views: HashMap<EditorViewKey, PaneEditorViewState>,
     indent_width: usize,
+    last_edit: Option<(u64, usize)>,
 }
 
 impl Default for CodeEditorEngine {
@@ -45,7 +49,19 @@ impl CodeEditorEngine {
             histories: HashMap::new(),
             views: HashMap::new(),
             indent_width: DEFAULT_INDENT_WIDTH,
+            last_edit: None,
         }
+    }
+
+    /// Garante sincronização inclusive quando `doc.text` foi alterado externamente sem incrementar `revision`.
+    pub(crate) fn sync_external_edits(&mut self, doc: &mut Document) -> &LineIndex {
+        if let Some(existing) = self.line_indices.get(&doc.id)
+            && existing.revision() == doc.revision
+            && existing.text_len() != doc.text.len()
+        {
+            doc.bump_revision();
+        }
+        self.ensure_doc_index(doc)
     }
 
     pub(crate) fn ensure_doc_index(&mut self, doc: &Document) -> &LineIndex {
@@ -406,36 +422,29 @@ impl CodeEditorEngine {
     }
 
     pub(crate) fn undo(&mut self, key: EditorViewKey, doc: &mut Document) -> bool {
-        if !doc.is_text() {
-            return false;
-        }
-        self.ensure_doc_index(doc);
-        let outcome = {
-            let Some(history) = self.histories.get_mut(&doc.id) else {
-                return false;
-            };
-            let Some(outcome) = history.undo(doc) else {
-                return false;
-            };
-            outcome
-        };
-        self.finish_undo_redo(key, doc, outcome);
-        true
+        self.apply_history_op(key, doc, DocumentHistory::undo)
     }
 
     pub(crate) fn redo(&mut self, key: EditorViewKey, doc: &mut Document) -> bool {
+        self.apply_history_op(key, doc, DocumentHistory::redo)
+    }
+
+    fn apply_history_op(
+        &mut self,
+        key: EditorViewKey,
+        doc: &mut Document,
+        op: fn(&mut DocumentHistory, &mut Document) -> Option<UndoRedoOutcome>,
+    ) -> bool {
         if !doc.is_text() {
             return false;
         }
         self.ensure_doc_index(doc);
-        let outcome = {
-            let Some(history) = self.histories.get_mut(&doc.id) else {
-                return false;
-            };
-            let Some(outcome) = history.redo(doc) else {
-                return false;
-            };
-            outcome
+        let Some(outcome) = self
+            .histories
+            .get_mut(&doc.id)
+            .and_then(|history| op(history, doc))
+        else {
+            return false;
         };
         self.finish_undo_redo(key, doc, outcome);
         true
@@ -449,10 +458,32 @@ impl CodeEditorEngine {
         self.line_indices.remove(&doc_id);
         self.histories.remove(&doc_id);
         self.views.retain(|key, _| key.doc_id != doc_id);
+        if self.last_edit.is_some_and(|(id, _)| id == doc_id) {
+            self.last_edit = None;
+        }
     }
 
     pub(crate) fn evict_pane(&mut self, pane_id: u64) {
         self.views.retain(|key, _| key.pane_id != pane_id);
+    }
+
+    pub(crate) fn evict_view(&mut self, key: EditorViewKey) {
+        self.views.remove(&key);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.line_indices.clear();
+        self.histories.clear();
+        self.views.clear();
+        self.last_edit = None;
+    }
+
+    pub(crate) fn take_last_edit_line(&mut self, doc: &Document) -> Option<usize> {
+        let (doc_id, byte_offset) = self.last_edit.take()?;
+        if doc_id != doc.id {
+            return None;
+        }
+        Some(self.ensure_doc_index(doc).line_at_byte(byte_offset))
     }
 
     fn selected_line_block(
@@ -513,6 +544,7 @@ impl CodeEditorEngine {
         active_view.selection.clamp(&doc.text);
         active_view.preferred_col = None;
 
+        self.last_edit = Some((doc.id, edit_start));
         self.sync_sibling_panes(key, doc, edit_start, old_len, new_len);
     }
 
@@ -531,6 +563,7 @@ impl CodeEditorEngine {
         active_view.selection.clamp(&doc.text);
         active_view.preferred_col = None;
 
+        self.last_edit = Some((doc.id, outcome.edit_start));
         self.sync_sibling_panes(
             key,
             doc,
@@ -561,38 +594,4 @@ impl CodeEditorEngine {
             }
         }
     }
-}
-
-fn leading_indent_bytes(line: &str, max_spaces: usize) -> usize {
-    let bytes = line.as_bytes();
-    if bytes.first() == Some(&b'\t') {
-        return 1;
-    }
-    bytes
-        .iter()
-        .take(max_spaces)
-        .take_while(|&&b| b == b' ')
-        .count()
-}
-
-fn adjust_block_selection(
-    before: CursorSelection,
-    block_start: usize,
-    first_line_delta: isize,
-    total_delta: isize,
-) -> CursorSelection {
-    let shift = |offset: usize| -> usize {
-        if before.is_empty() {
-            (offset as isize + first_line_delta).max(block_start as isize) as usize
-        } else if offset == before.start() {
-            if offset > block_start {
-                (offset as isize + first_line_delta).max(block_start as isize) as usize
-            } else {
-                block_start
-            }
-        } else {
-            (offset as isize + total_delta).max(block_start as isize) as usize
-        }
-    };
-    CursorSelection::new(shift(before.anchor), shift(before.head))
 }
