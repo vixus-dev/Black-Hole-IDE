@@ -19,6 +19,7 @@ mod console;
 mod editor;
 mod explorer_layout;
 mod explorer_ops;
+mod explorer_reveal;
 mod explorer_tree;
 mod markdown;
 mod maven_wizard_presets;

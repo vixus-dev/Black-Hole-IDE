@@ -117,13 +117,13 @@ impl BlackHoleApp {
                 })
                 .map(|d| d.id)
             {
-                self.editor.jump_to(doc_id, line, col);
+                self.jump_to_doc(doc_id, line, col);
             } else if let Some(path) = path_opt
                 && path.is_file()
                 && self.open_path(path)
             {
                 let id = self.editor.active;
-                self.editor.jump_to(id, line, col);
+                self.jump_to_doc(id, line, col);
             }
         }
     }

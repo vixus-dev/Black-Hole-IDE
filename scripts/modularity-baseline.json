@@ -6,7 +6,7 @@
   "frozen_at_version": "0.6.17",
   "legacy_frozen": {
     "src/runtime/snapshot_cache.rs": 1713,
-    "src/app/editor.rs": 1560,
+    "src/app/editor.rs": 1554,
     "src/documents.rs": 1557,
     "src/runtime/coordinator.rs": 887,
     "src/app/split.rs": 1457,
@@ -14,7 +14,7 @@
     "src/app/state.rs": 1138,
     "src/app/media.rs": 1183,
     "src/app/explorer/context_menu.rs": 1052,
-    "src/app/overlays_ui.rs": 1091,
+    "src/app/overlays_ui.rs": 1088,
     "src/runtime/build.rs": 921,
     "src/app/explorer/panel_ui.rs": 994,
     "src/app/explorer/actions.rs": 974,

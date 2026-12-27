@@ -391,16 +391,16 @@ impl BlackHoleApp {
         match file_entry.target {
             PaletteFileTarget::OpenDoc(doc_id) => {
                 if let Some(line) = target_line {
-                    self.editor.jump_to(doc_id, line, 1);
+                    self.jump_to_doc(doc_id, line, 1);
                 } else {
-                    self.editor.activate(doc_id);
+                    self.activate_doc_and_reveal(doc_id);
                 }
             }
             PaletteFileTarget::Sample(name) => {
                 self.sample(name);
                 if let Some(line) = target_line {
                     let id = self.editor.active;
-                    self.editor.jump_to(id, line, 1);
+                    self.jump_to_doc(id, line, 1);
                 }
             }
             PaletteFileTarget::Disk(path) => {
@@ -408,7 +408,7 @@ impl BlackHoleApp {
                     && let Some(line) = target_line
                 {
                     let id = self.editor.active;
-                    self.editor.jump_to(id, line, 1);
+                    self.jump_to_doc(id, line, 1);
                 }
             }
         }

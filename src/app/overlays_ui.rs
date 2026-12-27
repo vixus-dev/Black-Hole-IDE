@@ -1048,10 +1048,7 @@ impl BlackHoleApp {
                 if saved {
                     self.ui.pending_close = None;
                     match pending {
-                        PendingClose::Tab(id) => {
-                            self.editor.close_tab(id);
-                            self.persist_active_workspace();
-                        }
+                        PendingClose::Tab(id) => self.close_tab_and_persist(id),
                         PendingClose::Window => {
                             self.ui.allow_close = true;
                             self.persist_active_workspace_and_flush();

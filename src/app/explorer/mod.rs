@@ -2,6 +2,7 @@ mod actions;
 mod context_menu;
 mod menu_widgets;
 pub(super) mod panel_ui;
+mod reveal;
 pub(super) mod tree;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -376,12 +376,7 @@ impl BlackHoleApp {
             }
         }
 
-        self.ui.explorer_open = true;
-        self.persist_active_workspace_and_flush();
-        self.sync_active_workspace_projects();
-        self.sync_project_jdk_homes();
-
-        let initial_file = plan
+        let initial_file_path = plan
             .iter()
             .find(|entry| {
                 !entry.is_dir() && entry.relative_path.file_name() == Some("Main.java".as_ref())
@@ -390,9 +385,18 @@ impl BlackHoleApp {
                 plan.iter().find(|entry| {
                     !entry.is_dir() && entry.relative_path.file_name() == Some("pom.xml".as_ref())
                 })
-            });
-        if let Some(entry) = initial_file {
-            let disk_path = canonical_root.join(&entry.relative_path);
+            })
+            .map(|entry| canonical_root.join(&entry.relative_path));
+        let expand_target = initial_file_path
+            .clone()
+            .unwrap_or_else(|| canonical_root.clone());
+
+        self.ui.explorer_open = true;
+        self.persist_active_workspace_and_flush();
+        self.sync_active_workspace_projects_and_expand(Some(expand_target));
+        self.sync_project_jdk_homes();
+
+        if let Some(disk_path) = initial_file_path {
             let _ = self.open_path(disk_path);
         }
 
