@@ -425,6 +425,7 @@ dependencies = [
  "egui_extras",
  "image",
  "rfd",
+ "syntect",
 ]
 
 [[package]]

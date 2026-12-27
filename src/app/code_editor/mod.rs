@@ -4,6 +4,8 @@
 
 pub(crate) mod buffer;
 pub(crate) mod cursor;
+pub(crate) mod highlight;
+pub(crate) mod highlight_worker;
 pub(crate) mod history;
 
 use buffer::{LineCol, LineIndex, next_char_boundary, prev_char_boundary};
