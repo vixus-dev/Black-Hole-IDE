@@ -67,6 +67,7 @@ pub struct Document {
     pub text: String,
     pub encoding: TextEncoding,
     pub kind: DocumentKind,
+    pub revision: u64,
     baseline: String,
 }
 
@@ -79,6 +80,7 @@ impl Document {
             path: None,
             encoding: TextEncoding::Utf8,
             kind: DocumentKind::Text,
+            revision: 1,
             baseline: text.clone(),
             text,
         }
@@ -117,6 +119,7 @@ impl Document {
                     height: 0,
                     file_size,
                 },
+                revision: 1,
                 baseline: String::new(),
             });
         }
@@ -137,6 +140,7 @@ impl Document {
                     extension,
                     file_size,
                 },
+                revision: 1,
                 baseline: String::new(),
             });
         }
@@ -155,6 +159,7 @@ impl Document {
                 path: Some(path),
                 encoding,
                 kind: DocumentKind::Text,
+                revision: 1,
                 baseline: text.clone(),
                 text,
             }),
@@ -174,6 +179,7 @@ impl Document {
                         extension,
                         file_size,
                     },
+                    revision: 1,
                     baseline: String::new(),
                 })
             }
@@ -202,6 +208,20 @@ impl Document {
 
     pub fn is_dirty(&self) -> bool {
         self.is_text() && self.text != self.baseline
+    }
+
+    pub fn bump_revision(&mut self) -> u64 {
+        self.revision = self.revision.saturating_add(1);
+        self.revision
+    }
+
+    /// Replaces a UTF-8 byte range in `self.text` and increments `self.revision`.
+    pub fn replace_text_range(&mut self, range: std::ops::Range<usize>, replacement: &str) -> u64 {
+        debug_assert!(range.start <= range.end);
+        debug_assert!(self.text.is_char_boundary(range.start));
+        debug_assert!(self.text.is_char_boundary(range.end));
+        self.text.replace_range(range, replacement);
+        self.bump_revision()
     }
 
     /// Saving never refreshes the baseline after a failed write or conflict.
@@ -344,46 +364,19 @@ pub fn is_image_extension(path: &Path) -> bool {
     )
 }
 
+const KNOWN_BINARY_EXTENSIONS: &[&str] = &[
+    "mp3", "wav", "ogg", "flac", "m4a", "aac", "wma", "mp4", "mkv", "avi", "mov", "webm", "wmv",
+    "pdf", "zip", "jar", "7z", "rar", "tar", "gz", "exe", "dll", "so", "dylib", "class", "ttf",
+    "otf", "woff", "woff2", "bin", "dat",
+];
+
 pub fn is_known_binary_extension(path: &Path) -> bool {
     let ext = path
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "mp3"
-            | "wav"
-            | "ogg"
-            | "flac"
-            | "m4a"
-            | "aac"
-            | "wma"
-            | "mp4"
-            | "mkv"
-            | "avi"
-            | "mov"
-            | "webm"
-            | "wmv"
-            | "pdf"
-            | "zip"
-            | "jar"
-            | "7z"
-            | "rar"
-            | "tar"
-            | "gz"
-            | "exe"
-            | "dll"
-            | "so"
-            | "dylib"
-            | "class"
-            | "ttf"
-            | "otf"
-            | "woff"
-            | "woff2"
-            | "bin"
-            | "dat"
-    )
+    KNOWN_BINARY_EXTENSIONS.contains(&ext.as_str())
 }
 
 /// Decodes raw bytes as text in UTF-8 (with or without BOM), UTF-16 LE/BE (with BOM),

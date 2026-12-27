@@ -1,4 +1,5 @@
 mod chrome_ui;
+mod code_editor;
 mod console;
 mod editor;
 mod execution;
