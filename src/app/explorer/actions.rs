@@ -953,8 +953,6 @@ impl BlackHoleApp {
         target: Option<ExplorerSelection>,
     ) {
         let base: String = match kind {
-            NewItemMockKind::JavaProject => "Novo Projeto Java".to_owned(),
-            NewItemMockKind::MavenProject => "Novo Projeto Maven".to_owned(),
             NewItemMockKind::Package => "Novo Pacote Java".to_owned(),
             NewItemMockKind::Class => "Nova Classe Java".to_owned(),
             NewItemMockKind::Interface => "Nova Interface Java".to_owned(),

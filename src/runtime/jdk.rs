@@ -426,7 +426,7 @@ fn read_jdk_version(home: &Path, javac_bin: &Path) -> Result<String, String> {
     Ok(version)
 }
 
-pub(super) fn configure_child_command(cmd: &mut Command) {
+pub(crate) fn configure_child_command(cmd: &mut Command) {
     for var in [
         "CARGO_ENCODED_RUSTFLAGS",
         "RUSTC",

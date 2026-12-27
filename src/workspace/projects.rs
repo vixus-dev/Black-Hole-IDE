@@ -170,6 +170,27 @@ pub fn update_project_identity(
     Ok(())
 }
 
+/// Atualiza o caminho de JDK específico (`jdk_home`) associado a um projeto no manifesto.
+pub fn set_project_jdk_home(
+    manifest: &mut WorkspaceManifest,
+    path: &Path,
+    jdk_home: Option<PathBuf>,
+) -> Result<(), String> {
+    let Some(project) = manifest
+        .projects
+        .iter_mut()
+        .find(|existing| same_clean_path(&existing.path, path))
+    else {
+        return Err(format!(
+            "Projeto não encontrado no workspace: {}.",
+            path.display()
+        ));
+    };
+    project.jdk_home = jdk_home;
+    manifest.updated_at_epoch_secs = current_epoch_secs();
+    Ok(())
+}
+
 /// Escaneia uma pasta selecionada pelo usuário e retorna os projetos/subpastas encontrados
 /// para seleção em checkboxes no Assistente de Novo Workspace e no Editor de Workspace.
 pub fn discover_projects_in_folder(dir: &Path) -> Result<Vec<DiscoveredProject>, String> {

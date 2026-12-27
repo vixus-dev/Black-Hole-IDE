@@ -384,3 +384,68 @@ fn pre_run_modal_receives_async_snapshot_discovery_and_shows_preparing_state() {
             .contains("ASYNC_MODAL_V1")
     );
 }
+
+#[test]
+fn workspace_project_jdk_override_compiles_and_runs_without_altering_workspace_jdk() {
+    let mut app = new_headless_app();
+    let proj_dir = temp_project_dir("proj-jdk-override");
+    let src_dir = proj_dir.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    let main_file = src_dir.join("Main.java");
+    fs::write(
+        &main_file,
+        r#"public class Main {
+    public static void main(String[] args) {
+        System.out.println("WORKSPACE_PROJ_JDK_OK");
+    }
+}"#,
+    )
+    .unwrap();
+
+    let real_jdk = app.exec.runtime.jdk_status().unwrap();
+    let missing_ws_jdk = proj_dir.join("absent-ws-jdk");
+
+    let mut manifest = app.workspace.store.create_workspace("WS MultiJDK").unwrap();
+    manifest.settings.jdk_home = Some(missing_ws_jdk.clone());
+    manifest
+        .projects
+        .push(crate::workspace::WorkspaceProjectRef {
+            id: "proj-1".to_owned(),
+            path: proj_dir.clone(),
+            label: Some("Projeto A".to_owned()),
+            jdk_home: Some(real_jdk.home.clone()),
+        });
+    app.workspace.store.save_workspace(&manifest).unwrap();
+    app.activate_workspace_manifest(manifest, false);
+    app.wait_for_tree_scan();
+
+    assert!(wait_app_until(&mut app, Duration::from_secs(5), |a| {
+        matches!(a.exec.runtime.cached_jdk_status(), Some(Err(_)))
+    }));
+
+    app.open_path(main_file);
+    app.trigger_run();
+    let inst_id = app
+        .exec
+        .active_instance
+        .expect("projeto com jdk_home próprio deve iniciar execução");
+    assert!(wait_app_until(&mut app, Duration::from_secs(15), |a| {
+        a.exec
+            .instances
+            .iter()
+            .any(|s| s.id == inst_id && matches!(s.state, RunState::Exited { code: 0 }))
+    }));
+    assert!(
+        app.exec
+            .runtime
+            .instance_output(inst_id)
+            .unwrap()
+            .combined_text()
+            .contains("WORKSPACE_PROJ_JDK_OK")
+    );
+    assert_eq!(
+        app.exec.runtime.custom_jdk_home().as_deref(),
+        Some(missing_ws_jdk.as_path())
+    );
+    assert!(matches!(app.exec.runtime.cached_jdk_status(), Some(Err(_))));
+}

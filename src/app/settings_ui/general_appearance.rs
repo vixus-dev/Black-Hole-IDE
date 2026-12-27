@@ -2,6 +2,7 @@ use super::super::BlackHoleApp;
 use super::super::palette::SearchScopeMode;
 use super::super::state::SettingsDraft;
 use crate::{
+    projects::default_projects_base_dir,
     settings::{THEME_CATALOG, ThemeCardSpec},
     theme::{
         ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING, label,
@@ -17,6 +18,7 @@ impl BlackHoleApp {
         ui: &mut egui::Ui,
         draft: &mut SettingsDraft,
         pick_jdk_folder: &mut bool,
+        pick_projects_dir: &mut bool,
     ) {
         label(ui, "Execução Java (JDK 21)", MUTED, 12.0);
         ui.add_space(8.0);
@@ -94,6 +96,39 @@ impl BlackHoleApp {
             &mut draft.preferences.hide_build_and_ide_dirs,
             "Esconder pastas de build e IDE (build, out, dist, .gradle, .idea)",
         );
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+        label(ui, "Projetos", MUTED, 12.0);
+        ui.add_space(4.0);
+        label(ui, "Pasta padrão de projetos", TEXT, 13.0);
+        let fallback_projects_dir = default_projects_base_dir();
+        ui.label(
+            RichText::new(format!(
+                "Pré-preenchida ao criar novos projetos Java ou Maven (padrão automático: {}).",
+                fallback_projects_dir.display()
+            ))
+            .size(12.0)
+            .color(SECONDARY),
+        );
+        ui.add_space(4.0);
+        ui.add(
+            TextEdit::singleline(&mut draft.default_projects_dir_input)
+                .hint_text(fallback_projects_dir.display().to_string())
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("Procurar...").clicked() {
+                *pick_projects_dir = true;
+            }
+            if !draft.default_projects_dir_input.trim().is_empty()
+                && ui.button("Usar padrão automático").clicked()
+            {
+                draft.default_projects_dir_input.clear();
+            }
+        });
 
         ui.add_space(8.0);
         ui.separator();
