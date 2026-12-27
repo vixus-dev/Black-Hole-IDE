@@ -307,6 +307,38 @@ impl ProjectKind {
     }
 }
 
+/// Modo de criação e configuração inicial de um projeto no fluxo de scaffolding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ProjectCreationMode {
+    #[default]
+    Simple,
+    Advanced,
+}
+
+impl ProjectCreationMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Simple => "simple",
+            Self::Advanced => "advanced",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "simple" | "simples" => Some(Self::Simple),
+            "advanced" | "avancado" | "avançado" => Some(Self::Advanced),
+            _ => None,
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Simple => "Simples",
+            Self::Advanced => "Avançado",
+        }
+    }
+}
+
 /// Modo de vinculação de uma entrada de classpath do projeto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ClasspathEntryKind {

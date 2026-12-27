@@ -54,7 +54,7 @@ pub use models::{
 pub use projects::{
     add_project, default_project_id, discover_projects_in_folder, mount_workspace,
     mount_workspace_with_filter, relocate_project, remove_project, rename_project,
-    update_project_identity, validate_project_id,
+    set_project_jdk_home, update_project_identity, validate_project_id,
 };
 #[allow(unused_imports)]
 pub use workers::{

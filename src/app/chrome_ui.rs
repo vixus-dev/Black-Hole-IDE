@@ -249,7 +249,11 @@ impl BlackHoleApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(16.);
-                let jdk_ok = !matches!(self.exec.runtime.cached_jdk_status(), Some(Err(_)));
+                let jdk_ok = !matches!(self.exec.runtime.cached_jdk_status(), Some(Err(_)))
+                    || self
+                        .editor
+                        .target_document()
+                        .is_some_and(|doc| doc.path.is_some());
                 let has_target =
                     self.editor.target_document().is_some() || !self.explorer.projects.is_empty();
                 let can_run = jdk_ok && has_target;

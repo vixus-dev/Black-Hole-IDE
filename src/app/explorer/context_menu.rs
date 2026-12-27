@@ -1,16 +1,14 @@
 use super::super::BlackHoleApp;
 use super::super::state::{ContextSubmenu, NewItemMockKind, NewNestedSubmenu};
+use super::menu_widgets::{draw_context_menu_row, draw_context_menu_separator, draw_mock_row};
 use super::tree::{ExplorerNodeKind, is_java_explorer_selection, rgba_to_color32};
 use crate::{
     documents::same_file_path,
     explorer_ops::ExportFormat,
-    icons::{self, Icon},
-    theme::{
-        self, ACCENT, ERROR, GLASS_POPUP_HIGHLIGHT, GLASS_POPUP_HOVER, GLASS_POPUP_SEPARATOR,
-        MUTED, SECONDARY, TEXT, WARNING,
-    },
+    icons::Icon,
+    theme::{self, ACCENT, ERROR, GLASS_POPUP_HIGHLIGHT, MUTED, SECONDARY, WARNING},
 };
-use eframe::egui::{self, Color32, FontId, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 
 impl BlackHoleApp {
@@ -47,6 +45,9 @@ impl BlackHoleApp {
                 ExplorerNodeKind::Project | ExplorerNodeKind::MissingProject
             ) && t.disk_path.is_some()
         });
+        let is_mounted_project = target
+            .as_ref()
+            .is_some_and(|t| t.kind == ExplorerNodeKind::Project && t.disk_path.is_some());
         let is_sample_project = target.as_ref().is_some_and(|t| {
             t.kind == ExplorerNodeKind::Project
                 && t.disk_path.is_none()
@@ -146,6 +147,8 @@ impl BlackHoleApp {
             DetachCluster(String),
             DeleteClusterGlobal(String),
             MoveProjectToCluster(PathBuf, Option<String>),
+            ProjectProperties,
+            NewProject(crate::projects::ProjectKind),
             NewMock(NewItemMockKind),
             ImportProject,
             Export(ExportFormat),
@@ -440,6 +443,25 @@ impl BlackHoleApp {
                             if move_cluster_resp.hovered() || move_cluster_resp.clicked() {
                                 menu.open_submenu = Some(ContextSubmenu::MoveToCluster);
                                 menu.submenu_anchor_y = move_cluster_resp.rect.top();
+                            }
+                        }
+
+                        if is_mounted_project {
+                            let props_resp = draw_context_menu_row(
+                                ui,
+                                Icon::Settings,
+                                ACCENT,
+                                "Propriedades do projeto...",
+                                None,
+                                false,
+                                true,
+                                false,
+                            );
+                            if props_resp.hovered() {
+                                menu.open_submenu = None;
+                            }
+                            if props_resp.clicked() {
+                                chosen_action = Some(MenuAction::ProjectProperties);
                             }
                         }
 
@@ -879,60 +901,38 @@ impl BlackHoleApp {
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
                             match nested {
                                 NewNestedSubmenu::Java => {
-                                    let project_items = [
-                                        (
+                                    for (label_txt, kind) in [
+                                        ("Projeto Java", crate::projects::ProjectKind::Java),
+                                        ("Projeto Maven", crate::projects::ProjectKind::Maven),
+                                    ] {
+                                        if draw_context_menu_row(
+                                            ui,
                                             Icon::Project,
-                                            SECONDARY,
-                                            "Projeto Java",
-                                            NewItemMockKind::JavaProject,
-                                        ),
-                                        (
-                                            Icon::Project,
-                                            SECONDARY,
-                                            "Projeto Maven",
-                                            NewItemMockKind::MavenProject,
-                                        ),
-                                    ];
-                                    for (icon, color, label_txt, kind) in project_items {
-                                        if draw_mock_row(ui, icon, color, label_txt) {
-                                            chosen_action = Some(MenuAction::NewMock(kind));
+                                            ACCENT,
+                                            label_txt,
+                                            None,
+                                            false,
+                                            true,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            chosen_action = Some(MenuAction::NewProject(kind));
                                         }
                                     }
                                     draw_context_menu_separator(ui);
-                                    let java_items = [
-                                        (
-                                            Icon::Package,
-                                            SECONDARY,
-                                            "Novo Pacote",
-                                            NewItemMockKind::Package,
-                                        ),
-                                        (
-                                            Icon::JavaClass,
-                                            SECONDARY,
-                                            "Nova Classe",
-                                            NewItemMockKind::Class,
-                                        ),
+                                    for (icon, label_txt, kind) in [
+                                        (Icon::Package, "Novo Pacote", NewItemMockKind::Package),
+                                        (Icon::JavaClass, "Nova Classe", NewItemMockKind::Class),
                                         (
                                             Icon::JavaInterface,
-                                            SECONDARY,
                                             "Nova Interface",
                                             NewItemMockKind::Interface,
                                         ),
-                                        (
-                                            Icon::JavaRecord,
-                                            SECONDARY,
-                                            "Novo Record",
-                                            NewItemMockKind::Record,
-                                        ),
-                                        (
-                                            Icon::JavaEnum,
-                                            SECONDARY,
-                                            "Novo Enum",
-                                            NewItemMockKind::Enum,
-                                        ),
-                                    ];
-                                    for (icon, color, label_txt, kind) in java_items {
-                                        if draw_mock_row(ui, icon, color, label_txt) {
+                                        (Icon::JavaRecord, "Novo Record", NewItemMockKind::Record),
+                                        (Icon::JavaEnum, "Novo Enum", NewItemMockKind::Enum),
+                                    ] {
+                                        if draw_mock_row(ui, icon, SECONDARY, label_txt) {
                                             chosen_action = Some(MenuAction::NewMock(kind));
                                         }
                                     }
@@ -1013,6 +1013,14 @@ impl BlackHoleApp {
                 MenuAction::MoveProjectToCluster(path, target_cluster_id) => {
                     self.move_project_to_cluster(path, target_cluster_id);
                 }
+                MenuAction::ProjectProperties => {
+                    if let Some(path) = target.and_then(|sel| sel.disk_path) {
+                        self.open_project_properties_dialog(&path);
+                    }
+                }
+                MenuAction::NewProject(kind) => {
+                    self.open_project_wizard_for_kind(kind, target_cluster_id);
+                }
                 MenuAction::NewMock(kind) => self.trigger_new_item_mock(kind, target),
                 MenuAction::ImportProject => self.folder_dialog(),
                 MenuAction::Export(format) => self.export_explorer_target(target, format),
@@ -1041,132 +1049,4 @@ impl BlackHoleApp {
             self.explorer.context_menu = Some(menu);
         }
     }
-}
-
-/// Linha de item mock (sem submenu); retorna `true` quando clicada.
-fn draw_mock_row(ui: &mut egui::Ui, icon: Icon, color: Color32, label_text: &str) -> bool {
-    draw_context_menu_row(
-        ui,
-        icon,
-        color,
-        label_text,
-        Some("mock"),
-        false,
-        true,
-        false,
-    )
-    .clicked()
-}
-fn draw_context_menu_separator(ui: &mut egui::Ui) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 7.0), Sense::hover());
-    ui.painter().hline(
-        (rect.left() + 6.0)..=(rect.right() - 6.0),
-        rect.center().y,
-        Stroke::new(1.0, GLASS_POPUP_SEPARATOR),
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_context_menu_row(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    icon_color: Color32,
-    label_text: &str,
-    hint: Option<&str>,
-    has_submenu: bool,
-    enabled: bool,
-    active_submenu: bool,
-) -> egui::Response {
-    let row_h = 28.0;
-    let width = ui.available_width().max(120.0);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, row_h), sense);
-    if enabled {
-        resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-
-    let highlighted = enabled && (resp.hovered() || active_submenu);
-    if highlighted {
-        ui.painter().rect_filled(rect, 6.0, GLASS_POPUP_HOVER);
-        ui.painter().rect_stroke(
-            rect,
-            6.0,
-            Stroke::new(1.0, ACCENT.gamma_multiply(0.32)),
-            egui::StrokeKind::Inside,
-        );
-    }
-
-    let effective_icon_color = if enabled {
-        icon_color
-    } else {
-        MUTED.gamma_multiply(0.55)
-    };
-    let effective_text_color = if !enabled {
-        MUTED.gamma_multiply(0.6)
-    } else if highlighted {
-        TEXT
-    } else {
-        SECONDARY
-    };
-
-    let icon_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 16.0, rect.center().y),
-        Vec2::splat(15.0),
-    );
-    icons::draw(ui.painter(), icon_rect, icon, effective_icon_color);
-
-    let text_galley = ui.fonts_mut(|f| {
-        f.layout_no_wrap(
-            label_text.to_owned(),
-            FontId::proportional(13.0),
-            effective_text_color,
-        )
-    });
-    ui.painter().galley(
-        egui::pos2(
-            icon_rect.right() + 9.0,
-            rect.center().y - text_galley.size().y * 0.5,
-        ),
-        text_galley,
-        effective_text_color,
-    );
-
-    if has_submenu {
-        let chev_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 12.0, rect.center().y),
-            Vec2::splat(12.0),
-        );
-        icons::draw(
-            ui.painter(),
-            chev_rect,
-            Icon::ChevronRight,
-            if highlighted { ACCENT } else { MUTED },
-        );
-    } else if let Some(hint_text) = hint {
-        let hint_color = if !enabled {
-            MUTED.gamma_multiply(0.5)
-        } else if hint_text == "mock" {
-            MUTED.gamma_multiply(0.85)
-        } else {
-            MUTED
-        };
-        let hint_galley = ui.fonts_mut(|f| {
-            f.layout_no_wrap(hint_text.to_owned(), FontId::proportional(11.0), hint_color)
-        });
-        ui.painter().galley(
-            egui::pos2(
-                rect.right() - hint_galley.size().x - 8.0,
-                rect.center().y - hint_galley.size().y * 0.5,
-            ),
-            hint_galley,
-            hint_color,
-        );
-    }
-
-    resp
 }

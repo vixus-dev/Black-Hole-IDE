@@ -21,8 +21,11 @@ mod explorer_layout;
 mod explorer_ops;
 mod explorer_tree;
 mod markdown;
+mod maven_wizard_presets;
 mod media_checkerboard;
 mod media_viewer;
+mod project_props;
+mod project_wizard;
 mod runtime;
 mod settings;
 mod split_screen;
@@ -88,6 +91,86 @@ fn collect_shape_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
         }
     }
     texts
+}
+
+fn collect_all_texts_in_shape(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::Shape::Vec(vec) => {
+            for inner in vec {
+                collect_all_texts_in_shape(inner, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn collect_all_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let mut out = Vec::new();
+    for clipped in shapes {
+        collect_all_texts_in_shape(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn find_text_pos_in_shape(shape: &egui::Shape, target: &str) -> Option<egui::Pos2> {
+    match shape {
+        egui::Shape::Text(t) if t.galley.text() == target => Some(t.pos),
+        egui::Shape::Vec(vec) => vec
+            .iter()
+            .find_map(|inner| find_text_pos_in_shape(inner, target)),
+        _ => None,
+    }
+}
+
+pub(super) fn find_text_pos(
+    shapes: &[egui::epaint::ClippedShape],
+    target: &str,
+) -> Option<egui::Pos2> {
+    shapes
+        .iter()
+        .find_map(|clipped| find_text_pos_in_shape(&clipped.shape, target))
+}
+
+pub(super) fn scroll_at_and_render(
+    ctx: &egui::Context,
+    screen: egui::Vec2,
+    hover_pos: egui::Pos2,
+    steps: usize,
+    mut draw: impl FnMut(&egui::Context),
+) -> Vec<String> {
+    let mut collected = Vec::new();
+    let hover_raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+        events: vec![egui::Event::PointerMoved(hover_pos)],
+        ..Default::default()
+    };
+    let mut warm = ctx.run_ui(hover_raw.clone(), |ui| draw(&ui.ctx().clone()));
+    warm.textures_delta.clear();
+    let mut first = ctx.run_ui(hover_raw, |ui| draw(&ui.ctx().clone()));
+    first.textures_delta.clear();
+    collected.extend(collect_all_texts(&first.shapes));
+
+    for _ in 0..steps {
+        let scroll_raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            events: vec![
+                egui::Event::PointerMoved(hover_pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -4.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut step_out = ctx.run_ui(scroll_raw, |ui| draw(&ui.ctx().clone()));
+        step_out.textures_delta.clear();
+        collected.extend(collect_all_texts(&step_out.shapes));
+    }
+    collected
 }
 
 fn run_workspace_until<F>(

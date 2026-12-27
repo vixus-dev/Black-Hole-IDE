@@ -147,7 +147,10 @@ static LAUNCHER_COMPILE_LOCK: Mutex<()> = Mutex::new(());
 
 fn ensure_stdin_tracker_launcher(jdk: &JdkInfo) -> Option<PathBuf> {
     let _guard = LAUNCHER_COMPILE_LOCK.lock().ok()?;
-    let root = session_hidden_root().ok()?.join("launcher");
+    let root = session_hidden_root()
+        .ok()?
+        .join("launcher")
+        .join(format!("jdk-{}", jdk.major_version));
     let classes_dir = root.join("classes");
     let class_file = classes_dir.join("__BlackHoleLauncher.class");
     if class_file.is_file() {

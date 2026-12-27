@@ -143,6 +143,23 @@ impl BlackHoleApp {
             .unwrap_or_default();
         self.workspace.libs = libs.clone();
         self.exec.runtime.set_workspace_libs(libs);
+        self.sync_project_jdk_homes();
+    }
+
+    pub(in crate::app) fn sync_project_jdk_homes(&self) {
+        let entries = self
+            .workspace
+            .active
+            .as_ref()
+            .map(|manifest| {
+                manifest
+                    .projects
+                    .iter()
+                    .map(|p| (p.path.clone(), p.jdk_home.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.exec.runtime.set_project_jdk_homes(entries);
     }
 
     pub(in crate::app) fn persist_preferences(&mut self) {

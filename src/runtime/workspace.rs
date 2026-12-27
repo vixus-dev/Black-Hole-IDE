@@ -1,8 +1,7 @@
 use super::build::{BuildError, SnapshotCacheMeta};
 use super::jdk::jvm_safe_path;
-use super::snapshot_cache::{
-    PersistedSnapshotMeta, max_existing_snapshot_numbers, write_snapshot_meta,
-};
+use super::snapshot_cache::max_existing_snapshot_numbers;
+use super::snapshot_meta::{PersistedSnapshotMeta, write_snapshot_meta};
 use super::types::{ProjectKey, SnapshotSummary};
 use super::{advance_build_number_past, advance_sequence_past, next_build_number, next_sequence};
 use std::fs::{self, OpenOptions};
@@ -227,9 +226,11 @@ pub(super) fn promote_staging_snapshot(
             build_number,
             main_class: main_class.clone(),
             jdk_home: meta.jdk_home.clone(),
+            java_release: meta.java_release,
             pom_hash: meta.pom_hash,
             resources_hash: meta.resources_hash,
             workspace_libs_hash: meta.workspace_libs_hash,
+            project_classpath_hash: meta.project_classpath_hash,
             extra_classpath: extra_classpath.clone(),
             file_hashes: meta.file_hashes.clone(),
             file_meta: meta.file_meta.clone(),

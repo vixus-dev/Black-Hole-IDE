@@ -6,14 +6,19 @@ use super::java_source::{
 use super::jdk::{configure_child_command, jvm_safe_path};
 use super::maven::{compile_maven_snapshot, pom_declares_external_dependencies, probe_maven};
 use super::next_sequence;
+use super::project_config::{
+    ResolvedProjectRuntimeConfig, ensure_compatible_jdk_release, fnv1a_64, hash_bytes_into,
+    merge_classpath_entries,
+};
 use super::types::{
     BuildMode, CompileDiagnostic, JdkInfo, ProjectKey, RunTargetPlan, SnapshotSummary, SourceInput,
 };
 use super::workspace::{is_symlink_or_reparse, prepare_build_root, promote_staging_snapshot};
 use crate::documents::same_file_path;
+use crate::projects::JavaVersionSpec;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -23,9 +28,11 @@ const MAX_MAVEN_INCREMENTAL_JAVAC_FILES: usize = 32;
 #[derive(Clone, Debug)]
 pub(super) struct SnapshotCacheMeta {
     pub(super) jdk_home: PathBuf,
+    pub(super) java_release: Option<u16>,
     pub(super) pom_hash: Option<u64>,
     pub(super) resources_hash: Option<u64>,
     pub(super) workspace_libs_hash: Option<u64>,
+    pub(super) project_classpath_hash: Option<u64>,
     pub(super) file_hashes: HashMap<String, u64>,
     pub(super) file_meta: HashMap<String, DiskSourceCacheEntry>,
 }
@@ -41,146 +48,6 @@ pub(super) enum BuildError {
         raw_stderr: String,
     },
     Infrastructure(String),
-}
-
-pub(super) fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    hash_bytes_into(&mut hash, bytes);
-    hash
-}
-
-fn hash_bytes_into(hash: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *hash ^= u64::from(b);
-        *hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-}
-
-pub(super) fn sanitize_workspace_libs(libs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::with_capacity(libs.len());
-    for raw_path in libs {
-        let raw_str = raw_path.to_string_lossy();
-        if raw_str.is_empty()
-            || raw_str.contains('\0')
-            || raw_str.contains('\r')
-            || raw_str.contains('\n')
-        {
-            continue;
-        }
-        let is_jar = raw_path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"));
-        if !is_jar {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(raw_path) else {
-            continue;
-        };
-        if !meta.is_file() || is_symlink_or_reparse(&meta) {
-            continue;
-        }
-        let Ok(canonical) = fs::canonicalize(raw_path) else {
-            continue;
-        };
-        let Ok(canon_meta) = fs::symlink_metadata(&canonical) else {
-            continue;
-        };
-        if !canon_meta.is_file() || is_symlink_or_reparse(&canon_meta) {
-            continue;
-        }
-        let safe = jvm_safe_path(&canonical);
-        let safe_str = safe.to_string_lossy();
-        if safe_str.contains('\0') || safe_str.contains('\r') || safe_str.contains('\n') {
-            continue;
-        }
-        if !out.iter().any(|existing| same_file_path(existing, &safe)) {
-            out.push(safe);
-        }
-    }
-    out
-}
-
-pub(super) fn compute_workspace_libs_hash(libs: &[PathBuf]) -> Option<u64> {
-    if libs.is_empty() {
-        return None;
-    }
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    hash_bytes_into(&mut hash, &(libs.len() as u64).to_le_bytes());
-    for lib in libs {
-        let safe = jvm_safe_path(lib);
-        let path_str = safe.to_string_lossy();
-        #[cfg(windows)]
-        let normalized = path_str.to_ascii_lowercase();
-        #[cfg(not(windows))]
-        let normalized = path_str.into_owned();
-        hash_bytes_into(&mut hash, normalized.as_bytes());
-        hash_bytes_into(&mut hash, &[0]);
-
-        match fs::symlink_metadata(&safe) {
-            Ok(meta) if meta.is_file() && !is_symlink_or_reparse(&meta) => {
-                let len = meta.len();
-                hash_bytes_into(&mut hash, &[1]);
-                hash_bytes_into(&mut hash, &len.to_le_bytes());
-                if let Ok(modified) = meta.modified()
-                    && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
-                {
-                    hash_bytes_into(&mut hash, &dur.as_secs().to_le_bytes());
-                    hash_bytes_into(&mut hash, &dur.subsec_nanos().to_le_bytes());
-                } else {
-                    hash_bytes_into(&mut hash, &[0xfe]);
-                }
-                hash_jar_tail_into(&mut hash, &safe, len);
-            }
-            _ => {
-                hash_bytes_into(&mut hash, &[0xff]);
-            }
-        }
-    }
-    Some(hash)
-}
-
-fn hash_jar_tail_into(hash: &mut u64, path: &Path, len: u64) {
-    const MAX_SAMPLE_BYTES: usize = 64 * 1024;
-    let Ok(mut file) = File::open(path) else {
-        hash_bytes_into(hash, &[0xfd]);
-        return;
-    };
-    if len > MAX_SAMPLE_BYTES as u64
-        && file
-            .seek(SeekFrom::Start(len - MAX_SAMPLE_BYTES as u64))
-            .is_err()
-    {
-        hash_bytes_into(hash, &[0xfc]);
-        return;
-    }
-    let mut buf = [0u8; 8192];
-    let mut remaining = len.min(MAX_SAMPLE_BYTES as u64) as usize;
-    while remaining > 0 {
-        let to_read = remaining.min(buf.len());
-        match file.read(&mut buf[..to_read]) {
-            Ok(0) => break,
-            Ok(n) => {
-                hash_bytes_into(hash, &buf[..n]);
-                remaining -= n;
-            }
-            Err(_) => {
-                hash_bytes_into(hash, &[0xfb]);
-                break;
-            }
-        }
-    }
-}
-
-pub(super) fn merge_classpath_entries(base: &[PathBuf], extra: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::with_capacity(base.len() + extra.len());
-    for entry in base.iter().chain(extra.iter()) {
-        let safe = jvm_safe_path(entry);
-        if !out.iter().any(|existing| same_file_path(existing, &safe)) {
-            out.push(safe);
-        }
-    }
-    out
 }
 
 pub(super) fn source_cache_key(src: &SourceInput) -> String {
@@ -362,10 +229,14 @@ pub(super) fn compile_project_snapshot(
     current_resources_hash: Option<u64>,
     workspace_libs: &[PathBuf],
     current_workspace_libs_hash: Option<u64>,
+    project_config: &ResolvedProjectRuntimeConfig,
     prev_snapshot: Option<(&SnapshotSummary, &SnapshotCacheMeta)>,
     cached_maven_cp: Option<Vec<PathBuf>>,
     log: &dyn Fn(String),
 ) -> Result<CompiledSnapshot, BuildError> {
+    ensure_compatible_jdk_release(jdk, project_config.java_release)
+        .map_err(BuildError::Infrastructure)?;
+
     match &plan.build_mode {
         BuildMode::Maven {
             workspace_root,
@@ -384,6 +255,7 @@ pub(super) fn compile_project_snapshot(
                 current_resources_hash,
                 workspace_libs,
                 current_workspace_libs_hash,
+                project_config,
                 prev_snapshot,
                 cached_maven_cp.as_deref(),
                 log,
@@ -403,6 +275,7 @@ pub(super) fn compile_project_snapshot(
                     current_resources_hash,
                     workspace_libs,
                     current_workspace_libs_hash,
+                    project_config,
                     cached_maven_cp,
                     log,
                 ),
@@ -427,6 +300,7 @@ pub(super) fn compile_project_snapshot(
                             current_resources_hash,
                             workspace_libs,
                             current_workspace_libs_hash,
+                            project_config,
                             prev_snapshot,
                             log,
                         )
@@ -448,6 +322,7 @@ pub(super) fn compile_project_snapshot(
             current_resources_hash,
             workspace_libs,
             current_workspace_libs_hash,
+            project_config,
             prev_snapshot,
             log,
         ),
@@ -466,14 +341,18 @@ fn try_compile_maven_incremental_javac(
     current_resources_hash: Option<u64>,
     workspace_libs: &[PathBuf],
     current_workspace_libs_hash: Option<u64>,
+    project_config: &ResolvedProjectRuntimeConfig,
     prev_snapshot: Option<(&SnapshotSummary, &SnapshotCacheMeta)>,
     cached_maven_cp: Option<&[PathBuf]>,
     log: &dyn Fn(String),
 ) -> Option<CompiledSnapshot> {
     let (prev_snap, prev_meta) = prev_snapshot?;
-    if prev_meta.pom_hash != current_pom_hash
+    if !same_file_path(&prev_meta.jdk_home, &jdk.home)
+        || prev_meta.java_release != project_config.java_release_major()
+        || prev_meta.pom_hash != current_pom_hash
         || prev_meta.resources_hash != current_resources_hash
         || prev_meta.workspace_libs_hash != current_workspace_libs_hash
+        || prev_meta.project_classpath_hash != project_config.project_classpath_hash
         || !prev_snap.classes_dir.is_dir()
         || !prev_snap.extra_classpath.iter().all(|p| p.exists())
         || count_overlay_dirs(&prev_snap.extra_classpath) >= MAX_INCREMENTAL_OVERLAY_LAYERS
@@ -549,6 +428,8 @@ fn try_compile_maven_incremental_javac(
     if let Some(deps) = cached_maven_cp {
         overlay_extra_cp = merge_classpath_entries(&overlay_extra_cp, deps);
     }
+    overlay_extra_cp =
+        merge_classpath_entries(&overlay_extra_cp, &project_config.project_classpath);
     overlay_extra_cp = merge_classpath_entries(&overlay_extra_cp, workspace_libs);
 
     let compile_cp =
@@ -556,6 +437,7 @@ fn try_compile_maven_incremental_javac(
 
     if run_javac_compile(
         jdk,
+        project_config.java_release,
         &staging_dir,
         &staging_classes,
         &compile_cp,
@@ -583,9 +465,11 @@ fn try_compile_maven_incremental_javac(
 
     let cache_meta = SnapshotCacheMeta {
         jdk_home: jdk.home.clone(),
+        java_release: project_config.java_release_major(),
         pom_hash: current_pom_hash,
         resources_hash: current_resources_hash,
         workspace_libs_hash: current_workspace_libs_hash,
+        project_classpath_hash: project_config.project_classpath_hash,
         file_hashes: current_hashes.clone(),
         file_meta: current_file_meta.clone(),
     };
@@ -617,9 +501,12 @@ fn compile_base_javac_snapshot(
     current_resources_hash: Option<u64>,
     workspace_libs: &[PathBuf],
     current_workspace_libs_hash: Option<u64>,
+    project_config: &ResolvedProjectRuntimeConfig,
     prev_snapshot: Option<(&SnapshotSummary, &SnapshotCacheMeta)>,
     log: &dyn Fn(String),
 ) -> Result<CompiledSnapshot, BuildError> {
+    ensure_compatible_jdk_release(jdk, project_config.java_release)
+        .map_err(BuildError::Infrastructure)?;
     let build_root = prepare_build_root(&plan.project_key).map_err(BuildError::Infrastructure)?;
     let seq = next_sequence();
     let staging_dir = build_root.join(format!("staging-{seq}"));
@@ -652,14 +539,18 @@ fn compile_base_javac_snapshot(
     }
 
     let resource_dirs = detect_resource_dirs(&plan.project_key, &plan.build_mode);
-    let base_extra_cp = merge_classpath_entries(workspace_libs, &resource_dirs);
+    let combined_libs = merge_classpath_entries(&project_config.project_classpath, workspace_libs);
+    let base_extra_cp = merge_classpath_entries(&combined_libs, &resource_dirs);
 
     // Compilação incremental por overlay sem cópia: se nenhum arquivo foi removido e apenas parte
     // dos fontes mudou, compila só os alterados em staging_classes e reaproveita o snapshot anterior no classpath.
     let mut compiled_incrementally = false;
     let mut final_extra_classpath = base_extra_cp.clone();
     if let Some((prev_snap, prev_meta)) = prev_snapshot
+        && same_file_path(&prev_meta.jdk_home, &jdk.home)
+        && prev_meta.java_release == project_config.java_release_major()
         && prev_meta.workspace_libs_hash == current_workspace_libs_hash
+        && prev_meta.project_classpath_hash == project_config.project_classpath_hash
         && prev_meta.resources_hash == current_resources_hash
         && prev_snap.classes_dir.is_dir()
         && prev_snap.extra_classpath.iter().all(|p| p.exists())
@@ -693,6 +584,7 @@ fn compile_base_javac_snapshot(
                 merge_classpath_entries(std::slice::from_ref(&staging_classes), &overlay_extra_cp);
             if run_javac_compile(
                 jdk,
+                project_config.java_release,
                 &staging_dir,
                 &staging_classes,
                 &incremental_cp,
@@ -719,6 +611,7 @@ fn compile_base_javac_snapshot(
     if !compiled_incrementally {
         let first_attempt = run_javac_compile(
             jdk,
+            project_config.java_release,
             &staging_dir,
             &staging_classes,
             &base_extra_cp,
@@ -743,6 +636,7 @@ fn compile_base_javac_snapshot(
                 let focused_sources = vec![target_src.clone()];
                 if run_javac_compile(
                     jdk,
+                    project_config.java_release,
                     &staging_dir,
                     &staging_classes,
                     &base_extra_cp,
@@ -777,9 +671,11 @@ fn compile_base_javac_snapshot(
 
     let cache_meta = SnapshotCacheMeta {
         jdk_home: jdk.home.clone(),
+        java_release: project_config.java_release_major(),
         pom_hash: current_pom_hash,
         resources_hash: current_resources_hash,
         workspace_libs_hash: current_workspace_libs_hash,
+        project_classpath_hash: project_config.project_classpath_hash,
         file_hashes: current_hashes.clone(),
         file_meta: current_file_meta.clone(),
     };
@@ -822,6 +718,7 @@ fn find_target_staged_source<'a>(
 
 fn run_javac_compile(
     jdk: &JdkInfo,
+    java_release: Option<JavaVersionSpec>,
     staging_dir: &Path,
     staging_classes: &Path,
     classpath: &[PathBuf],
@@ -831,6 +728,8 @@ fn run_javac_compile(
     let argfile_path = staging_dir.join("javac.args");
     write_javac_argfile(
         &argfile_path,
+        jdk.major_version,
+        java_release,
         staging_classes,
         classpath,
         sourcepath,
@@ -941,14 +840,23 @@ fn write_staged_source(root: &Path, name: &str, text: &str) -> Result<PathBuf, S
     Ok(jvm_safe_path(&destination))
 }
 
-fn write_javac_argfile(
+pub(super) fn write_javac_argfile(
     argfile_path: &Path,
+    jdk_major: u16,
+    java_release: Option<JavaVersionSpec>,
     classes_dir: &Path,
     classpath: &[PathBuf],
     sourcepath: &[PathBuf],
     sources: &[StagedSource<'_>],
 ) -> Result<(), String> {
     let mut content = String::new();
+    if let Some(target) = java_release {
+        if target.uses_legacy_source_target_on(jdk_major) {
+            content.push_str("-source 1.8\n-target 1.8\n");
+        } else {
+            content.push_str(&format!("--release {}\n", target.javac_release_arg()));
+        }
+    }
     content.push_str("-d ");
     content.push_str(&quote_argfile_path(&jvm_safe_path(classes_dir))?);
     content.push('\n');

@@ -1,8 +1,11 @@
-use super::build::{BuildError, CompiledSnapshot, SnapshotCacheMeta, merge_classpath_entries};
+use super::build::{BuildError, CompiledSnapshot, SnapshotCacheMeta};
 use super::diagnostics::parse_javac_diagnostics;
 use super::java_source::{DiskSourceCacheEntry, resolve_main_class_from_inputs};
 use super::jdk::{configure_child_command, jvm_safe_path};
 use super::next_sequence;
+use super::project_config::{
+    ResolvedProjectRuntimeConfig, ensure_compatible_jdk_release, merge_classpath_entries,
+};
 use super::types::{JdkInfo, RunTargetPlan};
 use super::workspace::{copy_dir_contents, prepare_build_root, promote_staging_snapshot};
 use crate::documents::same_file_path;
@@ -24,9 +27,12 @@ pub(super) fn compile_maven_snapshot(
     current_resources_hash: Option<u64>,
     workspace_libs: &[PathBuf],
     current_workspace_libs_hash: Option<u64>,
+    project_config: &ResolvedProjectRuntimeConfig,
     cached_maven_cp: Option<Vec<PathBuf>>,
     log: &dyn Fn(String),
 ) -> Result<CompiledSnapshot, BuildError> {
+    ensure_compatible_jdk_release(jdk, project_config.java_release)
+        .map_err(BuildError::Infrastructure)?;
     let build_root = prepare_build_root(&plan.project_key).map_err(BuildError::Infrastructure)?;
     let seq = next_sequence();
     let staging_dir = build_root.join(format!("staging-{seq}"));
@@ -117,7 +123,8 @@ pub(super) fn compile_maven_snapshot(
             maven_cp = deps;
         }
     }
-    let extra_classpath = merge_classpath_entries(&maven_cp, workspace_libs);
+    let combined_libs = merge_classpath_entries(&project_config.project_classpath, workspace_libs);
+    let extra_classpath = merge_classpath_entries(&maven_cp, &combined_libs);
 
     let main_class =
         match resolve_main_class_from_inputs(&plan.sources, plan.main_source_hint.as_deref()) {
@@ -134,9 +141,11 @@ pub(super) fn compile_maven_snapshot(
 
     let cache_meta = SnapshotCacheMeta {
         jdk_home: jdk.home.clone(),
+        java_release: project_config.java_release_major(),
         pom_hash: current_pom_hash,
         resources_hash: current_resources_hash,
         workspace_libs_hash: current_workspace_libs_hash,
+        project_classpath_hash: project_config.project_classpath_hash,
         file_hashes: current_hashes.clone(),
         file_meta: current_file_meta.clone(),
     };
@@ -213,7 +222,7 @@ pub(super) fn pom_declares_external_dependencies(pom_path: &Path) -> bool {
     text.contains("<dependency>") || text.contains("<parent>")
 }
 
-pub(super) fn probe_maven(workspace_root: &Path, module_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn probe_maven(workspace_root: &Path, module_dir: &Path) -> Option<PathBuf> {
     let wrapper_name = if cfg!(windows) { "mvnw.cmd" } else { "mvnw" };
     for dir in [module_dir, workspace_root] {
         let wrapper = dir.join(wrapper_name);
@@ -222,6 +231,10 @@ pub(super) fn probe_maven(workspace_root: &Path, module_dir: &Path) -> Option<Pa
         }
     }
 
+    probe_system_maven()
+}
+
+pub(crate) fn probe_system_maven() -> Option<PathBuf> {
     let mvn_names: &[&str] = if cfg!(windows) {
         &["mvn.cmd", "mvn.bat", "mvn"]
     } else {

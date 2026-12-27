@@ -27,6 +27,137 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.7",
+        date: "2026-12-27",
+        title: "Diálogo de Propriedades do Projeto pós-criação no menu de contexto do Explorador",
+        summary: "Nova ação 'Propriedades do projeto...' no menu de contexto de projetos montados do Explorador e diálogo dedicado em src/app/project_props_ui/ para consultar identificação e editar descrição, versão Java (1.8–25), JDK específico ou padrão do Workspace e Classpath (Java) com persistência atômica e reflexo imediato no ExecutionCoordinator.",
+        banner_teaser: "Propriedades do Projeto pós-criação no Explorador (Java/JDK, descrição e Classpath)",
+        sections: &[ChangelogSection {
+            title: "Propriedades do Projeto e Runtime (#20)",
+            items: &[
+                "Novo item 'Propriedades do projeto...' no menu de contexto de projetos montados em src/app/explorer/context_menu.rs e diálogo estável em src/app/project_props_ui/{mod,state}.rs reutilizando os widgets de versão Java, JDK manual e Classpath (src/app/java_project_widgets.rs).",
+                "Camada de domínio em src/projects/properties.rs carregando/detectando projetos Java/Maven, salvando .black-hole/project.dat sem alterar pom.xml e copiando/limpando JARs CopyToLib em lib/ com segurança.",
+                "Atualização imediata de WorkspaceProjectRef.jdk_home, persistência do workspace e invalidação/pré-aquecimento de snapshot no ExecutionCoordinator para refletir na próxima execução.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.6",
+        date: "2026-12-27",
+        title: "Fluxo Maven (Simples/Avançado), Catálogo de Módulos, Preview de pom.xml e Presets no Wizard",
+        summary: "Integração completa do fluxo Maven no Wizard de Projetos (Simples/Avançado), catálogo curado offline de módulos (@Lombok, .env, Spring Boot, JUnit 5, Mockito, JSON, JDBC) + coordenadas manuais, preview ao vivo de Árvore/pom.xml, gerenciamento de Presets Globais (.bhpreset) e preferência 'Pasta padrão de projetos' em Configurações.",
+        banner_teaser: "Fluxo Maven no Wizard, Catálogo de Módulos, Preview pom.xml e Presets Globais (.bhpreset)",
+        sections: &[ChangelogSection {
+            title: "Wizard Maven, Presets e Configurações (#19)",
+            items: &[
+                "Menu de contexto do Explorador (Novo -> Java -> Projeto Maven) integrado ao Wizard real (sem toast [Mock]), com alternador rápido Java/Maven e modos Simples e Avançado.",
+                "Maven Avançado com sincronização automática de artifactId, version (1.0-SNAPSHOT), toggle 'Pertence a um grupo' com aviso explícito de subpastas para cada '.', descrição, catálogo agrupado de Módulos Maven com busca rápida, alerta de incompatibilidade Java com correção em 1 clique, coordenadas manuais e Maven Wrapper (mvnw) condicional.",
+                "Preview ao vivo com alternância Árvore de arquivos / pom.xml, barra completa de Presets Globais (carregar, salvar, editar, duplicar, excluir e exportar/importar .bhpreset) e campo 'Pasta padrão de projetos' com botão 'Procurar...' em Configurações (Ctrl+,).",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.5",
+        date: "2026-12-27",
+        title: "Wizard de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo",
+        summary: "Novo assistente gráfico em src/app/project_wizard/ substituindo o mock de Projeto Java no Explorador, com modos Simples/Avançado, seleção de Java 1.8–25 e JDK local/manual, Classpath (copiar para lib/, referenciar ou WorkspaceLib), pré-seleção de Cluster, preview em tempo real e montagem automática com abertura de Main.java.",
+        banner_teaser: "Wizard real de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo",
+        sections: &[ChangelogSection {
+            title: "Wizard de Projetos Java (#18)",
+            items: &[
+                "Novo módulo modular src/app/project_wizard/{mod,state,java_step,preview_panel}.rs com layout particionado via UiBuilder::new().max_rect garantindo estabilidade dimensional em janelas fixas.",
+                "Menu de contexto do Explorador (Novo -> Java -> Projeto Java) integrado ao Wizard real (sem toast [Mock]), pré-selecionando o Cluster quando acionado sobre um Cluster.",
+                "Seleção de versão Java 1.8–25 (badge LTS e destaque para JDKs detectados em background) + pasta JDK manual, gerenciamento de Classpath (CopyToLib padrão, Reference e WorkspaceLib), pacote base opcional, .gitignore, README.md, git init condicional em background e preview ao vivo da árvore.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.4",
+        date: "2026-12-26",
+        title: "Persistência global de Presets de Projeto, presets nativos e Exportar/Importar (.bhpreset)",
+        summary: "Novo armazenamento global de Presets de Projeto em src/projects/presets/ (%LOCALAPPDATA%\\.blackhole\\presets/) com CRUD completo, 3 presets nativos de fábrica somente leitura e exportação/importação validada em .bhpreset com resolução automática de colisões.",
+        banner_teaser: "Presets globais de projeto, presets nativos e Exportar/Importar (.bhpreset)",
+        sections: &[ChangelogSection {
+            title: "Presets de Projeto (#17)",
+            items: &[
+                "Novo módulo src/projects/presets/ (ProjectPreset e ProjectPresetStore) persistindo especificações completas de projetos Java e Maven (incluindo módulos, coordenadas manuais, classpath, flags de scaffolding, pasta-base e cluster opcionais) em <root>/presets/<id>.dat.",
+                "Três presets nativos de fábrica somente leitura (Java 21 CLI (Simples), Maven Java 21 Padrão e Spring Boot Web API (Java 21)) protegidos contra exclusão/sobrescrita direta e duplicáveis para personalização.",
+                "Exportação e importação em arquivo .bhpreset (export_preset_to_file / import_preset_from_file) com schema_version=1, limite de 512 KiB, validação defensiva contra dados corrompidos/path traversal e resolução automática de colisões de ID e nome.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.3",
+        date: "2026-12-26",
+        title: "Pós-processamento assíncrono na criação de projetos (git init e Maven Wrapper mvnw)",
+        summary: "Nova sonda de disponibilidade de ferramentas (git e mvn) e worker assíncrono em background em src/projects/post_create/ para executar git init e mvn -B -N wrapper:wrapper via WakeCallback após a criação do projeto, com atualização automática do Explorador e preservação integral do projeto em falhas ou modo offline.",
+        banner_teaser: "Sonda de ferramentas e execução em background de git init e mvnw na criação de projetos",
+        sections: &[ChangelogSection {
+            title: "Pós-processamento de Projetos (#16)",
+            items: &[
+                "Nova sonda em background em src/projects/post_create/probe.rs (probe_creation_tools / probe_creation_tools_async) que detecta disponibilidade e versão de git e mvn sem abrir janelas de console no Windows (CREATE_NO_WINDOW).",
+                "Novo worker assíncrono PostCreateWorker (src/projects/post_create/worker.rs) com mpsc + WakeCallback executando git init e mvn -B -N wrapper:wrapper (reutilizando probe_system_maven e configure_child_command com JAVA_HOME do projeto).",
+                "Eventos estruturados de progresso, conclusão e aviso para atualização do Explorador quando .git ou mvnw forem gerados, mantendo os arquivos do projeto intactos caso git/mvn falhem ou a máquina esteja offline.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.2",
+        date: "2026-12-26",
+        title: "Catálogo curado offline de módulos Maven e scaffolding Maven (Simples e Avançado)",
+        summary: "Novo catálogo curado offline de módulos inteligentes Maven em src/projects/maven_catalog/ (Lombok, dotenv-java, Spring Boot 3.x, JUnit 5, Mockito, Jackson/Gson/SLF4J e drivers JDBC), validação de coordenadas manuais e compatibilidade Java, e gerador Maven Simples/Avançado com preview e geração completa de pom.xml.",
+        banner_teaser: "Catálogo offline de módulos Maven, validação Java e scaffolding Maven (Simples/Avançado)",
+        sections: &[ChangelogSection {
+            title: "Scaffolding e Catálogo Maven (#15)",
+            items: &[
+                "Novo catálogo curado offline em src/projects/maven_catalog/ (MavenModuleCatalogProvider e OfflineMavenCatalog) cobrindo @Lombok, .env (dotenv-java), Spring Boot (Web, Data JPA, Security, Validation, DevTools), JUnit 5, Mockito, Jackson Databind, Gson, SLF4J + Logback e drivers JDBC (PostgreSQL, MySQL, SQLite, H2).",
+                "Parser/validador de coordenadas manuais (groupId:artifactId:version com escopo opcional) e verificador de compatibilidade módulo × versão Java com mensagem acionável e versão recomendada (ex.: Spring Boot 3.x exigindo Java 17+).",
+                "Gerador Maven Simples e Avançado em src/projects/maven_template.rs (MavenProjectConfig) gerando pom.xml com escape XML, <parent> e application.properties no Spring Boot, annotationProcessorPaths para Lombok, .env/.env.example + .env no .gitignore, src/test/java/<grupo>/ e suporte a Java 1.8 e 9–25.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.1",
+        date: "2026-12-26",
+        title: "Runtime Java por projeto e motor de scaffolding Java (Simples e Avançado)",
+        summary: "Execução e compilação isoladas por projeto no ExecutionCoordinator (--release/1.8, JDK próprio e classpath) e novo motor de planejamento/materialização de projetos em src/projects/scaffold.rs e java_template.rs.",
+        banner_teaser: "Runtime por projeto (--release/1.8, classpath) e scaffolding Java (Simples/Avançado)",
+        sections: &[
+            ChangelogSection {
+                title: "Scaffolding de Projetos Java (#14)",
+                items: &[
+                    "Novo motor desacoplado por provedor em src/projects/scaffold.rs (ProjectScaffoldProvider, PlannedFile, plan_project_files sem I/O em disco e materialize_project/scaffold_project com rollback automático em falhas parciais).",
+                    "Validações estritas de nome de projeto (Windows/POSIX e nomes reservados), pasta destino (anti path traversal, symlinks e pasta existente não vazia) e pacote base Java (identificadores Java válidos e segmentação em subpastas).",
+                    "Gerador Java Simples e Avançado em src/projects/java_template.rs com Main.java compatível com Java 1.8–25, pacote base opcional, descrição, .gitignore, README.md, cópia segura de JARs para lib/ (CopyToLib) e preservação de Reference/WorkspaceLib em .black-hole/project.dat.",
+                ],
+            },
+            ChangelogSection {
+                title: "Runtime Java por Projeto (#13)",
+                items: &[
+                    "Precedência de JDK por projeto no ExecutionCoordinator (WorkspaceProjectRef.jdk_home -> .black-hole/project.dat -> workspace.jdk_home -> JDK padrão), mantendo o JDK do workspace e dos demais projetos isolados e segregando o launcher de stdin por versão major do JDK.",
+                    "Compilação BaseJavac aplicando --release <N> (JDK 9+) ou -source 1.8 -target 1.8 (JDK 8), com validação prévia e erro acionável caso a versão alvo configurada seja superior à do JDK efetivo.",
+                    "Resolução e sanitização de entradas de ProjectMetadata.classpath (.jar e diretórios com .jar/.class), descoberta automática de <projeto>/lib/*.jar e workspace_libs com deduplicação e rejeição de symlinks/reparse points.",
+                    "Invalidação automática do cache de snapshots (SnapshotCacheMeta / PersistedSnapshotMeta) ao alterar JDK efetivo, java_release ou JARs/diretórios do classpath do projeto, mantendo prepare_run_preflight estritamente em memória.",
+                ],
+            },
+        ],
+    },
+    ChangelogRelease {
+        version: "0.7.0",
+        date: "2026-12-26",
+        title: "Início do ciclo v0.7.0 — Base multi-JDK (1.8–25), arquitetura modular e README atualizado",
+        summary: "Transição para a série 0.7.x após o merge da fundação multi-JDK e metadados por projeto (#12), consolidando as otimizações de desempenho (#1–#6), a modularização da base de código (#21–#22) e a atualização integral do README.md.",
+        banner_teaser: "Série v0.7.0 iniciada: fundação multi-JDK (1.8–25), desempenho assíncrono e arquitetura modular",
+        sections: &[ChangelogSection {
+            title: "Marco da Série 0.7.x",
+            items: &[
+                "Consolidada a transição para v0.7.0 com atualização completa do README.md (estado atual, roadmap, requisitos multi-JDK 1.8–25 e estrutura modular do repositório).",
+                "Integradas na develop as entregas acumuladas desde v0.6.11: mídia/Markdown/árvore/workspace/pré-flight assíncronos (#1–#6), governança e refatoração modular (#21–#22) e detector multi-JDK + .black-hole/project.dat (#12).",
+                "Próximas issues do epico-002 (#13–#20) seguem em incrementos PATCH (0.7.1, 0.7.2, ...).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.6.20",
         date: "2026-12-26",
         title: "Detector assíncrono multi-JDK (1.8–25) e metadados por projeto",

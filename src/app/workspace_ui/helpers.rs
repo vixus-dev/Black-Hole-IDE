@@ -4,7 +4,7 @@ use crate::workspace;
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, Vec2};
 use std::path::Path;
 
-pub(super) fn rgba_to_color32(rgba: [u8; 4]) -> Color32 {
+pub(in crate::app) fn rgba_to_color32(rgba: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
 }
 
@@ -12,7 +12,12 @@ pub(super) fn color32_to_rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
 }
 
-pub(super) fn draw_cluster_swatch(ui: &mut egui::Ui, bg: [u8; 4], accent: [u8; 4], size: f32) {
+pub(in crate::app) fn draw_cluster_swatch(
+    ui: &mut egui::Ui,
+    bg: [u8; 4],
+    accent: [u8; 4],
+    size: f32,
+) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     ui.painter().rect(
         rect,
@@ -56,7 +61,7 @@ pub(super) fn draw_id_status_icon(ui: &mut egui::Ui, valid: bool, tooltip: &str)
     response.on_hover_text(tooltip);
 }
 
-pub(super) fn ide_secondary_button(
+pub(in crate::app) fn ide_secondary_button(
     ui: &mut egui::Ui,
     label_text: &str,
     min_size: Vec2,
@@ -70,7 +75,7 @@ pub(super) fn ide_secondary_button(
     )
 }
 
-pub(super) fn ide_primary_button(
+pub(in crate::app) fn ide_primary_button(
     ui: &mut egui::Ui,
     label_text: &str,
     enabled: bool,
