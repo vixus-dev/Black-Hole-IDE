@@ -3,19 +3,19 @@ use std::fs;
 use std::path::PathBuf;
 
 #[test]
-fn supported_java_versions_cover_1_8_through_25_with_exact_lts_flags() {
-    assert_eq!(SUPPORTED_JAVA_VERSIONS.len(), 18);
+fn supported_java_versions_cover_1_8_through_26_with_exact_lts_flags() {
+    assert_eq!(SUPPORTED_JAVA_VERSIONS.len(), 19);
     assert_eq!(
         SUPPORTED_JAVA_VERSIONS.first(),
         Some(&JavaVersionSpec::JAVA_8)
     );
     assert_eq!(
         SUPPORTED_JAVA_VERSIONS.last(),
-        Some(&JavaVersionSpec::JAVA_25)
+        Some(&JavaVersionSpec::JAVA_26)
     );
 
     let majors: Vec<u16> = SUPPORTED_JAVA_VERSIONS.iter().map(|v| v.major).collect();
-    let expected_majors: Vec<u16> = (8..=25).collect();
+    let expected_majors: Vec<u16> = (8..=26).collect();
     assert_eq!(majors, expected_majors);
 
     let lts_majors: Vec<u16> = SUPPORTED_JAVA_VERSIONS
@@ -41,6 +41,12 @@ fn supported_java_versions_cover_1_8_through_25_with_exact_lts_flags() {
 
     assert_eq!(JavaVersionSpec::JAVA_22.display_label(), "Java 22");
     assert_eq!(JavaVersionSpec::JAVA_25.display_label(), "Java 25 (LTS)");
+    assert_eq!(JavaVersionSpec::JAVA_26.display_code(), "26");
+    assert_eq!(JavaVersionSpec::JAVA_26.display_label(), "Java 26");
+    assert_eq!(JavaVersionSpec::JAVA_26.javac_release_arg(), "26");
+    assert_eq!(JavaVersionSpec::JAVA_26.maven_compiler_version(), "26");
+    assert_eq!(JavaVersionSpec::JAVA_26.class_file_major(), 70);
+    assert!(!JavaVersionSpec::JAVA_26.is_lts);
     assert_eq!(JavaVersionSpec::default(), JavaVersionSpec::JAVA_21);
 }
 
@@ -72,11 +78,15 @@ fn java_version_parsing_handles_jdk_strings_and_rejects_out_of_range() {
         JavaVersionSpec::parse("25.0.4.1"),
         Some(JavaVersionSpec::JAVA_25)
     );
+    assert_eq!(
+        JavaVersionSpec::parse("26.0.1"),
+        Some(JavaVersionSpec::JAVA_26)
+    );
 
     assert_eq!(JavaVersionSpec::parse_major_number("1.7.0_80"), Some(7));
     assert_eq!(JavaVersionSpec::parse("1.7.0_80"), None);
-    assert_eq!(JavaVersionSpec::parse_major_number("26.0.1"), Some(26));
-    assert_eq!(JavaVersionSpec::parse("26.0.1"), None);
+    assert_eq!(JavaVersionSpec::parse_major_number("27.0.1"), Some(27));
+    assert_eq!(JavaVersionSpec::parse("27.0.1"), None);
     assert_eq!(JavaVersionSpec::parse(""), None);
     assert_eq!(JavaVersionSpec::parse("sem-versao"), None);
 }
@@ -148,7 +158,7 @@ fn corrupted_or_unsafe_project_metadata_fails_safely() {
             "Versão Java",
         ),
         (
-            "schema_version=1\nkind=java\njava_version=26\n",
+            "schema_version=1\nkind=java\njava_version=27\n",
             "Versão Java",
         ),
         (
@@ -230,6 +240,11 @@ fn corrupted_or_unsafe_project_metadata_fails_safely() {
         JavaVersionSpec::parse_exact_code("25"),
         Some(JavaVersionSpec::JAVA_25)
     );
+    assert_eq!(
+        JavaVersionSpec::parse_exact_code("26"),
+        Some(JavaVersionSpec::JAVA_26)
+    );
+    assert_eq!(JavaVersionSpec::parse_exact_code("27"), None);
     assert_eq!(JavaVersionSpec::parse_exact_code("corrompido21lixo"), None);
     assert_eq!(JavaVersionSpec::parse_exact_code("21.0.10"), None);
 

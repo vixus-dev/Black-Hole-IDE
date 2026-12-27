@@ -1,4 +1,4 @@
-//! Modelos de projeto, catálogo de versões Java (1.8–25), metadados e motor de scaffolding.
+//! Modelos de projeto, catálogo de versões Java (1.8–26), metadados e motor de scaffolding.
 //!
 //! Mantém fronteira estrita de domínio/infraestrutura (sem dependência de `egui`/`eframe` ou `crate::app`),
 //! preparada para receber futuros provedores multilinguagem.

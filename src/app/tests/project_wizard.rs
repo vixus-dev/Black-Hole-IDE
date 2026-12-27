@@ -1,27 +1,13 @@
+use super::super::java_project_widgets::ordered_java_versions_for_combo;
+use super::super::project_wizard::WizardStep;
 use super::*;
 use crate::projects::{
     ClasspathEntryKind, CreationToolsAvailability, JavaVersionSpec, ProjectCreationMode,
-    ToolAvailability, load_project_metadata,
+    ProjectKind, ToolAvailability, load_project_metadata,
 };
-use crate::runtime::{JdkDiscoveryResult, configure_child_command};
+use crate::runtime::{JdkDiscoveryResult, JdkInfo, configure_child_command};
 use crate::workspace::CLUSTER_COLOR_PRESETS;
 use std::process::Command;
-
-fn find_shape_text_pos_in_shape(shape: &egui::Shape, target: &str) -> Option<egui::Pos2> {
-    match shape {
-        egui::Shape::Text(t) if t.galley.text() == target => Some(t.pos),
-        egui::Shape::Vec(vec) => vec
-            .iter()
-            .find_map(|inner| find_shape_text_pos_in_shape(inner, target)),
-        _ => None,
-    }
-}
-
-fn find_shape_text_pos(shapes: &[egui::epaint::ClippedShape], target: &str) -> Option<egui::Pos2> {
-    shapes
-        .iter()
-        .find_map(|clipped| find_shape_text_pos_in_shape(&clipped.shape, target))
-}
 
 #[test]
 fn wizard_opens_from_context_menu_preselects_cluster_and_updates_live_preview() {
@@ -84,7 +70,7 @@ fn wizard_opens_from_context_menu_preselects_cluster_and_updates_live_preview() 
             app.explorer_context_menu_ui(&ctx);
         });
         out.textures_delta.clear();
-        proj_java_pos = find_shape_text_pos(&out.shapes, "Projeto Java");
+        proj_java_pos = find_text_pos(&out.shapes, "Projeto Java");
     }
     let proj_java_pos =
         proj_java_pos.expect("opção 'Projeto Java' deve aparecer no menu Novo -> Java");
@@ -512,4 +498,291 @@ fn wizard_window_keeps_stable_width_and_height_across_25_frames() {
             }
         }
     }
+}
+
+fn locate_wizard_text(
+    ctx: &egui::Context,
+    app: &mut BlackHoleApp,
+    screen: egui::Vec2,
+    target: &str,
+) -> egui::Pos2 {
+    let mut pos = None;
+    for _ in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+        out.textures_delta.clear();
+        pos = find_text_pos(&out.shapes, target);
+    }
+    pos.unwrap_or_else(|| panic!("texto '{target}' não encontrado"))
+}
+
+fn render_wizard_once(
+    ctx: &egui::Context,
+    app: &mut BlackHoleApp,
+    screen: egui::Vec2,
+) -> Vec<String> {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+        ..Default::default()
+    };
+    let mut warm = ctx.run_ui(raw.clone(), |ui| app.project_wizard_ui(&ui.ctx().clone()));
+    warm.textures_delta.clear();
+    let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+    out.textures_delta.clear();
+    collect_all_texts(&out.shapes)
+}
+
+fn send_wizard_clicks(
+    ctx: &egui::Context,
+    app: &mut BlackHoleApp,
+    screen: egui::Vec2,
+    target: &str,
+    offset: egui::Vec2,
+    clicks: usize,
+) {
+    let click_pos = locate_wizard_text(ctx, app, screen, target) + offset;
+    let mut time = ctx.input(|i| i.time) + 0.5;
+    let mut run = |t: f64, events: Vec<egui::Event>| {
+        let raw = egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+        out.textures_delta.clear();
+    };
+    run(time, vec![egui::Event::PointerMoved(click_pos)]);
+    for _ in 0..clicks {
+        for pressed in [true, false] {
+            time += 0.04;
+            run(
+                time,
+                vec![egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+    }
+}
+
+fn click_wizard_text(ctx: &egui::Context, app: &mut BlackHoleApp, screen: egui::Vec2, target: &str) {
+    send_wizard_clicks(ctx, app, screen, target, egui::vec2(6.0, 4.0), 1);
+}
+
+fn double_click_wizard_text(
+    ctx: &egui::Context,
+    app: &mut BlackHoleApp,
+    screen: egui::Vec2,
+    target: &str,
+) {
+    send_wizard_clicks(ctx, app, screen, target, egui::vec2(16.0, 4.0), 2);
+}
+
+fn fake_jdk(major_version: u16, version: &str) -> JdkInfo {
+    let home = PathBuf::from(format!(r"C:\jdks\jdk-{major_version}"));
+    JdkInfo {
+        java_bin: home.join(r"bin\java.exe"),
+        javac_bin: home.join(r"bin\javac.exe"),
+        home,
+        version: version.to_owned(),
+        major_version,
+    }
+}
+
+#[test]
+fn wizard_java_version_combo_lists_detected_first_then_26_to_8_descending() {
+    let fake_jdks = vec![fake_jdk(11, "11.0.24"), fake_jdk(21, "21.0.5")];
+    let ordered = ordered_java_versions_for_combo(&fake_jdks);
+    assert_eq!(ordered[0], (JavaVersionSpec::JAVA_21, true));
+    assert_eq!(ordered[1], (JavaVersionSpec::JAVA_11, true));
+    let non_detected: Vec<u16> = ordered[2..].iter().map(|(s, det)| {
+        assert!(!det);
+        s.major
+    }).collect();
+    assert_eq!(non_detected.first().copied(), Some(26));
+    assert_eq!(non_detected.last().copied(), Some(8));
+    assert!(non_detected.windows(2).all(|w| w[0] > w[1]));
+
+    let mut app = new_headless_app();
+    app.open_java_project_wizard(None);
+    app.ui
+        .project_wizard
+        .set_detected_jdks_for_test(JdkDiscoveryResult {
+            jdks: fake_jdks,
+            preferred_index: Some(1),
+        });
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let screen = egui::Vec2::new(1280.0, 800.0);
+    click_wizard_text(&ctx, &mut app, screen, "Java 21 (LTS) · Detectado");
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw, |ui| app.project_wizard_ui(&ui.ctx().clone()));
+    out.textures_delta.clear();
+    let texts = collect_all_texts(&out.shapes);
+    let pos_21 = texts
+        .iter()
+        .rposition(|t| t == "Java 21 (LTS) · Detectado")
+        .expect("Java 21 detectado no popup");
+    let pos_11 = texts
+        .iter()
+        .position(|t| t == "Java 11 (LTS) · Detectado")
+        .expect("Java 11 detectado no popup");
+    let pos_26 = texts
+        .iter()
+        .position(|t| t == "Java 26")
+        .expect("Java 26 após detectados");
+    let pos_25 = texts
+        .iter()
+        .position(|t| t == "Java 25 (LTS)")
+        .expect("Java 25 em ordem decrescente");
+    assert!(
+        pos_21 < pos_11 && pos_11 < pos_26 && pos_26 < pos_25,
+        "ordem: {texts:?}"
+    );
+}
+
+#[test]
+fn wizard_extras_toggle_reveals_base_dir_workspace_option_cluster_and_manual_jdk() {
+    let store = temp_workspace_store("proj-wiz-extras");
+    let mut app = new_headless_app_with_store(store);
+    let ws = app.create_and_activate_workspace("Extras WS", false).unwrap();
+    let preset = &CLUSTER_COLOR_PRESETS[0];
+    let cluster = app
+        .workspace
+        .store
+        .create_cluster("Core", preset.bg_color, preset.accent_color, None, Vec::new())
+        .unwrap();
+    {
+        let manifest = app.workspace.active.as_mut().unwrap();
+        crate::workspace::attach_cluster(manifest, &cluster.id).unwrap();
+    }
+    app.workspace.refresh_clusters();
+    app.open_java_project_wizard(Some(cluster.id));
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let screen = egui::Vec2::new(1280.0, 800.0);
+    assert!(!app.ui.project_wizard.extras_expanded);
+    let collapsed = render_wizard_once(&ctx, &mut app, screen);
+    assert!(collapsed.iter().any(|t| t == "Extras ▾"));
+    assert!(!collapsed.iter().any(|t| t == "Pasta-base"));
+    assert!(!collapsed.iter().any(|t| t == "Pasta JDK manual (opcional)"));
+
+    click_wizard_text(&ctx, &mut app, screen, "Extras ▾");
+    assert!(app.ui.project_wizard.extras_expanded);
+    let expanded = render_wizard_once(&ctx, &mut app, screen);
+    assert!(expanded.iter().any(|t| t == "Pasta-base"));
+    assert!(expanded.iter().any(|t| t.contains("BlackHoleProjects")));
+    assert!(expanded.iter().any(|t| t == "Definir como padrão para novos projetos"));
+    assert!(expanded.iter().any(|t| t == "Criar na pasta do workspace (Extras WS)"));
+    assert!(expanded.iter().any(|t| t == "Cluster:"));
+    assert!(expanded.iter().any(|t| t == "Pasta JDK manual (opcional)"));
+
+    let prev_base = app.ui.project_wizard.base_dir_input.clone();
+    click_wizard_text(&ctx, &mut app, screen, "Criar na pasta do workspace (Extras WS)");
+    assert!(app.ui.project_wizard.create_in_workspace_dir);
+    assert!(app.ui.project_wizard.base_dir_input.ends_with(&ws.id));
+    click_wizard_text(&ctx, &mut app, screen, "Criar na pasta do workspace (Extras WS)");
+    assert!(!app.ui.project_wizard.create_in_workspace_dir);
+    assert_eq!(app.ui.project_wizard.base_dir_input, prev_base);
+}
+
+#[test]
+fn wizard_advanced_stepper_continue_finish_and_fullscreen_without_legacy_corner_text() {
+    let store = temp_workspace_store("proj-wiz-flow");
+    let base_dir = temp_project_dir("proj-wiz-flow-base");
+    let mut app = new_headless_app_with_store(store);
+    app.create_and_activate_workspace("Flow WS", false).unwrap();
+    app.open_java_project_wizard(None);
+    app.ui.project_wizard.project_name = "fluxo-multi-etapa".to_owned();
+    app.ui.project_wizard.base_dir_input = base_dir.display().to_string();
+
+    let ctx = egui::Context::default();
+    theme::setup(&ctx);
+    let screen = egui::Vec2::new(1280.0, 800.0);
+
+    let simple_texts = render_wizard_once(&ctx, &mut app, screen);
+    assert!(simple_texts.iter().any(|t| t == "Novo projeto"));
+    assert!(simple_texts.iter().any(|t| t == "×"));
+    assert!(simple_texts.iter().any(|t| t == "Criar projeto"));
+    assert!(!simple_texts.iter().any(|t| t == "1. Início"));
+    let simple_joined = simple_texts.join(" ");
+    assert!(!simple_joined.contains("Java 21 · Avançado"));
+    assert!(!simple_joined.contains("Maven 21 · Simples"));
+    assert!(!simple_joined.contains("Simples / Avançado"));
+
+    // Alterna para Avançado e navega pelas abas 1 -> 2 -> 3 -> 2
+    click_wizard_text(&ctx, &mut app, screen, "Avançado");
+    assert_eq!(app.ui.project_wizard.mode, ProjectCreationMode::Advanced);
+    assert_eq!(app.ui.project_wizard.step, WizardStep::Start);
+    let step1_texts = render_wizard_once(&ctx, &mut app, screen);
+    for expected in ["1. Início", "2. Organização", "3. Bibliotecas", "Continuar", "Finalizar"] {
+        assert!(step1_texts.iter().any(|t| t == expected), "faltando '{expected}': {step1_texts:?}");
+    }
+    assert!(!step1_texts.join(" ").contains("Java 21 · Avançado"));
+
+    click_wizard_text(&ctx, &mut app, screen, "Continuar");
+    assert_eq!(app.ui.project_wizard.step, WizardStep::Organization);
+    let step2_texts = render_wizard_once(&ctx, &mut app, screen);
+    assert!(step2_texts.iter().any(|t| t == "Pacote base (opcional)"));
+    assert!(step2_texts.iter().any(|t| t == "Voltar"));
+    assert!(step2_texts.iter().any(|t| t == "Continuar"));
+    assert!(step2_texts.iter().any(|t| t == "Finalizar"));
+
+    click_wizard_text(&ctx, &mut app, screen, "Continuar");
+    assert_eq!(app.ui.project_wizard.step, WizardStep::Modules);
+    let step3_texts = render_wizard_once(&ctx, &mut app, screen);
+    assert!(step3_texts.iter().any(|t| t == "Criar projeto"));
+    assert!(step3_texts.iter().any(|t| t == "Voltar"));
+
+    // Confere aba "3. Módulos" no modo Maven
+    click_wizard_text(&ctx, &mut app, screen, "Maven");
+    assert_eq!(app.ui.project_wizard.kind, ProjectKind::Maven);
+    let maven_step3 = render_wizard_once(&ctx, &mut app, screen);
+    assert!(maven_step3.iter().any(|t| t == "3. Módulos"));
+    click_wizard_text(&ctx, &mut app, screen, "Java");
+
+    // Tela cheia via duplo clique na barra superior e estabilidade por 25 frames
+    double_click_wizard_text(&ctx, &mut app, screen, "Novo projeto");
+    assert!(app.ui.project_wizard.maximized);
+    for _ in 0..25 {
+        let texts = render_wizard_once(&ctx, &mut app, screen);
+        let joined = texts.join(" ");
+        assert!(!joined.contains("Java 21 · Avançado"));
+        assert!(!joined.contains("Simples / Avançado"));
+        let max_rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("project-wizard-modal-max")))
+            .expect("project-wizard-modal-max rect deve existir");
+        assert!((max_rect.width() - screen.x).abs() <= 0.5);
+        assert!((max_rect.height() - screen.y).abs() <= 0.5);
+    }
+    double_click_wizard_text(&ctx, &mut app, screen, "Novo projeto");
+    assert!(!app.ui.project_wizard.maximized);
+
+    // Finalizar na Etapa 2 cria o projeto imediatamente com padrões e fecha o modal
+    click_wizard_text(&ctx, &mut app, screen, "Voltar");
+    assert_eq!(app.ui.project_wizard.step, WizardStep::Organization);
+    click_wizard_text(&ctx, &mut app, screen, "Finalizar");
+    assert!(!app.ui.project_wizard.open);
+    assert!(base_dir.join("fluxo-multi-etapa/src/Main.java").is_file());
+
+    // Finalizar direto da Etapa 1 também cria o projeto com padrões e fecha o modal
+    app.open_java_project_wizard(None);
+    app.ui.project_wizard.mode = ProjectCreationMode::Advanced;
+    app.ui.project_wizard.project_name = "finalizar-etapa1".to_owned();
+    app.ui.project_wizard.base_dir_input = base_dir.display().to_string();
+    assert_eq!(app.ui.project_wizard.step, WizardStep::Start);
+    click_wizard_text(&ctx, &mut app, screen, "Finalizar");
+    assert!(!app.ui.project_wizard.open);
+    assert!(base_dir.join("finalizar-etapa1/src/Main.java").is_file());
 }

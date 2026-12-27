@@ -141,8 +141,24 @@ pub(in crate::app) fn format_java_combo_label(spec: JavaVersionSpec, detected: b
     }
 }
 
-/// Seletor de versão Java (`1.8`–`25`) com destaque para JDKs detectados.
+/// Seletor de versão Java (`1.8`–`26`) com destaque para JDKs detectados.
 /// Retorna `Some(spec)` quando o usuário escolhe uma nova versão no combo.
+pub(in crate::app) fn ordered_java_versions_for_combo(
+    detected_jdks: &[JdkInfo],
+) -> Vec<(JavaVersionSpec, bool)> {
+    let mut detected = Vec::new();
+    let mut undetected = Vec::new();
+    for &spec in SUPPORTED_JAVA_VERSIONS.iter().rev() {
+        if detected_jdk_for_version(detected_jdks, spec).is_some() {
+            detected.push((spec, true));
+        } else {
+            undetected.push((spec, false));
+        }
+    }
+    detected.extend(undetected);
+    detected
+}
+
 pub(in crate::app) fn render_java_version_combo(
     ui: &mut egui::Ui,
     combo_id_salt: &str,
@@ -160,8 +176,12 @@ pub(in crate::app) fn render_java_version_combo(
         .width(content_w)
         .selected_text(selected_label)
         .show_ui(ui, |ui| {
-            for spec in SUPPORTED_JAVA_VERSIONS {
-                let detected = detected_jdk_for_version(detected_jdks, spec).is_some();
+            let mut prev_was_detected = false;
+            for (spec, detected) in ordered_java_versions_for_combo(detected_jdks) {
+                if prev_was_detected && !detected {
+                    ui.separator();
+                }
+                prev_was_detected = detected;
                 let item_label = format_java_combo_label(spec, detected);
                 let is_selected = java_version == spec;
                 let text = if detected {
@@ -235,16 +255,18 @@ pub(in crate::app) fn render_manual_jdk_input(
         ui.add(
             TextEdit::singleline(manual_jdk_input)
                 .hint_text(hint_text)
-                .desired_width(jdk_input_w),
+                .desired_width(jdk_input_w)
+                .min_size(Vec2::new(jdk_input_w, 30.0))
+                .align(egui::Align2::LEFT_CENTER),
         );
-        if ide_secondary_button(ui, "Pasta JDK…", Vec2::new(90.0, 26.0))
+        if ide_secondary_button(ui, "Pasta JDK…", Vec2::new(90.0, 30.0))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
             action = Some(ManualJdkWidgetAction::Browse);
         }
         if has_manual
-            && ide_secondary_button(ui, reset_label, Vec2::new(reset_btn_w, 26.0))
+            && ide_secondary_button(ui, reset_label, Vec2::new(reset_btn_w, 30.0))
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
         {
@@ -416,4 +438,52 @@ pub(in crate::app) fn render_classpath_editor(
     }
 
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_jdk(major: u16) -> JdkInfo {
+        JdkInfo {
+            home: PathBuf::from(format!(r"C:\jdks\jdk-{major}")),
+            version: format!("{major}.0.1"),
+            major_version: major,
+            java_bin: PathBuf::from(format!(r"C:\jdks\jdk-{major}\bin\java.exe")),
+            javac_bin: PathBuf::from(format!(r"C:\jdks\jdk-{major}\bin\javac.exe")),
+        }
+    }
+
+    #[test]
+    fn ordered_java_versions_lists_detected_desc_then_remaining_26_to_8() {
+        let detected = vec![fake_jdk(17), fake_jdk(25), fake_jdk(8)];
+        let ordered = ordered_java_versions_for_combo(&detected);
+
+        let expected_majors: Vec<(u16, bool)> = vec![
+            (25, true),
+            (17, true),
+            (8, true),
+            (26, false),
+            (24, false),
+            (23, false),
+            (22, false),
+            (21, false),
+            (20, false),
+            (19, false),
+            (18, false),
+            (16, false),
+            (15, false),
+            (14, false),
+            (13, false),
+            (12, false),
+            (11, false),
+            (10, false),
+            (9, false),
+        ];
+        let actual: Vec<(u16, bool)> = ordered
+            .into_iter()
+            .map(|(spec, is_det)| (spec.major, is_det))
+            .collect();
+        assert_eq!(actual, expected_majors);
+    }
 }

@@ -268,3 +268,22 @@ fn maven_config_reports_compatibility_and_rejects_invalid_inputs() {
     ));
     assert!(plan_project_files(&bad_manual).is_err());
 }
+
+#[test]
+fn maven_manual_dependency_description_renders_sanitized_xml_comment() {
+    let mut cfg = MavenProjectConfig::advanced("desc-deps", JavaVersionSpec::JAVA_21);
+    cfg.manual_dependencies = vec![
+        MavenCoordinate::parse_manual("com.acme:client:1.0.0", None)
+            .unwrap()
+            .with_description(Some("Cliente REST -- interno --- v1".to_owned())),
+        MavenCoordinate::parse_manual("com.acme:plain:2.0.0", Some(MavenScope::Test)).unwrap(),
+    ];
+
+    let pom = cfg.preview_pom_xml().unwrap();
+    let expected_comment = "        <!-- Cliente REST - - interno - - - v1 -->\n        <dependency>\n            <groupId>com.acme</groupId>\n            <artifactId>client</artifactId>";
+    assert!(
+        pom.contains(expected_comment),
+        "pom não contém comentário esperado:\n{pom}"
+    );
+    assert!(!pom.contains("Cliente REST --"));
+}

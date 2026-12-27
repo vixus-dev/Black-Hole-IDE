@@ -7,10 +7,10 @@ pub const PROJECT_METADATA_SCHEMA_VERSION: u32 = 1;
 /// Menor versão major de Java suportada na seleção de projetos (`1.8`).
 pub const MIN_SUPPORTED_JAVA_MAJOR: u16 = 8;
 
-/// Maior versão major de Java suportada na seleção de projetos (`25`).
-pub const MAX_SUPPORTED_JAVA_MAJOR: u16 = 25;
+/// Maior versão major de Java suportada na seleção de projetos (`26`).
+pub const MAX_SUPPORTED_JAVA_MAJOR: u16 = 26;
 
-/// Especificação fixa de uma versão Java suportada pela IDE (`1.8` até `25`).
+/// Especificação fixa de uma versão Java suportada pela IDE (`1.8` até `26`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JavaVersionSpec {
     pub major: u16,
@@ -90,8 +90,12 @@ impl JavaVersionSpec {
         major: 25,
         is_lts: true,
     };
+    pub const JAVA_26: Self = Self {
+        major: 26,
+        is_lts: false,
+    };
 
-    /// Constrói a especificação para uma versão major dentro da faixa `8..=25`.
+    /// Constrói a especificação para uma versão major dentro da faixa `8..=26`.
     pub const fn from_major(major: u16) -> Option<Self> {
         match major {
             8 => Some(Self::JAVA_8),
@@ -112,6 +116,7 @@ impl JavaVersionSpec {
             23 => Some(Self::JAVA_23),
             24 => Some(Self::JAVA_24),
             25 => Some(Self::JAVA_25),
+            26 => Some(Self::JAVA_26),
             _ => None,
         }
     }
@@ -148,12 +153,12 @@ impl JavaVersionSpec {
         }
     }
 
-    /// Faz parsing de uma string de versão e valida se pertence à faixa suportada (`1.8`–`25`).
+    /// Faz parsing de uma string de versão e valida se pertence à faixa suportada (`1.8`–`26`).
     pub fn parse(raw: &str) -> Option<Self> {
         Self::parse_major_number(raw).and_then(Self::from_major)
     }
 
-    /// Faz parsing estrito do código canônico persistido em `project.dat` (`"1.8"` ou `"8"`..`"25"`),
+    /// Faz parsing estrito do código canônico persistido em `project.dat` (`"1.8"` ou `"8"`..`"26"`),
     /// rejeitando qualquer caractere ou ruído extra ao redor da versão.
     pub fn parse_exact_code(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
@@ -166,7 +171,7 @@ impl JavaVersionSpec {
         trimmed.parse::<u16>().ok().and_then(Self::from_major)
     }
 
-    /// Representação canônica curta (`"1.8"` para Java 8, `"9"`..`"25"` para 9+).
+    /// Representação canônica curta (`"1.8"` para Java 8, `"9"`..`"26"` para 9+).
     pub const fn display_code(self) -> &'static str {
         match self.major {
             8 => "1.8",
@@ -187,6 +192,7 @@ impl JavaVersionSpec {
             23 => "23",
             24 => "24",
             25 => "25",
+            26 => "26",
             _ => "21",
         }
     }
@@ -221,6 +227,7 @@ impl JavaVersionSpec {
             23 => "23",
             24 => "24",
             25 => "25",
+            26 => "26",
             _ => "21",
         }
     }
@@ -253,8 +260,8 @@ impl fmt::Display for JavaVersionSpec {
     }
 }
 
-/// Lista fixa ordenada de todas as versões Java suportadas (`1.8` até `25`).
-pub const SUPPORTED_JAVA_VERSIONS: [JavaVersionSpec; 18] = [
+/// Lista fixa ordenada de todas as versões Java suportadas (`1.8` até `26`).
+pub const SUPPORTED_JAVA_VERSIONS: [JavaVersionSpec; 19] = [
     JavaVersionSpec::JAVA_8,
     JavaVersionSpec::JAVA_9,
     JavaVersionSpec::JAVA_10,
@@ -273,6 +280,7 @@ pub const SUPPORTED_JAVA_VERSIONS: [JavaVersionSpec; 18] = [
     JavaVersionSpec::JAVA_23,
     JavaVersionSpec::JAVA_24,
     JavaVersionSpec::JAVA_25,
+    JavaVersionSpec::JAVA_26,
 ];
 
 /// Tipo estrutural de projeto gerenciado pela IDE.

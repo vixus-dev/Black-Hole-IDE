@@ -1,7 +1,13 @@
-use super::state::{ProjectWizardState, WizardClasspathEntry, WizardPreviewTab};
+use super::state::{ProjectWizardState, WizardClasspathEntry, WizardPreviewTab, WizardStep};
+use crate::app::java_project_widgets::{
+    add_classpath_dir_item, add_classpath_jar_item, set_classpath_item_kind,
+    toggle_workspace_lib_item,
+};
 use crate::projects::{
-    ClasspathEntry, ClasspathEntryKind, DEFAULT_MAVEN_VERSION, JavaProjectConfig,
-    MavenProjectConfig, ProjectCreationMode, ProjectKind, ProjectPreset, plan_project_files,
+    ClasspathEntry, ClasspathEntryKind, DEFAULT_MAVEN_VERSION, JavaProjectConfig, JavaVersionSpec,
+    MavenCompatibilityIssue, MavenCoordinate, MavenProjectConfig, ProjectCreationMode, ProjectKind,
+    ProjectPreset, plan_project_files, recommended_java_for_modules,
+    validate_maven_module_compatibility,
 };
 use crate::workspace::Cluster;
 use std::collections::hash_map::DefaultHasher;
@@ -82,6 +88,9 @@ impl ProjectWizardState {
         self.selected_preset_id = Some(preset.id.clone());
         self.kind = preset.kind;
         self.mode = preset.mode;
+        if self.mode == ProjectCreationMode::Simple {
+            self.step = WizardStep::Start;
+        }
         self.java_version = preset.java_version;
         self.java_version_user_selected = true;
         self.manual_jdk_input = preset
@@ -133,6 +142,8 @@ impl ProjectWizardState {
 
         if let Some(dir) = preset.default_base_dir.as_ref() {
             self.base_dir_input = dir.display().to_string();
+            self.create_in_workspace_dir = false;
+            self.previous_base_dir_before_workspace = None;
         }
         if let Some(cluster_id) = preset.default_cluster_id.as_deref()
             && clusters.iter().any(|c| c.id == cluster_id)
@@ -257,5 +268,113 @@ impl ProjectWizardState {
             self.create_readme.hash(&mut hasher);
         }
         hasher.finish()
+    }
+
+    pub(in crate::app) fn has_maven_module(&self, id: &str) -> bool {
+        self.selected_modules
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(id))
+    }
+
+    pub(in crate::app) fn toggle_maven_module(&mut self, id: &str) {
+        if let Some(pos) = self
+            .selected_modules
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(id))
+        {
+            self.selected_modules.remove(pos);
+        } else {
+            self.selected_modules.push(id.to_owned());
+        }
+        self.invalidate_preview();
+    }
+
+    pub(in crate::app) fn maven_compatibility_issues(&self) -> Vec<MavenCompatibilityIssue> {
+        if self.kind != ProjectKind::Maven || self.mode == ProjectCreationMode::Simple {
+            return Vec::new();
+        }
+        validate_maven_module_compatibility(&self.selected_modules, self.java_version)
+    }
+
+    pub(in crate::app) fn recommended_java_for_selected_modules(&self) -> Option<JavaVersionSpec> {
+        if self.kind != ProjectKind::Maven || self.mode == ProjectCreationMode::Simple {
+            return None;
+        }
+        recommended_java_for_modules(&self.selected_modules, self.java_version)
+    }
+
+    pub(in crate::app) fn apply_recommended_java_for_modules(&mut self) {
+        if let Some(recommended) = self.recommended_java_for_selected_modules() {
+            self.java_version = recommended;
+            self.java_version_user_selected = true;
+            self.invalidate_preview();
+        }
+    }
+
+    pub(in crate::app) fn add_manual_dependency_from_input(&mut self) -> Result<(), String> {
+        let desc = self.manual_dep_description.trim();
+        let desc_opt = (!desc.is_empty()).then(|| desc.to_owned());
+        let coord = MavenCoordinate::parse_manual(
+            self.manual_dep_input.trim(),
+            Some(self.manual_dep_scope),
+        )?
+        .with_description(desc_opt);
+        let duplicate = self.manual_dependencies.iter().any(|existing| {
+            existing.group_id.eq_ignore_ascii_case(&coord.group_id)
+                && existing
+                    .artifact_id
+                    .eq_ignore_ascii_case(&coord.artifact_id)
+        });
+        if duplicate {
+            let err = format!(
+                "A dependência '{}:{}' já foi adicionada manualmente.",
+                coord.group_id, coord.artifact_id
+            );
+            self.manual_dep_error = Some(err.clone());
+            return Err(err);
+        }
+        self.manual_dependencies.push(coord);
+        self.manual_dep_input.clear();
+        self.manual_dep_description.clear();
+        self.manual_dep_error = None;
+        self.invalidate_preview();
+        Ok(())
+    }
+
+    pub(in crate::app) fn remove_manual_dependency(&mut self, index: usize) {
+        if index < self.manual_dependencies.len() {
+            self.manual_dependencies.remove(index);
+            self.invalidate_preview();
+        }
+    }
+
+    pub(in crate::app) fn add_classpath_jar(&mut self, path: PathBuf) {
+        if add_classpath_jar_item(&mut self.classpath, path) {
+            self.invalidate_preview();
+        }
+    }
+
+    pub(in crate::app) fn add_classpath_dir(&mut self, path: PathBuf) {
+        if add_classpath_dir_item(&mut self.classpath, path) {
+            self.invalidate_preview();
+        }
+    }
+
+    pub(in crate::app) fn toggle_workspace_lib(&mut self, path: PathBuf) {
+        toggle_workspace_lib_item(&mut self.classpath, path);
+        self.invalidate_preview();
+    }
+
+    pub(in crate::app) fn remove_classpath_index(&mut self, index: usize) {
+        if index < self.classpath.len() {
+            self.classpath.remove(index);
+            self.invalidate_preview();
+        }
+    }
+
+    pub(in crate::app) fn set_classpath_kind(&mut self, index: usize, kind: ClasspathEntryKind) {
+        if set_classpath_item_kind(&mut self.classpath, index, kind) {
+            self.invalidate_preview();
+        }
     }
 }

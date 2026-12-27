@@ -42,6 +42,11 @@ impl BlackHoleApp {
             .unwrap_or_else(default_projects_base_dir);
         let presets = self.load_wizard_presets_from_store();
         let notify = Arc::clone(&self.notify);
+        let active_ws = self
+            .workspace
+            .active
+            .as_ref()
+            .map(|m| (m.id.clone(), m.name.clone()));
         self.ui.project_wizard.open_for_kind(
             kind,
             base_dir,
@@ -49,6 +54,7 @@ impl BlackHoleApp {
             presets,
             notify,
         );
+        self.ui.project_wizard.set_workspace_context(active_ws);
     }
 
     pub(in crate::app) fn close_project_wizard(&mut self) {
@@ -448,7 +454,6 @@ impl BlackHoleApp {
 
     pub(super) fn handle_java_step_action(&mut self, action: JavaStepAction) {
         match action {
-            JavaStepAction::Common(common) => self.handle_common_step_action(common),
             JavaStepAction::AddClasspathJars => {
                 if let Some(files) = rfd::FileDialog::new()
                     .set_title("Selecionar bibliotecas .jar")
@@ -482,7 +487,13 @@ impl BlackHoleApp {
 
     pub(super) fn handle_preset_action(&mut self, action: PresetsBarAction) {
         let result: Result<(), String> = match action {
-            PresetsBarAction::Select(id) => self.select_wizard_preset(id.as_deref()),
+            PresetsBarAction::Select(id) => {
+                let res = self.select_wizard_preset(id.as_deref());
+                if res.is_ok() {
+                    self.ui.project_wizard.presets_popover_open = false;
+                }
+                res
+            }
             PresetsBarAction::ConfirmSaveNew => {
                 let name = self.ui.project_wizard.preset_name_input.clone();
                 self.save_wizard_as_new_preset(&name).map(|_| ())

@@ -136,3 +136,33 @@ fn maven_module_compatibility_flags_spring_boot_and_java_8_incompatibilities() {
         Some(JavaVersionSpec::JAVA_11)
     );
 }
+
+#[test]
+fn maven_coordinate_description_trims_validates_and_rejects_invalid_inputs() {
+    let blank = MavenCoordinate::new("com.acme", "demo", Some("1.0.0".to_owned()), MavenScope::Compile)
+        .with_description(Some("   \t  ".to_owned()));
+    assert_eq!(blank.description, None);
+    assert!(blank.validate().is_ok());
+
+    let valid = MavenCoordinate::new("com.acme", "demo", Some("1.0.0".to_owned()), MavenScope::Compile)
+        .with_description(Some("  Cliente HTTP síncrono  ".to_owned()));
+    assert_eq!(valid.description.as_deref(), Some("Cliente HTTP síncrono"));
+    assert!(valid.validate().is_ok());
+
+    let max_ok = MavenCoordinate::new("com.acme", "demo", None, MavenScope::Compile)
+        .with_description(Some("a".repeat(256)));
+    assert!(max_ok.validate().is_ok());
+
+    let too_long = MavenCoordinate::new("com.acme", "demo", None, MavenScope::Compile)
+        .with_description(Some("a".repeat(257)));
+    assert!(too_long.validate().is_err());
+
+    for invalid_desc in ["linha1\nlinha2", "linha1\rlinha2", "com\0nul"] {
+        let mut bad = MavenCoordinate::new("com.acme", "demo", None, MavenScope::Compile);
+        bad.description = Some(invalid_desc.to_owned());
+        assert!(
+            bad.validate().is_err(),
+            "esperado erro para descrição inválida: {invalid_desc:?}"
+        );
+    }
+}

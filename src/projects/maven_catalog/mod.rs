@@ -10,6 +10,7 @@ pub use offline_data::{
 
 const MAX_MAVEN_COORD_PART_LEN: usize = 128;
 const MAX_MAVEN_VERSION_LEN: usize = 64;
+const MAX_MAVEN_DEP_DESCRIPTION_LEN: usize = 256;
 
 /// Categoria funcional dos módulos curados no catálogo Maven offline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,7 +83,7 @@ impl MavenScope {
     }
 }
 
-/// Coordenada Maven validada (`groupId`, `artifactId`, `version` opcional e escopo).
+/// Coordenada Maven validada (`groupId`, `artifactId`, `version` opcional, escopo e descrição).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MavenCoordinate {
     pub group_id: String,
@@ -90,6 +91,7 @@ pub struct MavenCoordinate {
     pub version: Option<String>,
     pub scope: MavenScope,
     pub optional: bool,
+    pub description: Option<String>,
 }
 
 impl MavenCoordinate {
@@ -105,7 +107,21 @@ impl MavenCoordinate {
             version,
             scope,
             optional: false,
+            description: None,
         }
+    }
+
+    /// Define ou limpa a descrição opcional da dependência (trim; vazio vira `None`).
+    pub fn with_description(mut self, description: Option<String>) -> Self {
+        self.description = description.and_then(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        });
+        self
     }
 
     /// Faz parsing e validação estrita de uma coordenada manual no formato
@@ -149,6 +165,9 @@ impl MavenCoordinate {
         validate_maven_coordinate_part(&self.artifact_id, "artifactId")?;
         if let Some(version) = self.version.as_deref() {
             validate_maven_version(version)?;
+        }
+        if let Some(description) = self.description.as_deref() {
+            validate_maven_description(description)?;
         }
         Ok(())
     }
@@ -200,6 +219,7 @@ impl MavenCatalogDependency {
             version: self.version.map(str::to_owned),
             scope: self.scope,
             optional: self.optional,
+            description: None,
         }
     }
 }
@@ -428,4 +448,18 @@ fn validate_maven_token<'a>(
         }
     }
     Ok(raw)
+}
+
+fn validate_maven_description(raw: &str) -> Result<(), String> {
+    if raw.contains('\0') || raw.contains('\r') || raw.contains('\n') {
+        return Err(
+            "A descrição da dependência Maven não pode conter NUL ou quebras de linha.".to_owned(),
+        );
+    }
+    if raw.len() > MAX_MAVEN_DEP_DESCRIPTION_LEN {
+        return Err(format!(
+            "A descrição da dependência Maven excede o limite de {MAX_MAVEN_DEP_DESCRIPTION_LEN} bytes."
+        ));
+    }
+    Ok(())
 }

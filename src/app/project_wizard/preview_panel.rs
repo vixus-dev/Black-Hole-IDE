@@ -1,43 +1,79 @@
 use super::state::{ProjectWizardState, WizardPreviewTab};
+use crate::app::java_project_widgets::detected_jdk_for_version;
 use crate::icons::{self, Icon};
-use crate::projects::{PlannedFile, PlannedFileKind, ProjectKind};
+use crate::projects::{
+    DEFAULT_MAVEN_GROUP_ID, DEFAULT_MAVEN_VERSION, PlannedFile, PlannedFileKind,
+    ProjectCreationMode, ProjectKind, slugify_maven_artifact_id,
+};
 use crate::theme::{
     ACCENT, BORDER, CANVAS, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
 };
+use crate::workspace::Cluster;
 use eframe::egui::{self, Align, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Vec2};
 use std::path::Component;
 
 pub(super) fn render_preview_panel(
     ui: &mut egui::Ui,
     wizard: &mut ProjectWizardState,
+    clusters: &[Cluster],
     rect: egui::Rect,
 ) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         let width = rect.width();
 
+        // Cabeçalho limpo sem badges de modo/versão nos cantos
         ui.allocate_ui_with_layout(
-            Vec2::new(width, 22.0),
+            Vec2::new(width, 24.0),
             Layout::left_to_right(Align::Center),
             |ui| {
                 label(ui, "Preview ao vivo", MUTED, 12.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let kind_tag = match wizard.kind {
-                        ProjectKind::Java => "Java",
-                        ProjectKind::Maven => "Maven",
-                    };
-                    let badge = format!(
-                        "{kind_tag} {} · {}",
-                        wizard.java_version.display_code(),
-                        wizard.mode.display_name()
+                if let Ok(plan) = &wizard.cached_plan {
+                    ui.label(
+                        RichText::new(format!("· {} itens", plan.len()))
+                            .size(11.0)
+                            .color(MUTED),
                     );
-                    ui.label(RichText::new(badge).size(11.5).color(ACCENT));
-                });
+                }
+
+                if wizard.kind == ProjectKind::Maven {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for (tab, title) in [
+                            (WizardPreviewTab::PomXml, "pom.xml"),
+                            (WizardPreviewTab::Tree, "Árvore"),
+                        ] {
+                            let active = wizard.preview_tab == tab;
+                            let btn = egui::Button::new(
+                                RichText::new(title).size(11.5).strong().color(if active {
+                                    CANVAS
+                                } else {
+                                    SECONDARY
+                                }),
+                            )
+                            .fill(if active { ACCENT } else { SURFACE })
+                            .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
+                            .corner_radius(CornerRadius::same(4))
+                            .min_size(Vec2::new(68.0, 22.0));
+                            if ui
+                                .add(btn)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                wizard.preview_tab = tab;
+                            }
+                        }
+                    });
+                }
             },
         );
 
-        let box_rect =
-            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 26.0), rect.max);
+        let summary_h = 84.0;
+        let box_bottom = (rect.bottom() - summary_h - 8.0).max(rect.top() + 120.0);
+        let box_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left(), rect.top() + 28.0),
+            egui::pos2(rect.right(), box_bottom),
+        );
         ui.painter().rect(
             box_rect,
             CornerRadius::same(7),
@@ -62,46 +98,7 @@ pub(super) fn render_preview_panel(
                     egui::Label::new(RichText::new(root_name).size(12.5).strong().color(TEXT))
                         .truncate(),
                 );
-                if let Ok(plan) = &wizard.cached_plan {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{} itens", plan.len()))
-                                .size(11.0)
-                                .color(MUTED),
-                        );
-                    });
-                }
             });
-
-            if wizard.kind == ProjectKind::Maven {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (tab, title) in [
-                        (WizardPreviewTab::Tree, "Árvore de arquivos"),
-                        (WizardPreviewTab::PomXml, "pom.xml"),
-                    ] {
-                        let active = wizard.preview_tab == tab;
-                        let btn = egui::Button::new(
-                            RichText::new(title).size(11.5).strong().color(if active {
-                                CANVAS
-                            } else {
-                                SECONDARY
-                            }),
-                        )
-                        .fill(if active { ACCENT } else { SURFACE })
-                        .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
-                        .corner_radius(4)
-                        .min_size(Vec2::new(84.0, 22.0));
-                        if ui
-                            .add(btn)
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            wizard.preview_tab = tab;
-                        }
-                    }
-                });
-            }
 
             ui.separator();
 
@@ -111,6 +108,133 @@ pub(super) fn render_preview_panel(
                 render_tree_preview(ui, wizard, inner_w);
             }
         });
+
+        let summary_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left(), box_bottom + 8.0),
+            rect.max,
+        );
+        render_summary_card(ui, wizard, clusters, summary_rect);
+    });
+}
+
+fn render_summary_card(
+    ui: &mut egui::Ui,
+    wizard: &ProjectWizardState,
+    clusters: &[Cluster],
+    rect: egui::Rect,
+) {
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        EDITOR,
+        Stroke::new(1.0, BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink2(Vec2::new(10.0, 8.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.set_clip_rect(inner.intersect(ui.clip_rect()));
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+
+        let runtime_value = if !wizard.manual_jdk_input.trim().is_empty() {
+            if let Some(Ok(info)) = wizard.manual_jdk_status.as_ref() {
+                format!("JDK {} manual", info.version)
+            } else {
+                "JDK manual".to_owned()
+            }
+        } else if let Some(jdk) = detected_jdk_for_version(&wizard.detected_jdks, wizard.java_version)
+        {
+            format!("JDK {} (Detectado)", jdk.version)
+        } else {
+            format!("{} (Auto)", wizard.java_version.display_label())
+        };
+
+        let cluster_name = wizard
+            .selected_cluster_id
+            .as_deref()
+            .and_then(|id| clusters.iter().find(|c| c.id == id))
+            .map(|c| c.name.as_str());
+        let target_path = wizard.display_target_path();
+        let dest_value = if let Some(cluster) = cluster_name {
+            format!("{target_path} · {cluster}")
+        } else {
+            target_path
+        };
+
+        let (third_label, third_value) = match wizard.kind {
+            ProjectKind::Maven => {
+                let group = if wizard.mode == ProjectCreationMode::Advanced && wizard.use_group {
+                    let g = wizard.group_id_input.trim();
+                    if g.is_empty() {
+                        DEFAULT_MAVEN_GROUP_ID
+                    } else {
+                        g
+                    }
+                } else {
+                    DEFAULT_MAVEN_GROUP_ID
+                };
+                let artifact = if wizard.mode == ProjectCreationMode::Advanced {
+                    let a = wizard.artifact_id_input.trim();
+                    if a.is_empty() { "<artifact>" } else { a }.to_owned()
+                } else if wizard.project_name.trim().is_empty() {
+                    "<artifact>".to_owned()
+                } else {
+                    slugify_maven_artifact_id(wizard.project_name.trim())
+                };
+                let version = if wizard.mode == ProjectCreationMode::Advanced {
+                    let v = wizard.maven_version_input.trim();
+                    if v.is_empty() {
+                        DEFAULT_MAVEN_VERSION
+                    } else {
+                        v
+                    }
+                } else {
+                    DEFAULT_MAVEN_VERSION
+                };
+                let deps_count = if wizard.mode == ProjectCreationMode::Advanced {
+                    wizard.selected_modules.len() + wizard.manual_dependencies.len()
+                } else {
+                    0
+                };
+                (
+                    "Coordenada",
+                    format!("{group}:{artifact}:{version} · {deps_count} deps"),
+                )
+            }
+            ProjectKind::Java => {
+                let pkg = if wizard.mode == ProjectCreationMode::Advanced {
+                    let p = wizard.base_package.trim();
+                    if p.is_empty() { "(raiz src/)" } else { p }
+                } else {
+                    "(raiz src/)"
+                };
+                let cp_count = if wizard.mode == ProjectCreationMode::Advanced {
+                    wizard.classpath.len()
+                } else {
+                    0
+                };
+                (
+                    "Estrutura",
+                    format!("{pkg} · {cp_count} bibliotecas"),
+                )
+            }
+        };
+
+        for (key, val) in [
+            ("Runtime", runtime_value),
+            ("Destino", dest_value),
+            (third_label, third_value),
+        ] {
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    Vec2::new(72.0, 18.0),
+                    egui::Label::new(RichText::new(key).size(11.0).color(MUTED)),
+                );
+                ui.add(
+                    egui::Label::new(RichText::new(&val).size(11.0).color(SECONDARY)).truncate(),
+                )
+                .on_hover_text(&val);
+            });
+        }
     });
 }
 
@@ -131,7 +255,7 @@ fn render_pom_xml_preview(ui: &mut egui::Ui, wizard: &ProjectWizardState, inner_
             ui.add(egui::Label::new(RichText::new(display_msg).size(12.0).color(color)).wrap());
         }
         Ok(xml) => {
-            let avail_h = ui.available_height().max(80.0);
+            let avail_h = ui.available_height().max(60.0);
             egui::ScrollArea::both()
                 .id_salt("project-wizard-pom-xml-preview")
                 .max_width(inner_w)
@@ -182,11 +306,11 @@ fn render_tree_preview(ui: &mut egui::Ui, wizard: &mut ProjectWizardState, inner
                     });
 
             let snippet_h = if selected_preview_text.is_some() {
-                124.0
+                118.0
             } else {
                 0.0
             };
-            let tree_h = (ui.available_height() - snippet_h - 4.0).max(80.0);
+            let tree_h = (ui.available_height() - snippet_h - 4.0).max(60.0);
             let mut clicked_path: Option<String> = None;
 
             egui::ScrollArea::vertical()
@@ -227,7 +351,7 @@ fn render_tree_preview(ui: &mut egui::Ui, wizard: &mut ProjectWizardState, inner
                 egui::Frame::new()
                     .fill(SURFACE)
                     .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(5)
+                    .corner_radius(CornerRadius::same(5))
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.set_max_width((inner_w - 14.0).max(120.0));
@@ -246,7 +370,7 @@ fn render_tree_preview(ui: &mut egui::Ui, wizard: &mut ProjectWizardState, inner
                         });
                         egui::ScrollArea::vertical()
                             .id_salt("project-wizard-file-snippet")
-                            .max_height(78.0)
+                            .max_height(74.0)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.add(
