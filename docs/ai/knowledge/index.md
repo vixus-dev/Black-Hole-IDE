@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Diálogo de Propriedades do Projeto pós-criação no Explorador (`issue-interface-009` / GitHub #20) — 2026-12-27
+
+- **Entrega na branch `feat/issue-20-project-properties-dialog` (`v0.7.7`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-interface-009-01` (9/9 do `epico-002`, integrada sobre `#19`).
+- **Mudanças principais:**
+  - `src/projects/properties.rs` e `src/projects/tests/properties.rs`: carregamento/detecção Java vs Maven, persistência atômica em `.black-hole/project.dat`, preservação integral de `pom.xml` em projetos Maven, cópia segura de novos JARs `CopyToLib` para `lib/` com rollback guard e limpeza segura apenas de JARs gerenciados removidos do classpath.
+  - `src/app/java_project_widgets.rs`, `src/app/project_props_ui/{mod.rs, state.rs}`: widgets compartilhados entre Wizard e Propriedades (seletor Java `1.8`–`25`, pasta JDK manual e editor de Classpath) e diálogo modular de tamanho fixo (`Rect` particionado, `ScrollArea` contida), com modo *Usar padrão do Workspace*, *JDK detectado* e *Pasta JDK manual*.
+  - `src/app/explorer/{context_menu.rs, menu_widgets.rs}` e `src/runtime/{coordinator.rs, worker.rs}`: ação *"Propriedades do projeto..."* para projetos montados em disco, atualização de `WorkspaceProjectRef.jdk_home`, persistência do workspace e `invalidate_project_snapshot` no `ExecutionCoordinator`.
+  - Catraca descendente aplicada em `scripts/modularity-baseline.json` (`state.rs: 1138`, `context_menu.rs: 1052`, `coordinator.rs: 887`) e suítes `src/app/tests/project_props.rs` + `src/projects/tests/properties.rs` (CA-IS-01..03, incluindo estabilidade 25 frames em 1440×900 e 960×640 e execução ponta a ponta com JAR).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=2`, `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO` (`d340127`).
+
 ## Fluxo Maven (Simples/Avançado), Catálogo de Módulos, Preview de `pom.xml` e Presets no Wizard (`issue-interface-008` / GitHub #19) — 2026-12-27
 
 - **Entrega na branch `feat/issue-19-maven-wizard-presets` (`v0.7.6`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-008-01` (8/9 do `epico-002`, integrada sobre `#18`).

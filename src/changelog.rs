@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.7",
+        date: "2026-12-27",
+        title: "Diálogo de Propriedades do Projeto pós-criação no menu de contexto do Explorador",
+        summary: "Nova ação 'Propriedades do projeto...' no menu de contexto de projetos montados do Explorador e diálogo dedicado em src/app/project_props_ui/ para consultar identificação e editar descrição, versão Java (1.8–25), JDK específico ou padrão do Workspace e Classpath (Java) com persistência atômica e reflexo imediato no ExecutionCoordinator.",
+        banner_teaser: "Propriedades do Projeto pós-criação no Explorador (Java/JDK, descrição e Classpath)",
+        sections: &[ChangelogSection {
+            title: "Propriedades do Projeto e Runtime (#20)",
+            items: &[
+                "Novo item 'Propriedades do projeto...' no menu de contexto de projetos montados em src/app/explorer/context_menu.rs e diálogo estável em src/app/project_props_ui/{mod,state}.rs reutilizando os widgets de versão Java, JDK manual e Classpath (src/app/java_project_widgets.rs).",
+                "Camada de domínio em src/projects/properties.rs carregando/detectando projetos Java/Maven, salvando .black-hole/project.dat sem alterar pom.xml e copiando/limpando JARs CopyToLib em lib/ com segurança.",
+                "Atualização imediata de WorkspaceProjectRef.jdk_home, persistência do workspace e invalidação/pré-aquecimento de snapshot no ExecutionCoordinator para refletir na próxima execução.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.6",
         date: "2026-12-27",
         title: "Fluxo Maven (Simples/Avançado), Catálogo de Módulos, Preview de pom.xml e Presets no Wizard",
