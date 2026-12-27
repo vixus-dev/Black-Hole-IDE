@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Wizard de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo (`issue-interface-007` / GitHub #18) — 2026-12-27
+
+- **Entrega na branch `feat/issue-18-java-project-wizard` (`v0.7.5`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-007-01` (7/9 do `epico-002`, integrando pré-requisitos `#13`, `#14` e `#16`).
+- **Mudanças principais:**
+  - `src/app/project_wizard/{mod.rs, state.rs, java_step.rs, preview_panel.rs}`: Wizard modular com layout particionado por `Rect` (`UiBuilder::new().max_rect`), seletor **Simples / Avançado**, nome, pasta-base configurável (`default_projects_dir` / `default_projects_base_dir`) + preview do caminho final, seletor opcional de Cluster, versões Java `1.8`–`25` (badge LTS + destaque para JDKs detectados via `discover_installed_jdks_async` + pasta JDK manual), Classpath (`CopyToLib`, `Reference`, `WorkspaceLib`), `.gitignore`, `README.md`, `git init` em background (`PostCreateWorker` desabilitado com tooltip quando `git` ausente) e preview ao vivo da árvore (`plan_project_files`).
+  - `src/app/explorer/context_menu.rs`, `src/app/explorer/mod.rs`, `src/app/explorer/actions.rs`, `src/app/state.rs`, `src/app/mod.rs`: remoção de `NewItemMockKind::JavaProject` e abertura do Wizard real (pré-selecionando o Cluster quando acionado em um Cluster); montagem automática no workspace + `WorkspaceProjectRef.jdk_home` (`workspace::set_project_jdk_home`) + cluster e abertura automática de `Main.java`.
+  - Fronteira domínio/UI preservada (`canonicalize_project_root` e `default_projects_base_dir` em `src/projects/fs_io.rs`) e catraca descendente aplicada em `scripts/modularity-baseline.json` (`state.rs: 1246`, `context_menu.rs: 1156`, `actions.rs: 975`).
+  - Suíte automatizada `src/app/tests/project_wizard.rs` (4 testes ponta a ponta: clique no menu/Cluster, criação Simples/Avançado, compilação/execução com Java 8 + JAR copiado e estabilidade em 25 frames).
+- **Validação:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked -- --test-threads=1` (`166 passed, 0 failed, 1 ignored` pré-existente fora do sandbox), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO`.
+
 ## Persistência global de Presets de Projeto, presets nativos e Exportar/Importar (`.bhpreset`) (`issue-core-010` / GitHub #17) — 2026-12-26
 
 - **Entrega na branch `feat/issue-17-project-presets` (`v0.7.4`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-010-01` (6/9 do `epico-002`, empilhada sobre `feat/issue-16-post-create-git-mvnw`).

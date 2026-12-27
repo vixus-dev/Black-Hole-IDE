@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.5",
+        date: "2026-12-27",
+        title: "Wizard de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo",
+        summary: "Novo assistente gráfico em src/app/project_wizard/ substituindo o mock de Projeto Java no Explorador, com modos Simples/Avançado, seleção de Java 1.8–25 e JDK local/manual, Classpath (copiar para lib/, referenciar ou WorkspaceLib), pré-seleção de Cluster, preview em tempo real e montagem automática com abertura de Main.java.",
+        banner_teaser: "Wizard real de Criação de Projetos Java (Simples/Avançado), Classpath e Preview ao vivo",
+        sections: &[ChangelogSection {
+            title: "Wizard de Projetos Java (#18)",
+            items: &[
+                "Novo módulo modular src/app/project_wizard/{mod,state,java_step,preview_panel}.rs com layout particionado via UiBuilder::new().max_rect garantindo estabilidade dimensional em janelas fixas.",
+                "Menu de contexto do Explorador (Novo -> Java -> Projeto Java) integrado ao Wizard real (sem toast [Mock]), pré-selecionando o Cluster quando acionado sobre um Cluster.",
+                "Seleção de versão Java 1.8–25 (badge LTS e destaque para JDKs detectados em background) + pasta JDK manual, gerenciamento de Classpath (CopyToLib padrão, Reference e WorkspaceLib), pacote base opcional, .gitignore, README.md, git init condicional em background e preview ao vivo da árvore.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.4",
         date: "2026-12-26",
         title: "Persistência global de Presets de Projeto, presets nativos e Exportar/Importar (.bhpreset)",
