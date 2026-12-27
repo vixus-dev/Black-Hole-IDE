@@ -209,7 +209,7 @@ fn resolve_advanced_classpath(entries: &[ClasspathEntry]) -> Result<ResolvedClas
     })
 }
 
-fn allocate_lib_destination(
+pub(super) fn allocate_lib_destination(
     source: &Path,
     claimed_names: &mut HashSet<String>,
 ) -> Result<PathBuf, String> {
@@ -269,7 +269,7 @@ fn allocate_lib_destination(
     ))
 }
 
-fn normalize_dedup_key(raw: &str) -> String {
+pub(super) fn normalize_dedup_key(raw: &str) -> String {
     #[cfg(windows)]
     {
         raw.trim().replace('/', "\\").to_ascii_lowercase()

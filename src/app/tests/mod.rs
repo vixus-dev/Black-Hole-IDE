@@ -24,6 +24,7 @@ mod markdown;
 mod maven_wizard_presets;
 mod media_checkerboard;
 mod media_viewer;
+mod project_props;
 mod project_wizard;
 mod runtime;
 mod settings;

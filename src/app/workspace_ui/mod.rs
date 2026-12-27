@@ -10,4 +10,7 @@ pub(super) mod helpers;
 mod lifecycle;
 mod manager_ui;
 mod tree_scan;
+mod wizard_state;
 mod wizard_ui;
+
+pub(in crate::app) use wizard_state::NewWorkspaceWizardState;

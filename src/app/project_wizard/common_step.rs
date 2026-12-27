@@ -1,11 +1,10 @@
 use super::state::ProjectWizardState;
+use crate::app::java_project_widgets::{
+    ManualJdkWidgetAction, render_java_version_combo, render_manual_jdk_input,
+};
 use crate::app::workspace_ui::helpers::{draw_cluster_swatch, ide_secondary_button};
-use crate::projects::{
-    JavaVersionSpec, ProjectCreationMode, SUPPORTED_JAVA_VERSIONS, validate_project_name,
-};
-use crate::theme::{
-    ACCENT, BORDER, ERROR, MUTED, SECONDARY, SUCCESS, SURFACE, TEXT, WARNING, label,
-};
+use crate::projects::{ProjectCreationMode, validate_project_name};
+use crate::theme::{ACCENT, BORDER, ERROR, MUTED, SECONDARY, SURFACE, TEXT, label};
 use crate::workspace::Cluster;
 use eframe::egui::{self, CornerRadius, RichText, Stroke, TextEdit, Vec2};
 
@@ -169,59 +168,17 @@ pub(super) fn render_java_version_section(
     actions: &mut Vec<CommonStepAction>,
 ) {
     label(ui, "Versão do Java e JDK", MUTED, 12.0);
-    let selected_detected = wizard
-        .detected_jdk_for_version(wizard.java_version)
-        .is_some();
-    let selected_label = format_java_combo_label(wizard.java_version, selected_detected);
-    egui::ComboBox::from_id_salt("project-wizard-java-version")
-        .width(content_w)
-        .selected_text(selected_label)
-        .show_ui(ui, |ui| {
-            for spec in SUPPORTED_JAVA_VERSIONS {
-                let detected = wizard.detected_jdk_for_version(spec).is_some();
-                let item_label = format_java_combo_label(spec, detected);
-                let is_selected = wizard.java_version == spec;
-                let text = if detected {
-                    RichText::new(item_label).color(if is_selected { ACCENT } else { SUCCESS })
-                } else {
-                    RichText::new(item_label).color(if is_selected { ACCENT } else { TEXT })
-                };
-                if ui.selectable_label(is_selected, text).clicked() {
-                    wizard.java_version = spec;
-                    wizard.java_version_user_selected = true;
-                }
-            }
-        });
-
-    if wizard.jdk_discovery_in_progress {
-        ui.label(
-            RichText::new("● Buscando JDKs instalados na máquina…")
-                .size(11.5)
-                .color(SECONDARY),
-        );
-    } else if let Some(jdk) = wizard.detected_jdk_for_version(wizard.java_version) {
-        ui.add(
-            egui::Label::new(
-                RichText::new(format!(
-                    "● JDK {} detectado: {}",
-                    jdk.version,
-                    jdk.home.display()
-                ))
-                .size(11.5)
-                .color(SUCCESS),
-            )
-            .truncate(),
-        )
-        .on_hover_text(jdk.home.display().to_string());
-    } else {
-        ui.label(
-            RichText::new(format!(
-                "● Nenhum JDK {} detectado automaticamente (usará o padrão do runtime ou pasta manual)",
-                wizard.java_version.display_code()
-            ))
-            .size(11.5)
-            .color(WARNING),
-        );
+    if let Some(next_spec) = render_java_version_combo(
+        ui,
+        "project-wizard-java-version",
+        wizard.java_version,
+        &wizard.detected_jdks,
+        wizard.jdk_discovery_in_progress,
+        true,
+        content_w,
+    ) {
+        wizard.java_version = next_spec;
+        wizard.java_version_user_selected = true;
     }
 
     label(
@@ -230,42 +187,20 @@ pub(super) fn render_java_version_section(
         SECONDARY,
         11.5,
     );
-    let has_manual_jdk = !wizard.manual_jdk_input.trim().is_empty();
-    let jdk_btn_w = if has_manual_jdk { 148.0 } else { 96.0 };
-    let jdk_input_w = (content_w - jdk_btn_w - 6.0).max(100.0);
-    ui.horizontal(|ui| {
-        ui.add(
-            TextEdit::singleline(&mut wizard.manual_jdk_input)
-                .hint_text("Automático (usar JDK detectado)")
-                .desired_width(jdk_input_w),
-        );
-        if ide_secondary_button(ui, "Pasta JDK…", Vec2::new(90.0, 26.0))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            actions.push(CommonStepAction::BrowseManualJdk);
+    let compatibility_warning = wizard.jdk_compatibility_warning();
+    if let Some(action) = render_manual_jdk_input(
+        ui,
+        &mut wizard.manual_jdk_input,
+        wizard.manual_jdk_status.as_ref(),
+        compatibility_warning.as_deref(),
+        "Automático (usar JDK detectado)",
+        "Auto",
+        content_w,
+    ) {
+        match action {
+            ManualJdkWidgetAction::Browse => actions.push(CommonStepAction::BrowseManualJdk),
+            ManualJdkWidgetAction::Reset => actions.push(CommonStepAction::ResetManualJdk),
         }
-        if has_manual_jdk
-            && ide_secondary_button(ui, "Auto", Vec2::new(50.0, 26.0))
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-        {
-            actions.push(CommonStepAction::ResetManualJdk);
-        }
-    });
-
-    if let Some(warning) = wizard.jdk_compatibility_warning() {
-        ui.label(RichText::new(warning).size(11.5).color(WARNING));
-    } else if has_manual_jdk && let Some(Ok(info)) = &wizard.manual_jdk_status {
-        ui.label(
-            RichText::new(format!(
-                "✓ JDK manual válido: {} ({})",
-                info.version,
-                info.home.display()
-            ))
-            .size(11.5)
-            .color(SUCCESS),
-        );
     }
 }
 
@@ -290,13 +225,4 @@ pub(super) fn render_git_init_checkbox(ui: &mut egui::Ui, wizard: &mut ProjectWi
     )
     .on_hover_text(&git_tip)
     .on_disabled_hover_text(&git_tip);
-}
-
-fn format_java_combo_label(spec: JavaVersionSpec, detected: bool) -> String {
-    let base = spec.display_label();
-    if detected {
-        format!("{base} · Detectado")
-    } else {
-        base
-    }
 }

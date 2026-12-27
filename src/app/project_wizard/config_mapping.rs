@@ -121,6 +121,7 @@ impl ProjectWizardState {
                         .extension()
                         .is_none_or(|ext| !ext.eq_ignore_ascii_case("jar")),
                 path: entry.path.clone(),
+                already_in_lib: false,
             })
             .collect();
         self.create_gitignore = preset.create_gitignore;

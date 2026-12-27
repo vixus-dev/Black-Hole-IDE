@@ -3,10 +3,12 @@ mod console;
 mod editor;
 mod execution;
 mod explorer;
+mod java_project_widgets;
 mod markdown;
 mod media;
 mod overlays_ui;
 mod palette;
+mod project_props_ui;
 mod project_wizard;
 mod samples;
 mod settings_ui;
@@ -233,6 +235,7 @@ impl eframe::App for BlackHoleApp {
         self.process_runtime_events();
         self.poll_background_workspace_tasks();
         self.poll_project_wizard_tasks();
+        self.poll_project_props_tasks();
         self.editor
             .media
             .poll_and_sync(&ctx, &mut self.editor.documents);
@@ -266,6 +269,10 @@ impl eframe::App for BlackHoleApp {
                     } else {
                         self.workspace.edit_modal.open = false;
                     }
+                }
+            } else if self.ui.project_props.open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                    self.close_project_properties_dialog();
                 }
             } else if self.ui.project_wizard.open {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
@@ -334,6 +341,7 @@ impl eframe::App for BlackHoleApp {
         self.pending_workspace_switch_modal_ui(&ctx);
         self.new_workspace_wizard_ui(&ctx);
         self.project_wizard_ui(&ctx);
+        self.project_props_ui(&ctx);
         self.edit_workspace_ui(&ctx);
         self.cluster_dialog_ui(&ctx);
         self.pre_run_modal_ui(&ctx);

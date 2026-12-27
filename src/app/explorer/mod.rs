@@ -1,5 +1,6 @@
 mod actions;
 mod context_menu;
+mod menu_widgets;
 pub(super) mod panel_ui;
 pub(super) mod tree;
 

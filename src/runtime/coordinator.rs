@@ -14,55 +14,14 @@ use super::types::{
     BuildMode, JdkInfo, ProjectKey, RunInstanceId, RunPreflight, RunState, RunTargetPlan,
     RuntimeEvent, SnapshotId, SnapshotSummary, SourceInput, StreamKind, WakeCallback,
 };
-use super::worker::{
-    handle_build_and_run, handle_discover_snapshot, handle_prepare_and_run, handle_run_snapshot,
-};
+use super::worker::{WorkerCommand, launcher_worker_loop};
 use crate::documents::{Document, FileNode};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
-
-enum WorkerCommand {
-    ProbeJdk {
-        seq: u64,
-        custom_jdk: Option<PathBuf>,
-        is_custom: bool,
-    },
-    DiscoverSnapshot {
-        generation: u64,
-        project_key: ProjectKey,
-        main_source_hint: Option<String>,
-        active_doc_path: Option<PathBuf>,
-        open_java_docs: Vec<SourceInput>,
-        workspace_project_jdk: Option<PathBuf>,
-        workspace_jdk_home: Option<PathBuf>,
-    },
-    #[cfg_attr(not(test), allow(dead_code))]
-    BuildAndRun {
-        instance_id: RunInstanceId,
-        plan: RunTargetPlan,
-        workspace_project_jdk: Option<PathBuf>,
-        custom_jdk: Option<PathBuf>,
-        workspace_libs: Vec<PathBuf>,
-    },
-    PrepareAndRun {
-        instance_id: RunInstanceId,
-        preflight: RunPreflight,
-        workspace_project_jdk: Option<PathBuf>,
-        custom_jdk: Option<PathBuf>,
-        workspace_libs: Vec<PathBuf>,
-    },
-    RunSnapshot {
-        instance_id: RunInstanceId,
-        snapshot: SnapshotSummary,
-        workspace_project_jdk: Option<PathBuf>,
-        custom_jdk: Option<PathBuf>,
-    },
-    Shutdown,
-}
 
 pub(super) struct SharedState {
     pub(super) custom_jdk_home: Option<PathBuf>,
@@ -238,6 +197,15 @@ impl ExecutionCoordinator {
         }
         if let Ok(mut guard) = self.shared.lock() {
             guard.project_jdk_homes = map;
+        }
+    }
+
+    /// Invalida snapshots em cache para um projeto específico após edição de propriedades.
+    pub fn invalidate_project_snapshot(&self, project_root: &Path) {
+        self.discovery_gen.fetch_add(1, Ordering::AcqRel);
+        let project_key = ProjectKey::Directory(jvm_safe_path(project_root));
+        if let Ok(mut guard) = self.shared.lock() {
+            guard.last_valid_snapshots.remove(&project_key);
         }
     }
 
@@ -865,115 +833,6 @@ fn project_jdk_override(shared: &SharedState, project_key: &ProjectKey) -> Optio
             .get(&normalized_path_key(&jvm_safe_path(root)))
             .cloned(),
         ProjectKey::InMemorySample => None,
-    }
-}
-
-fn launcher_worker_loop(
-    rx: mpsc::Receiver<WorkerCommand>,
-    shared: Arc<Mutex<SharedState>>,
-    waker: WakeCallback,
-    jdk_probe_done: Arc<(Mutex<u64>, Condvar)>,
-    discovery_gen: Arc<AtomicU64>,
-) {
-    while let Ok(command) = rx.recv() {
-        match command {
-            WorkerCommand::ProbeJdk {
-                seq,
-                custom_jdk,
-                is_custom,
-            } => {
-                let status = probe_jdk(custom_jdk.as_deref());
-                if let Ok(mut guard) = shared.lock()
-                    && guard.custom_jdk_home == custom_jdk
-                {
-                    guard.cached_jdk_status = Some(status.clone());
-                }
-                let (lock, cvar) = &*jdk_probe_done;
-                if let Ok(mut done) = lock.lock() {
-                    if seq > *done {
-                        *done = seq;
-                    }
-                    cvar.notify_all();
-                }
-                push_event(
-                    &shared,
-                    &waker,
-                    RuntimeEvent::JdkStatusUpdated { status, is_custom },
-                );
-            }
-            WorkerCommand::DiscoverSnapshot {
-                generation,
-                project_key,
-                main_source_hint,
-                active_doc_path,
-                open_java_docs,
-                workspace_project_jdk,
-                workspace_jdk_home,
-            } => {
-                handle_discover_snapshot(
-                    generation,
-                    project_key,
-                    main_source_hint,
-                    active_doc_path,
-                    open_java_docs,
-                    workspace_project_jdk,
-                    workspace_jdk_home,
-                    &shared,
-                    &waker,
-                    &discovery_gen,
-                );
-            }
-            WorkerCommand::BuildAndRun {
-                instance_id,
-                plan,
-                workspace_project_jdk,
-                custom_jdk,
-                workspace_libs,
-            } => {
-                handle_build_and_run(
-                    instance_id,
-                    plan,
-                    workspace_project_jdk,
-                    custom_jdk,
-                    workspace_libs,
-                    &shared,
-                    &waker,
-                );
-            }
-            WorkerCommand::PrepareAndRun {
-                instance_id,
-                preflight,
-                workspace_project_jdk,
-                custom_jdk,
-                workspace_libs,
-            } => {
-                handle_prepare_and_run(
-                    instance_id,
-                    preflight,
-                    workspace_project_jdk,
-                    custom_jdk,
-                    workspace_libs,
-                    &shared,
-                    &waker,
-                );
-            }
-            WorkerCommand::RunSnapshot {
-                instance_id,
-                snapshot,
-                workspace_project_jdk,
-                custom_jdk,
-            } => {
-                handle_run_snapshot(
-                    instance_id,
-                    snapshot,
-                    workspace_project_jdk,
-                    custom_jdk,
-                    &shared,
-                    &waker,
-                );
-            }
-            WorkerCommand::Shutdown => break,
-        }
     }
 }
 

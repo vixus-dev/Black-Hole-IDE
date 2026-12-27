@@ -1,4 +1,8 @@
-use crate::documents::same_file_path;
+use crate::app::java_project_widgets::{
+    ClasspathItem, add_classpath_dir_item, add_classpath_jar_item,
+    detected_jdk_for_version as find_detected_jdk_for_version, set_classpath_item_kind,
+    toggle_workspace_lib_item,
+};
 use crate::projects::{
     ClasspathEntryKind, CreationToolsAvailability, DEFAULT_MAVEN_VERSION, JavaVersionSpec,
     MavenCompatibilityIssue, MavenCoordinate, MavenScope, PlannedFile, PostCreateEvent,
@@ -30,23 +34,7 @@ pub(in crate::app) enum PresetEditorMode {
     EditSelected,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(in crate::app) struct WizardClasspathEntry {
-    pub(in crate::app) kind: ClasspathEntryKind,
-    pub(in crate::app) path: PathBuf,
-    pub(in crate::app) is_dir: bool,
-}
-
-impl WizardClasspathEntry {
-    pub(in crate::app) fn file_label(&self) -> String {
-        self.path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| self.path.display().to_string())
-    }
-}
+pub(in crate::app) type WizardClasspathEntry = ClasspathItem;
 
 pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) open: bool,
@@ -351,9 +339,7 @@ impl ProjectWizardState {
         &self,
         version: JavaVersionSpec,
     ) -> Option<&JdkInfo> {
-        self.detected_jdks
-            .iter()
-            .find(|jdk| jdk.major_version == version.major)
+        find_detected_jdk_for_version(&self.detected_jdks, version)
     }
 
     pub(in crate::app) fn effective_jdk_home(&self) -> Option<PathBuf> {
@@ -461,55 +447,19 @@ impl ProjectWizardState {
     }
 
     pub(in crate::app) fn add_classpath_jar(&mut self, path: PathBuf) {
-        if self
-            .classpath
-            .iter()
-            .any(|e| !e.is_dir && same_file_path(&e.path, &path))
-        {
-            return;
+        if add_classpath_jar_item(&mut self.classpath, path) {
+            self.preview_fingerprint = None;
         }
-        self.classpath.push(WizardClasspathEntry {
-            kind: ClasspathEntryKind::CopyToLib,
-            path,
-            is_dir: false,
-        });
-        self.preview_fingerprint = None;
     }
 
     pub(in crate::app) fn add_classpath_dir(&mut self, path: PathBuf) {
-        if self
-            .classpath
-            .iter()
-            .any(|e| e.is_dir && same_file_path(&e.path, &path))
-        {
-            return;
+        if add_classpath_dir_item(&mut self.classpath, path) {
+            self.preview_fingerprint = None;
         }
-        self.classpath.push(WizardClasspathEntry {
-            kind: ClasspathEntryKind::Reference,
-            path,
-            is_dir: true,
-        });
-        self.preview_fingerprint = None;
-    }
-
-    pub(in crate::app) fn has_workspace_lib(&self, path: &Path) -> bool {
-        self.classpath
-            .iter()
-            .any(|e| e.kind == ClasspathEntryKind::WorkspaceLib && same_file_path(&e.path, path))
     }
 
     pub(in crate::app) fn toggle_workspace_lib(&mut self, path: PathBuf) {
-        if let Some(pos) = self.classpath.iter().position(|e| {
-            e.kind == ClasspathEntryKind::WorkspaceLib && same_file_path(&e.path, &path)
-        }) {
-            self.classpath.remove(pos);
-        } else {
-            self.classpath.push(WizardClasspathEntry {
-                kind: ClasspathEntryKind::WorkspaceLib,
-                path,
-                is_dir: false,
-            });
-        }
+        toggle_workspace_lib_item(&mut self.classpath, path);
         self.preview_fingerprint = None;
     }
 
@@ -521,11 +471,7 @@ impl ProjectWizardState {
     }
 
     pub(in crate::app) fn set_classpath_kind(&mut self, index: usize, kind: ClasspathEntryKind) {
-        if let Some(entry) = self.classpath.get_mut(index) {
-            if entry.is_dir && kind == ClasspathEntryKind::CopyToLib {
-                return;
-            }
-            entry.kind = kind;
+        if set_classpath_item_kind(&mut self.classpath, index, kind) {
             self.preview_fingerprint = None;
         }
     }

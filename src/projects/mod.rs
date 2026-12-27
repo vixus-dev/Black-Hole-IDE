@@ -20,6 +20,8 @@ mod post_create;
 #[cfg_attr(not(test), allow(dead_code))]
 mod presets;
 #[cfg_attr(not(test), allow(dead_code))]
+mod properties;
+#[cfg_attr(not(test), allow(dead_code))]
 mod scaffold;
 
 #[cfg(test)]
@@ -71,6 +73,11 @@ pub use presets::{
     builtin_presets, deserialize_project_preset, export_preset_to_file, find_builtin_preset,
     is_builtin_preset_id, parse_bhpreset_file, serialize_project_preset, slugify_preset_id,
     validate_preset_id, validate_preset_name, validate_project_preset,
+};
+#[allow(unused_imports)]
+pub use properties::{
+    LoadedProjectProperties, ProjectPropertiesUpdate, apply_project_properties_update,
+    detect_project_kind, load_project_properties,
 };
 #[allow(unused_imports)]
 pub use scaffold::{

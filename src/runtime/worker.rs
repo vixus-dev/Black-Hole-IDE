@@ -21,7 +21,155 @@ use crate::documents::same_file_path;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+
+pub(super) enum WorkerCommand {
+    ProbeJdk {
+        seq: u64,
+        custom_jdk: Option<PathBuf>,
+        is_custom: bool,
+    },
+    DiscoverSnapshot {
+        generation: u64,
+        project_key: ProjectKey,
+        main_source_hint: Option<String>,
+        active_doc_path: Option<PathBuf>,
+        open_java_docs: Vec<SourceInput>,
+        workspace_project_jdk: Option<PathBuf>,
+        workspace_jdk_home: Option<PathBuf>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    BuildAndRun {
+        instance_id: RunInstanceId,
+        plan: RunTargetPlan,
+        workspace_project_jdk: Option<PathBuf>,
+        custom_jdk: Option<PathBuf>,
+        workspace_libs: Vec<PathBuf>,
+    },
+    PrepareAndRun {
+        instance_id: RunInstanceId,
+        preflight: RunPreflight,
+        workspace_project_jdk: Option<PathBuf>,
+        custom_jdk: Option<PathBuf>,
+        workspace_libs: Vec<PathBuf>,
+    },
+    RunSnapshot {
+        instance_id: RunInstanceId,
+        snapshot: SnapshotSummary,
+        workspace_project_jdk: Option<PathBuf>,
+        custom_jdk: Option<PathBuf>,
+    },
+    Shutdown,
+}
+
+pub(super) fn launcher_worker_loop(
+    rx: mpsc::Receiver<WorkerCommand>,
+    shared: Arc<Mutex<SharedState>>,
+    waker: WakeCallback,
+    jdk_probe_done: Arc<(Mutex<u64>, Condvar)>,
+    discovery_gen: Arc<AtomicU64>,
+) {
+    while let Ok(command) = rx.recv() {
+        match command {
+            WorkerCommand::ProbeJdk {
+                seq,
+                custom_jdk,
+                is_custom,
+            } => {
+                let status = probe_jdk(custom_jdk.as_deref());
+                if let Ok(mut guard) = shared.lock()
+                    && guard.custom_jdk_home == custom_jdk
+                {
+                    guard.cached_jdk_status = Some(status.clone());
+                }
+                let (lock, cvar) = &*jdk_probe_done;
+                if let Ok(mut done) = lock.lock() {
+                    if seq > *done {
+                        *done = seq;
+                    }
+                    cvar.notify_all();
+                }
+                push_event(
+                    &shared,
+                    &waker,
+                    RuntimeEvent::JdkStatusUpdated { status, is_custom },
+                );
+            }
+            WorkerCommand::DiscoverSnapshot {
+                generation,
+                project_key,
+                main_source_hint,
+                active_doc_path,
+                open_java_docs,
+                workspace_project_jdk,
+                workspace_jdk_home,
+            } => {
+                handle_discover_snapshot(
+                    generation,
+                    project_key,
+                    main_source_hint,
+                    active_doc_path,
+                    open_java_docs,
+                    workspace_project_jdk,
+                    workspace_jdk_home,
+                    &shared,
+                    &waker,
+                    &discovery_gen,
+                );
+            }
+            WorkerCommand::BuildAndRun {
+                instance_id,
+                plan,
+                workspace_project_jdk,
+                custom_jdk,
+                workspace_libs,
+            } => {
+                handle_build_and_run(
+                    instance_id,
+                    plan,
+                    workspace_project_jdk,
+                    custom_jdk,
+                    workspace_libs,
+                    &shared,
+                    &waker,
+                );
+            }
+            WorkerCommand::PrepareAndRun {
+                instance_id,
+                preflight,
+                workspace_project_jdk,
+                custom_jdk,
+                workspace_libs,
+            } => {
+                handle_prepare_and_run(
+                    instance_id,
+                    preflight,
+                    workspace_project_jdk,
+                    custom_jdk,
+                    workspace_libs,
+                    &shared,
+                    &waker,
+                );
+            }
+            WorkerCommand::RunSnapshot {
+                instance_id,
+                snapshot,
+                workspace_project_jdk,
+                custom_jdk,
+            } => {
+                handle_run_snapshot(
+                    instance_id,
+                    snapshot,
+                    workspace_project_jdk,
+                    custom_jdk,
+                    &shared,
+                    &waker,
+                );
+            }
+            WorkerCommand::Shutdown => break,
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_discover_snapshot(

@@ -3,10 +3,12 @@ use super::explorer::tree::{ExplorerNodeKind, ExplorerSections, default_expanded
 use super::markdown::{MarkdownCache, MarkdownViewMode};
 use super::media::MediaViewerState;
 use super::palette::{PaletteState, SearchScopeMode};
+use super::project_props_ui::ProjectPropsState;
 use super::project_wizard::ProjectWizardState;
 use super::samples::{GREETER, MAIN, POM, sample_text};
 pub(super) use super::settings_ui::{SettingsDraft, SettingsTab, ShortcutRecorder};
 use super::split::SplitLayout;
+use super::workspace_ui::NewWorkspaceWizardState;
 use crate::{
     documents::{Document, FileNode, same_normalized_path},
     runtime::{
@@ -689,6 +691,7 @@ pub(super) struct UiState {
     pub(super) pending_close: Option<PendingClose>,
     pub(super) allow_close: bool,
     pub(super) project_wizard: ProjectWizardState,
+    pub(super) project_props: ProjectPropsState,
 }
 
 impl Default for UiState {
@@ -723,6 +726,7 @@ impl Default for UiState {
             pending_close: None,
             allow_close: false,
             project_wizard: ProjectWizardState::default(),
+            project_props: ProjectPropsState::default(),
         }
     }
 }
@@ -745,76 +749,6 @@ pub(super) struct MissingProjectEntry {
 pub(super) struct PendingWorkspaceSwitch {
     pub(super) target_id: String,
     pub(super) target_name: String,
-}
-
-#[derive(Clone, Debug, Default)]
-#[allow(dead_code)]
-pub(super) struct NewWorkspaceWizardState {
-    pub(super) open: bool,
-    pub(super) name: String,
-    pub(super) scanned_folders: Vec<PathBuf>,
-    pub(super) discovered_projects: Vec<DiscoveredProject>,
-    pub(super) selected_project_paths: Vec<PathBuf>,
-    pub(super) selected_cluster_ids: Vec<String>,
-    pub(super) error: Option<String>,
-}
-
-#[allow(dead_code)]
-impl NewWorkspaceWizardState {
-    pub(super) fn reset(&mut self) {
-        self.name.clear();
-        self.scanned_folders.clear();
-        self.discovered_projects.clear();
-        self.selected_project_paths.clear();
-        self.selected_cluster_ids.clear();
-        self.error = None;
-    }
-
-    pub(super) fn is_project_selected(&self, path: &Path) -> bool {
-        self.selected_project_paths
-            .iter()
-            .any(|p| same_normalized_path(p, path))
-    }
-
-    pub(super) fn toggle_project_selection(&mut self, path: &Path) {
-        if self.is_project_selected(path) {
-            self.selected_project_paths
-                .retain(|p| !same_normalized_path(p, path));
-        } else {
-            self.selected_project_paths.push(path.to_path_buf());
-        }
-    }
-
-    pub(super) fn add_discovered(&mut self, folder: PathBuf, projects: Vec<DiscoveredProject>) {
-        if !self
-            .scanned_folders
-            .iter()
-            .any(|existing| same_normalized_path(existing, &folder))
-        {
-            self.scanned_folders.push(folder);
-        }
-        for project in projects {
-            if !self
-                .discovered_projects
-                .iter()
-                .any(|existing| same_normalized_path(&existing.path, &project.path))
-            {
-                self.discovered_projects.push(project);
-            }
-        }
-    }
-
-    pub(super) fn is_cluster_selected(&self, cluster_id: &str) -> bool {
-        self.selected_cluster_ids.iter().any(|id| id == cluster_id)
-    }
-
-    pub(super) fn toggle_cluster_selection(&mut self, cluster_id: &str) {
-        if self.is_cluster_selected(cluster_id) {
-            self.selected_cluster_ids.retain(|id| id != cluster_id);
-        } else {
-            self.selected_cluster_ids.push(cluster_id.to_owned());
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
