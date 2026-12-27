@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.9",
+        date: "2026-12-27",
+        title: "Syntax highlighting incremental com checkpoints em background e cache persistente por aba",
+        summary: "Nova camada de syntax highlighting do editor virtualizado (2/3 do epico-003) em src/app/code_editor/{highlight,highlight_worker}.rs fora do egui::FrameCache, com cache persistente por aba (LayoutJob e Arc<egui::Galley> por linha), worker em background com checkpoints a cada 64 linhas e cancelamento cooperativo, fallback de 0 ms para saltos distantes e invalidação cirúrgica por linha editada.",
+        banner_teaser: "Syntax highlighting incremental, checkpoints multilinha e cache persistente por aba (#38)",
+        sections: &[ChangelogSection {
+            title: "Syntax Highlighting Incremental (#38)",
+            items: &[
+                "Implementado CodeEditorHighlightCache em src/app/code_editor/highlight.rs keyed por doc_id com política LRU, rastreando (revision, lang, font_size_bits, pixels_per_point_bits) e reutilizando Arc<egui::Galley> em troca de abas com zero re-tokenização.",
+                "Adicionado HighlightWorker em src/app/code_editor/highlight_worker.rs com checkpoints ParseState + HighlightState a cada 64 linhas, cancelamento cooperativo por (doc_id, generation), wakeup via notify e fallback viewport-first de 0 ms.",
+                "Integrada invalidação cirúrgica a partir da linha editada e ciclo de vida ao fechar abas, alterar escala ou trocar workspace (src/app/{state,mod,workspace_ui/activation}.rs).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.8",
         date: "2026-12-27",
         title: "Motor puro de texto, índice de linhas, cursor/seleção e Undo/Redo para o editor virtualizado",
