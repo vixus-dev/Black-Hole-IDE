@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.10",
+        date: "2026-12-27",
+        title: "Widget virtualizado do editor de código integrado na IDE",
+        summary: "Substituição do egui::TextEdit::multiline pelo novo editor virtualizado O(linhas visíveis) em src/app/code_editor/{render,input,metrics}.rs (3/3 do epico-003), com gutter fixo, paridade de teclado/IME PT-BR/clipboard/mouse com auto-scroll, preservação de cursor e scroll por aba, edição sincronizada multi-split, Markdown Split em tempo real e redução líquida dos monolitos legados editor.rs, state.rs e split.rs.",
+        banner_teaser: "Editor virtualizado O(linhas visíveis), IME PT-BR, preservação por aba e multi-split (#39)",
+        sections: &[ChangelogSection {
+            title: "Widget Virtualizado e Integração na IDE (#39)",
+            items: &[
+                "Implementada renderização virtualizada O(linhas visíveis) em src/app/code_editor/render.rs via ScrollArea::both::show_viewport, com gutter sticky, destaque da linha ativa, seleção e cursor piscante com largura horizontal estável.",
+                "Adicionado processador de entrada completo em src/app/code_editor/input.rs com navegação, Tab/Shift+Tab, IME/dead keys (Preedit + Commit PT-BR), clipboard (Copy/Cut/Paste), Undo/Redo, duplo/triplo clique, Shift+clique e arraste com auto-scroll sem bloquear atalhos globais.",
+                "Integrado CodeEditorEngine ao ciclo da IDE (src/app/{editor,state,split,mod,workspace_ui/activation}.rs), preservando cursor/scroll ao alternar abas, jump_to centralizado, Markdown Split em tempo real e reduzindo src/app/editor.rs (-212 linhas) e src/app/state.rs (-161 linhas) no baseline.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.9",
         date: "2026-12-27",
         title: "Syntax highlighting incremental com checkpoints em background e cache persistente por aba",

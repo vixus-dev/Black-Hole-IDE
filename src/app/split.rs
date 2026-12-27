@@ -66,8 +66,6 @@ impl EditorPaneState {
             self.tabs.push(doc_id);
         }
         self.active = doc_id;
-        self.line = 1;
-        self.column = 1;
     }
 
     pub(super) fn remove_tab(&mut self, doc_id: u64) {

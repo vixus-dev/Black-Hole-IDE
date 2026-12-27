@@ -436,3 +436,37 @@ pub(crate) fn adjust_selection_for_edit(
         head: adjust_offset_for_edit(selection.head, edit_start, old_len, new_len, new_text),
     }
 }
+
+pub(super) fn leading_indent_bytes(line: &str, max_spaces: usize) -> usize {
+    let bytes = line.as_bytes();
+    if bytes.first() == Some(&b'\t') {
+        return 1;
+    }
+    bytes
+        .iter()
+        .take(max_spaces)
+        .take_while(|&&b| b == b' ')
+        .count()
+}
+
+pub(super) fn adjust_block_selection(
+    before: CursorSelection,
+    block_start: usize,
+    first_line_delta: isize,
+    total_delta: isize,
+) -> CursorSelection {
+    let shift = |offset: usize| -> usize {
+        if before.is_empty() {
+            (offset as isize + first_line_delta).max(block_start as isize) as usize
+        } else if offset == before.start() {
+            if offset > block_start {
+                (offset as isize + first_line_delta).max(block_start as isize) as usize
+            } else {
+                block_start
+            }
+        } else {
+            (offset as isize + total_delta).max(block_start as isize) as usize
+        }
+    };
+    CursorSelection::new(shift(before.anchor), shift(before.head))
+}

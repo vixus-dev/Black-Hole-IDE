@@ -118,7 +118,7 @@ impl BlackHoleApp {
         self.ui.error = Some(sanitized);
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
+    pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let shortcuts = self.ui.preferences.shortcuts.clone();
         if shortcuts.get(ShortcutAction::Run).consume(ctx) {
             self.trigger_run();
