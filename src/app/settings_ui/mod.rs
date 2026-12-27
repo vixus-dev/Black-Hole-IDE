@@ -5,10 +5,56 @@ mod modal;
 mod shortcuts;
 
 use super::BlackHoleApp;
-use super::state::{SettingsDraft, ShortcutRecorder};
-use crate::{changelog::APP_VERSION, documents::ProjectTreeFilter};
+use super::palette::SearchScopeMode;
+use crate::{changelog::APP_VERSION, documents::ProjectTreeFilter, settings::IdePreferences};
+use eframe::egui;
 use std::path::PathBuf;
 use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub(in crate::app) enum SettingsTab {
+    #[default]
+    General,
+    Editor,
+    Themes,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub(in crate::app) const ALL: [Self; 4] =
+        [Self::General, Self::Editor, Self::Themes, Self::Shortcuts];
+
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::General => "Geral",
+            Self::Editor => "Editor",
+            Self::Themes => "Temas",
+            Self::Shortcuts => "Atalhos",
+        }
+    }
+}
+
+/// Rascunho editável das configurações antes de confirmar via "Salvar" ou "Salvar e aplicar".
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct SettingsDraft {
+    pub(in crate::app) font_size: f32,
+    pub(in crate::app) explorer_open: bool,
+    pub(in crate::app) console_open: bool,
+    pub(in crate::app) search_scope_mode: SearchScopeMode,
+    pub(in crate::app) auto_save_run: bool,
+    pub(in crate::app) jdk_path_input: String,
+    pub(in crate::app) default_projects_dir_input: String,
+    pub(in crate::app) preferences: IdePreferences,
+}
+
+/// Estado de gravação de atalho multi-tecla nas Configurações.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct ShortcutRecorder {
+    pub(in crate::app) ctrl: bool,
+    pub(in crate::app) shift: bool,
+    pub(in crate::app) alt: bool,
+    pub(in crate::app) keys: Vec<egui::Key>,
+}
 
 impl SettingsDraft {
     pub(super) fn from_app(app: &BlackHoleApp) -> Self {
@@ -19,6 +65,13 @@ impl SettingsDraft {
             search_scope_mode: app.ui.search_scope_mode,
             auto_save_run: app.ui.auto_save_run,
             jdk_path_input: app.exec.jdk_path_input.clone(),
+            default_projects_dir_input: app
+                .ui
+                .preferences
+                .default_projects_dir
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             preferences: app.ui.preferences.clone(),
         }
     }
@@ -93,7 +146,13 @@ impl BlackHoleApp {
         }
         self.ui.search_scope_mode = draft.search_scope_mode;
         self.ui.auto_save_run = draft.auto_save_run;
+        let trimmed_projects_dir = draft.default_projects_dir_input.trim();
         self.ui.preferences = draft.preferences;
+        self.ui.preferences.default_projects_dir = if trimmed_projects_dir.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed_projects_dir))
+        };
 
         if tree_filter_changed {
             self.refresh_projects();

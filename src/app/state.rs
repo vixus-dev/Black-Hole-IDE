@@ -5,6 +5,7 @@ use super::media::MediaViewerState;
 use super::palette::{PaletteState, SearchScopeMode};
 use super::project_wizard::ProjectWizardState;
 use super::samples::{GREETER, MAIN, POM, sample_text};
+pub(super) use super::settings_ui::{SettingsDraft, SettingsTab, ShortcutRecorder};
 use super::split::SplitLayout;
 use crate::{
     documents::{Document, FileNode, same_normalized_path},
@@ -655,49 +656,6 @@ impl ExecutionState {
             auto_stdin_line: None,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub(super) enum SettingsTab {
-    #[default]
-    General,
-    Editor,
-    Themes,
-    Shortcuts,
-}
-
-impl SettingsTab {
-    pub(super) const ALL: [Self; 4] = [Self::General, Self::Editor, Self::Themes, Self::Shortcuts];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::General => "Geral",
-            Self::Editor => "Editor",
-            Self::Themes => "Temas",
-            Self::Shortcuts => "Atalhos",
-        }
-    }
-}
-
-/// Rascunho editável das configurações antes de confirmar via "Salvar" ou "Salvar e aplicar".
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct SettingsDraft {
-    pub(super) font_size: f32,
-    pub(super) explorer_open: bool,
-    pub(super) console_open: bool,
-    pub(super) search_scope_mode: SearchScopeMode,
-    pub(super) auto_save_run: bool,
-    pub(super) jdk_path_input: String,
-    pub(super) preferences: IdePreferences,
-}
-
-/// Estado de gravação de atalho multi-tecla nas Configurações.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ShortcutRecorder {
-    pub(super) ctrl: bool,
-    pub(super) shift: bool,
-    pub(super) alt: bool,
-    pub(super) keys: Vec<eframe::egui::Key>,
 }
 
 /// Estado de painéis, overlays globais, preferências e notificações da UI.

@@ -55,6 +55,7 @@ impl BlackHoleApp {
         let mut action_save_and_apply = false;
         let mut action_cancel = false;
         let mut pick_jdk_folder = false;
+        let mut pick_projects_dir = false;
 
         let unseen_changelog = self.has_unseen_changelog();
         let is_dirty = draft != live_snapshot;
@@ -284,7 +285,12 @@ impl BlackHoleApp {
                             ui.set_max_width((inner_rect.width() - 14.0).max(120.0));
                             match self.ui.settings_tab {
                                 SettingsTab::General => {
-                                    self.settings_tab_general(ui, &mut draft, &mut pick_jdk_folder);
+                                    self.settings_tab_general(
+                                        ui,
+                                        &mut draft,
+                                        &mut pick_jdk_folder,
+                                        &mut pick_projects_dir,
+                                    );
                                 }
                                 SettingsTab::Editor => {
                                     settings_tab_editor(ui, &mut draft);
@@ -388,6 +394,21 @@ impl BlackHoleApp {
                 .pick_folder()
         {
             draft.jdk_path_input = folder.display().to_string();
+        }
+
+        if pick_projects_dir {
+            let mut dialog =
+                rfd::FileDialog::new().set_title("Selecionar pasta padrão de projetos");
+            let cur = draft.default_projects_dir_input.trim();
+            if !cur.is_empty() {
+                let cur_path = std::path::PathBuf::from(cur);
+                if cur_path.is_dir() {
+                    dialog = dialog.set_directory(&cur_path);
+                }
+            }
+            if let Some(folder) = dialog.pick_folder() {
+                draft.default_projects_dir_input = folder.display().to_string();
+            }
         }
 
         if open_changelog {

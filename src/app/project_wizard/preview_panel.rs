@@ -1,8 +1,8 @@
-use super::state::ProjectWizardState;
+use super::state::{ProjectWizardState, WizardPreviewTab};
 use crate::icons::{self, Icon};
-use crate::projects::{PlannedFile, PlannedFileKind};
+use crate::projects::{PlannedFile, PlannedFileKind, ProjectKind};
 use crate::theme::{
-    ACCENT, BORDER, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
+    ACCENT, BORDER, CANVAS, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
 };
 use eframe::egui::{self, Align, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Vec2};
 use std::path::Component;
@@ -22,8 +22,12 @@ pub(super) fn render_preview_panel(
             |ui| {
                 label(ui, "Preview ao vivo", MUTED, 12.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let kind_tag = match wizard.kind {
+                        ProjectKind::Java => "Java",
+                        ProjectKind::Maven => "Maven",
+                    };
                     let badge = format!(
-                        "Java {} · {}",
+                        "{kind_tag} {} · {}",
                         wizard.java_version.display_code(),
                         wizard.mode.display_name()
                     );
@@ -32,10 +36,8 @@ pub(super) fn render_preview_panel(
             },
         );
 
-        let box_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left(), rect.top() + 26.0),
-            rect.max,
-        );
+        let box_rect =
+            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 26.0), rect.max);
         ui.painter().rect(
             box_rect,
             CornerRadius::same(7),
@@ -71,122 +73,195 @@ pub(super) fn render_preview_panel(
                 }
             });
 
+            if wizard.kind == ProjectKind::Maven {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (tab, title) in [
+                        (WizardPreviewTab::Tree, "Árvore de arquivos"),
+                        (WizardPreviewTab::PomXml, "pom.xml"),
+                    ] {
+                        let active = wizard.preview_tab == tab;
+                        let btn = egui::Button::new(
+                            RichText::new(title).size(11.5).strong().color(if active {
+                                CANVAS
+                            } else {
+                                SECONDARY
+                            }),
+                        )
+                        .fill(if active { ACCENT } else { SURFACE })
+                        .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
+                        .corner_radius(4)
+                        .min_size(Vec2::new(84.0, 22.0));
+                        if ui
+                            .add(btn)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            wizard.preview_tab = tab;
+                        }
+                    }
+                });
+            }
+
             ui.separator();
 
-            match &wizard.cached_plan {
-                Err(err) => {
-                    ui.add_space(10.0);
-                    let display_msg = if wizard.project_name.trim().is_empty() {
-                        "Informe o nome do projeto ao lado para visualizar a árvore de arquivos e pastas em tempo real."
-                    } else {
-                        err.as_str()
-                    };
-                    let color = if wizard.project_name.trim().is_empty() {
-                        MUTED
-                    } else {
-                        WARNING
-                    };
-                    ui.add(
-                        egui::Label::new(RichText::new(display_msg).size(12.0).color(color)).wrap(),
-                    );
-                }
-                Ok(plan) => {
-                    let selected_preview_text = wizard.preview_selected_path.as_deref().and_then(
-                        |selected| {
-                            plan.iter().find_map(|file| {
-                                if file.relative_display_path() == selected {
-                                    file.preview_text().map(|txt| (selected.to_owned(), txt.to_owned()))
-                                } else {
-                                    None
-                                }
-                            })
-                        },
-                    );
-
-                    let snippet_h = if selected_preview_text.is_some() {
-                        124.0
-                    } else {
-                        0.0
-                    };
-                    let tree_h = (ui.available_height() - snippet_h - 4.0).max(80.0);
-                    let mut clicked_path: Option<String> = None;
-
-                    egui::ScrollArea::vertical()
-                        .id_salt("project-wizard-preview-tree")
-                        .max_width(inner_w)
-                        .max_height(tree_h)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let row_max_w = (inner_w - 14.0).max(120.0);
-                            ui.set_max_width(row_max_w);
-                            for entry in plan {
-                                if draw_preview_tree_row(
-                                    ui,
-                                    entry,
-                                    row_max_w,
-                                    wizard.preview_selected_path.as_deref(),
-                                ) {
-                                    let rel = entry.relative_display_path();
-                                    if wizard.preview_selected_path.as_deref() == Some(rel.as_str())
-                                    {
-                                        clicked_path = Some(String::new());
-                                    } else {
-                                        clicked_path = Some(rel);
-                                    }
-                                }
-                            }
-                        });
-
-                    if let Some(next_selected) = clicked_path {
-                        wizard.preview_selected_path = if next_selected.is_empty() {
-                            None
-                        } else {
-                            Some(next_selected)
-                        };
-                    }
-
-                    if let Some((path, content)) = selected_preview_text {
-                        ui.add_space(4.0);
-                        egui::Frame::new()
-                            .fill(SURFACE)
-                            .stroke(Stroke::new(1.0, BORDER))
-                            .corner_radius(5)
-                            .inner_margin(egui::Margin::same(6))
-                            .show(ui, |ui| {
-                                ui.set_max_width((inner_w - 14.0).max(120.0));
-                                ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&path).size(11.0).strong().color(ACCENT),
-                                        )
-                                        .truncate(),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.small_button("Fechar").clicked() {
-                                            wizard.preview_selected_path = None;
-                                        }
-                                    });
-                                });
-                                egui::ScrollArea::vertical()
-                                    .id_salt("project-wizard-file-snippet")
-                                    .max_height(78.0)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(content)
-                                                    .font(FontId::monospace(11.0))
-                                                    .color(SECONDARY),
-                                            )
-                                            .wrap(),
-                                        );
-                                    });
-                            });
-                    }
-                }
+            if wizard.kind == ProjectKind::Maven && wizard.preview_tab == WizardPreviewTab::PomXml {
+                render_pom_xml_preview(ui, wizard, inner_w);
+            } else {
+                render_tree_preview(ui, wizard, inner_w);
             }
         });
     });
+}
+
+fn render_pom_xml_preview(ui: &mut egui::Ui, wizard: &ProjectWizardState, inner_w: f32) {
+    match &wizard.cached_pom_xml {
+        Err(err) => {
+            ui.add_space(10.0);
+            let display_msg = if wizard.project_name.trim().is_empty() {
+                "Informe o nome do projeto ao lado para visualizar o pom.xml gerado em tempo real."
+            } else {
+                err.as_str()
+            };
+            let color = if wizard.project_name.trim().is_empty() {
+                MUTED
+            } else {
+                WARNING
+            };
+            ui.add(egui::Label::new(RichText::new(display_msg).size(12.0).color(color)).wrap());
+        }
+        Ok(xml) => {
+            let avail_h = ui.available_height().max(80.0);
+            egui::ScrollArea::both()
+                .id_salt("project-wizard-pom-xml-preview")
+                .max_width(inner_w)
+                .max_height(avail_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(xml).font(FontId::monospace(11.5)).color(TEXT),
+                        )
+                        .extend(),
+                    );
+                });
+        }
+    }
+}
+
+fn render_tree_preview(ui: &mut egui::Ui, wizard: &mut ProjectWizardState, inner_w: f32) {
+    match &wizard.cached_plan {
+        Err(err) => {
+            ui.add_space(10.0);
+            let display_msg = if wizard.project_name.trim().is_empty() {
+                "Informe o nome do projeto ao lado para visualizar a árvore de arquivos e pastas em tempo real."
+            } else {
+                err.as_str()
+            };
+            let color = if wizard.project_name.trim().is_empty() {
+                MUTED
+            } else {
+                WARNING
+            };
+            ui.add(egui::Label::new(RichText::new(display_msg).size(12.0).color(color)).wrap());
+        }
+        Ok(plan) => {
+            let selected_preview_text =
+                wizard
+                    .preview_selected_path
+                    .as_deref()
+                    .and_then(|selected| {
+                        plan.iter().find_map(|file| {
+                            if file.relative_display_path() == selected {
+                                file.preview_text()
+                                    .map(|txt| (selected.to_owned(), txt.to_owned()))
+                            } else {
+                                None
+                            }
+                        })
+                    });
+
+            let snippet_h = if selected_preview_text.is_some() {
+                124.0
+            } else {
+                0.0
+            };
+            let tree_h = (ui.available_height() - snippet_h - 4.0).max(80.0);
+            let mut clicked_path: Option<String> = None;
+
+            egui::ScrollArea::vertical()
+                .id_salt("project-wizard-preview-tree")
+                .max_width(inner_w)
+                .max_height(tree_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let row_max_w = (inner_w - 14.0).max(120.0);
+                    ui.set_max_width(row_max_w);
+                    for entry in plan {
+                        if draw_preview_tree_row(
+                            ui,
+                            entry,
+                            row_max_w,
+                            wizard.preview_selected_path.as_deref(),
+                        ) {
+                            let rel = entry.relative_display_path();
+                            if wizard.preview_selected_path.as_deref() == Some(rel.as_str()) {
+                                clicked_path = Some(String::new());
+                            } else {
+                                clicked_path = Some(rel);
+                            }
+                        }
+                    }
+                });
+
+            if let Some(next_selected) = clicked_path {
+                wizard.preview_selected_path = if next_selected.is_empty() {
+                    None
+                } else {
+                    Some(next_selected)
+                };
+            }
+
+            if let Some((path, content)) = selected_preview_text {
+                ui.add_space(4.0);
+                egui::Frame::new()
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(5)
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_max_width((inner_w - 14.0).max(120.0));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&path).size(11.0).strong().color(ACCENT),
+                                )
+                                .truncate(),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.small_button("Fechar").clicked() {
+                                    wizard.preview_selected_path = None;
+                                }
+                            });
+                        });
+                        egui::ScrollArea::vertical()
+                            .id_salt("project-wizard-file-snippet")
+                            .max_height(78.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(content)
+                                            .font(FontId::monospace(11.0))
+                                            .color(SECONDARY),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                    });
+            }
+        }
+    }
 }
 
 fn draw_preview_tree_row(
@@ -289,7 +364,12 @@ fn preview_icon_for_entry(entry: &PlannedFile, name: &str) -> (Icon, egui::Color
         (Icon::FileMarkdown, SECONDARY)
     } else if lower.ends_with(".xml") {
         (Icon::FileXml, SECONDARY)
-    } else if lower.ends_with(".dat") || lower == ".gitignore" {
+    } else if lower.ends_with(".dat")
+        || lower == ".gitignore"
+        || lower == ".env"
+        || lower == ".env.example"
+        || lower.ends_with(".properties")
+    {
         (Icon::FileConfig, MUTED)
     } else {
         (Icon::File, SECONDARY)

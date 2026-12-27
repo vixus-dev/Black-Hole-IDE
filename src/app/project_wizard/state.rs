@@ -1,19 +1,34 @@
 use crate::documents::same_file_path;
 use crate::projects::{
-    ClasspathEntry, ClasspathEntryKind, CreationToolsAvailability, JavaProjectConfig,
-    JavaVersionSpec, PlannedFile, PostCreateEvent, PostCreateJobId, PostCreateRequest,
-    PostCreateWorker, ProjectCreationMode, ToolProbeHandle, default_projects_base_dir,
-    plan_project_files, probe_creation_tools_async, resolve_project_root,
+    ClasspathEntryKind, CreationToolsAvailability, DEFAULT_MAVEN_VERSION, JavaVersionSpec,
+    MavenCompatibilityIssue, MavenCoordinate, MavenScope, PlannedFile, PostCreateEvent,
+    PostCreateJobId, PostCreateRequest, PostCreateWorker, ProjectCreationMode, ProjectKind,
+    ProjectPreset, ToolProbeHandle, default_projects_base_dir, probe_creation_tools_async,
+    recommended_java_for_modules, resolve_project_root, slugify_maven_artifact_id,
+    validate_maven_module_compatibility,
 };
 use crate::runtime::{
     JdkDiscoveryHandle, JdkDiscoveryResult, JdkInfo, WakeCallback, discover_installed_jdks_async,
     validate_jdk_home,
 };
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum WizardPreviewTab {
+    #[default]
+    Tree,
+    PomXml,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum PresetEditorMode {
+    #[default]
+    None,
+    SaveNew,
+    EditSelected,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) struct WizardClasspathEntry {
@@ -35,6 +50,7 @@ impl WizardClasspathEntry {
 
 pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) open: bool,
+    pub(in crate::app) kind: ProjectKind,
     pub(in crate::app) mode: ProjectCreationMode,
     pub(in crate::app) project_name: String,
     pub(in crate::app) base_dir_input: String,
@@ -48,10 +64,22 @@ pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) create_main_class: bool,
     pub(in crate::app) description: String,
     pub(in crate::app) base_package: String,
+    pub(in crate::app) use_group: bool,
+    pub(in crate::app) group_id_input: String,
+    pub(in crate::app) artifact_id_input: String,
+    pub(in crate::app) artifact_id_user_edited: bool,
+    pub(in crate::app) maven_version_input: String,
+    pub(in crate::app) selected_modules: Vec<String>,
+    pub(in crate::app) manual_dependencies: Vec<MavenCoordinate>,
+    pub(in crate::app) module_search_query: String,
+    pub(in crate::app) manual_dep_input: String,
+    pub(in crate::app) manual_dep_scope: MavenScope,
+    pub(in crate::app) manual_dep_error: Option<String>,
     pub(in crate::app) classpath: Vec<WizardClasspathEntry>,
     pub(in crate::app) create_gitignore: bool,
     pub(in crate::app) create_readme: bool,
     pub(in crate::app) run_git_init: bool,
+    pub(in crate::app) generate_maven_wrapper: bool,
     pub(in crate::app) error: Option<String>,
     jdk_discovery_handle: Option<JdkDiscoveryHandle>,
     pub(in crate::app) jdk_discovery_in_progress: bool,
@@ -62,15 +90,23 @@ pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) tools_availability: CreationToolsAvailability,
     post_create_worker: Option<PostCreateWorker>,
     pub(in crate::app) active_post_create_jobs: HashMap<PostCreateJobId, String>,
+    pub(in crate::app) preview_tab: WizardPreviewTab,
     pub(in crate::app) preview_selected_path: Option<String>,
     preview_fingerprint: Option<u64>,
     pub(in crate::app) cached_plan: Result<Vec<PlannedFile>, String>,
+    pub(in crate::app) cached_pom_xml: Result<String, String>,
+    pub(in crate::app) presets: Vec<ProjectPreset>,
+    pub(in crate::app) selected_preset_id: Option<String>,
+    pub(in crate::app) preset_editor_mode: PresetEditorMode,
+    pub(in crate::app) preset_name_input: String,
+    pub(in crate::app) preset_status: Option<(String, bool)>,
 }
 
 impl Default for ProjectWizardState {
     fn default() -> Self {
         Self {
             open: false,
+            kind: ProjectKind::Java,
             mode: ProjectCreationMode::Simple,
             project_name: String::new(),
             base_dir_input: default_projects_base_dir().display().to_string(),
@@ -84,10 +120,22 @@ impl Default for ProjectWizardState {
             create_main_class: true,
             description: String::new(),
             base_package: String::new(),
+            use_group: false,
+            group_id_input: String::new(),
+            artifact_id_input: String::new(),
+            artifact_id_user_edited: false,
+            maven_version_input: DEFAULT_MAVEN_VERSION.to_owned(),
+            selected_modules: Vec::new(),
+            manual_dependencies: Vec::new(),
+            module_search_query: String::new(),
+            manual_dep_input: String::new(),
+            manual_dep_scope: MavenScope::Compile,
+            manual_dep_error: None,
             classpath: Vec::new(),
             create_gitignore: true,
             create_readme: true,
             run_git_init: false,
+            generate_maven_wrapper: false,
             error: None,
             jdk_discovery_handle: None,
             jdk_discovery_in_progress: false,
@@ -98,21 +146,31 @@ impl Default for ProjectWizardState {
             tools_availability: CreationToolsAvailability::default(),
             post_create_worker: None,
             active_post_create_jobs: HashMap::new(),
+            preview_tab: WizardPreviewTab::Tree,
             preview_selected_path: None,
             preview_fingerprint: None,
             cached_plan: Err("O nome do projeto não pode estar vazio.".to_owned()),
+            cached_pom_xml: Err("O nome do projeto não pode estar vazio.".to_owned()),
+            presets: Vec::new(),
+            selected_preset_id: None,
+            preset_editor_mode: PresetEditorMode::None,
+            preset_name_input: String::new(),
+            preset_status: None,
         }
     }
 }
 
 impl ProjectWizardState {
-    pub(in crate::app) fn open_for_java(
+    pub(in crate::app) fn open_for_kind(
         &mut self,
+        kind: ProjectKind,
         default_base_dir: PathBuf,
         preselected_cluster_id: Option<String>,
+        presets: Vec<ProjectPreset>,
         notify: WakeCallback,
     ) {
         self.open = true;
+        self.kind = kind;
         self.mode = ProjectCreationMode::Simple;
         self.project_name.clear();
         self.base_dir_input = default_base_dir.display().to_string();
@@ -126,13 +184,31 @@ impl ProjectWizardState {
         self.create_main_class = true;
         self.description.clear();
         self.base_package.clear();
+        self.use_group = false;
+        self.group_id_input.clear();
+        self.artifact_id_input.clear();
+        self.artifact_id_user_edited = false;
+        self.maven_version_input = DEFAULT_MAVEN_VERSION.to_owned();
+        self.selected_modules.clear();
+        self.manual_dependencies.clear();
+        self.module_search_query.clear();
+        self.manual_dep_input.clear();
+        self.manual_dep_scope = MavenScope::Compile;
+        self.manual_dep_error = None;
         self.classpath.clear();
         self.create_gitignore = true;
         self.create_readme = true;
         self.run_git_init = false;
+        self.generate_maven_wrapper = false;
         self.error = None;
+        self.preview_tab = WizardPreviewTab::Tree;
         self.preview_selected_path = None;
         self.preview_fingerprint = None;
+        self.presets = presets;
+        self.selected_preset_id = None;
+        self.preset_editor_mode = PresetEditorMode::None;
+        self.preset_name_input.clear();
+        self.preset_status = None;
 
         self.jdk_discovery_handle = Some(discover_installed_jdks_async(Some(Arc::clone(&notify))));
         self.jdk_discovery_in_progress = true;
@@ -141,9 +217,23 @@ impl ProjectWizardState {
         self.refresh_preview_if_needed();
     }
 
+    pub(in crate::app) fn set_kind(&mut self, kind: ProjectKind) {
+        if self.kind == kind {
+            return;
+        }
+        self.kind = kind;
+        if kind == ProjectKind::Java {
+            self.preview_tab = WizardPreviewTab::Tree;
+        }
+        self.error = None;
+        self.preview_fingerprint = None;
+        self.refresh_preview_if_needed();
+    }
+
     pub(in crate::app) fn close(&mut self) {
         self.open = false;
         self.error = None;
+        self.preset_editor_mode = PresetEditorMode::None;
     }
 
     pub(in crate::app) fn poll_background(&mut self) -> Vec<PostCreateEvent> {
@@ -195,6 +285,9 @@ impl ProjectWizardState {
         if !self.tools_availability.git.available {
             self.run_git_init = false;
         }
+        if !self.tools_availability.maven.available {
+            self.generate_maven_wrapper = false;
+        }
     }
 
     #[cfg(test)]
@@ -242,6 +335,18 @@ impl ProjectWizardState {
         self.preview_fingerprint = None;
     }
 
+    pub(in crate::app) fn sync_artifact_id_from_name(&mut self) {
+        if self.artifact_id_user_edited {
+            return;
+        }
+        let trimmed = self.project_name.trim();
+        self.artifact_id_input = if trimmed.is_empty() {
+            String::new()
+        } else {
+            slugify_maven_artifact_id(trimmed)
+        };
+    }
+
     pub(in crate::app) fn detected_jdk_for_version(
         &self,
         version: JavaVersionSpec,
@@ -279,6 +384,80 @@ impl ProjectWizardState {
             }
         }
         None
+    }
+
+    pub(in crate::app) fn has_maven_module(&self, id: &str) -> bool {
+        self.selected_modules
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(id))
+    }
+
+    pub(in crate::app) fn toggle_maven_module(&mut self, id: &str) {
+        if let Some(pos) = self
+            .selected_modules
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(id))
+        {
+            self.selected_modules.remove(pos);
+        } else {
+            self.selected_modules.push(id.to_owned());
+        }
+        self.preview_fingerprint = None;
+    }
+
+    pub(in crate::app) fn maven_compatibility_issues(&self) -> Vec<MavenCompatibilityIssue> {
+        if self.kind != ProjectKind::Maven || self.mode == ProjectCreationMode::Simple {
+            return Vec::new();
+        }
+        validate_maven_module_compatibility(&self.selected_modules, self.java_version)
+    }
+
+    pub(in crate::app) fn recommended_java_for_selected_modules(&self) -> Option<JavaVersionSpec> {
+        if self.kind != ProjectKind::Maven || self.mode == ProjectCreationMode::Simple {
+            return None;
+        }
+        recommended_java_for_modules(&self.selected_modules, self.java_version)
+    }
+
+    pub(in crate::app) fn apply_recommended_java_for_modules(&mut self) {
+        if let Some(recommended) = self.recommended_java_for_selected_modules() {
+            self.java_version = recommended;
+            self.java_version_user_selected = true;
+            self.preview_fingerprint = None;
+        }
+    }
+
+    pub(in crate::app) fn add_manual_dependency_from_input(&mut self) -> Result<(), String> {
+        let coord = MavenCoordinate::parse_manual(
+            self.manual_dep_input.trim(),
+            Some(self.manual_dep_scope),
+        )?;
+        let duplicate = self.manual_dependencies.iter().any(|existing| {
+            existing.group_id.eq_ignore_ascii_case(&coord.group_id)
+                && existing
+                    .artifact_id
+                    .eq_ignore_ascii_case(&coord.artifact_id)
+        });
+        if duplicate {
+            let err = format!(
+                "A dependência '{}:{}' já foi adicionada manualmente.",
+                coord.group_id, coord.artifact_id
+            );
+            self.manual_dep_error = Some(err.clone());
+            return Err(err);
+        }
+        self.manual_dependencies.push(coord);
+        self.manual_dep_input.clear();
+        self.manual_dep_error = None;
+        self.preview_fingerprint = None;
+        Ok(())
+    }
+
+    pub(in crate::app) fn remove_manual_dependency(&mut self, index: usize) {
+        if index < self.manual_dependencies.len() {
+            self.manual_dependencies.remove(index);
+            self.preview_fingerprint = None;
+        }
     }
 
     pub(in crate::app) fn add_classpath_jar(&mut self, path: PathBuf) {
@@ -370,67 +549,15 @@ impl ProjectWizardState {
         resolve_project_root(Path::new(base), self.project_name.trim())
     }
 
-    pub(in crate::app) fn to_java_project_config(&self) -> JavaProjectConfig {
-        let name = self.project_name.trim();
-        let jdk_home = self.effective_jdk_home();
-        if self.mode == ProjectCreationMode::Simple {
-            let mut config = JavaProjectConfig::simple(name, self.java_version);
-            config.jdk_home = jdk_home;
-            config.create_main_class = self.create_main_class;
-            return config;
-        }
-
-        let mut config = JavaProjectConfig::advanced(name, self.java_version);
-        config.jdk_home = jdk_home;
-        config.create_main_class = self.create_main_class;
-        let desc = self.description.trim();
-        config.description = (!desc.is_empty()).then(|| desc.to_owned());
-        let pkg = self.base_package.trim();
-        config.base_package = (!pkg.is_empty()).then(|| pkg.to_owned());
-        config.classpath = self
-            .classpath
-            .iter()
-            .map(|entry| ClasspathEntry::new(entry.kind, entry.path.clone()))
-            .collect();
-        config.create_gitignore = self.create_gitignore;
-        config.create_readme = self.create_readme;
-        config
+    pub(in crate::app) fn invalidate_preview(&mut self) {
+        self.preview_fingerprint = None;
     }
 
-    pub(in crate::app) fn refresh_preview_if_needed(&mut self) {
-        self.sync_manual_jdk_validation();
-        let fingerprint = self.compute_preview_fingerprint();
-        if self.preview_fingerprint == Some(fingerprint) {
-            return;
-        }
+    pub(super) fn has_preview_fingerprint(&self, fingerprint: u64) -> bool {
+        self.preview_fingerprint == Some(fingerprint)
+    }
+
+    pub(super) fn set_preview_fingerprint(&mut self, fingerprint: u64) {
         self.preview_fingerprint = Some(fingerprint);
-        let config = self.to_java_project_config();
-        self.cached_plan = plan_project_files(&config);
-        if let Ok(plan) = &self.cached_plan {
-            if let Some(selected) = &self.preview_selected_path
-                && !plan.iter().any(|f| f.relative_display_path() == *selected)
-            {
-                self.preview_selected_path = None;
-            }
-        } else {
-            self.preview_selected_path = None;
-        }
-    }
-
-    fn compute_preview_fingerprint(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.mode.as_str().hash(&mut hasher);
-        self.project_name.trim().hash(&mut hasher);
-        self.java_version.major.hash(&mut hasher);
-        self.effective_jdk_home().hash(&mut hasher);
-        self.create_main_class.hash(&mut hasher);
-        if self.mode == ProjectCreationMode::Advanced {
-            self.description.trim().hash(&mut hasher);
-            self.base_package.trim().hash(&mut hasher);
-            self.classpath.hash(&mut hasher);
-            self.create_gitignore.hash(&mut hasher);
-            self.create_readme.hash(&mut hasher);
-        }
-        hasher.finish()
     }
 }

@@ -1,200 +1,30 @@
+mod actions;
+mod common_step;
+mod config_mapping;
 mod java_step;
+mod maven_step;
+mod modules_picker;
+mod presets_bar;
 mod preview_panel;
 mod state;
 
 use super::BlackHoleApp;
 use super::workspace_ui::helpers::{ide_primary_button, ide_secondary_button};
 use crate::icons::{self, Icon};
-use crate::projects::{
-    PostCreateEvent, PostCreateRequest, PostCreateStepOutcome, ProjectCreationMode,
-    canonicalize_project_root, default_projects_base_dir, scaffold_project,
-};
-use crate::theme::{ACCENT, BORDER, ERROR, MUTED, SECONDARY, SURFACE, TEXT};
-use crate::workspace::{self, Cluster};
+use crate::projects::ProjectKind;
+use crate::theme::{ACCENT, BORDER, CANVAS, ERROR, MUTED, SECONDARY, SURFACE, TEXT};
+use crate::workspace::Cluster;
 use eframe::egui::{self, Align, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
-use java_step::{JavaStepAction, render_java_step};
+use java_step::render_java_step;
+use maven_step::render_maven_step;
+use presets_bar::{presets_bar_height, render_presets_bar};
 use preview_panel::render_preview_panel;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 pub(in crate::app) use state::ProjectWizardState;
+#[cfg(test)]
+pub(in crate::app) use state::{PresetEditorMode, WizardPreviewTab};
 
 impl BlackHoleApp {
-    pub(in crate::app) fn open_java_project_wizard(
-        &mut self,
-        preselected_cluster_id: Option<String>,
-    ) {
-        let base_dir = self
-            .ui
-            .preferences
-            .default_projects_dir
-            .clone()
-            .unwrap_or_else(default_projects_base_dir);
-        let notify = Arc::clone(&self.notify);
-        self.ui
-            .project_wizard
-            .open_for_java(base_dir, preselected_cluster_id, notify);
-    }
-
-    pub(in crate::app) fn close_project_wizard(&mut self) {
-        self.ui.project_wizard.close();
-    }
-
-    pub(in crate::app) fn poll_project_wizard_tasks(&mut self) {
-        let events = self.ui.project_wizard.poll_background();
-        let mut should_refresh = false;
-        let mut notification: Option<(String, bool)> = None;
-
-        for event in events {
-            match event {
-                PostCreateEvent::StepFinished {
-                    step,
-                    outcome,
-                    refresh_explorer,
-                    ..
-                } => {
-                    if refresh_explorer {
-                        should_refresh = true;
-                    }
-                    if let PostCreateStepOutcome::Warning { message, .. } = outcome {
-                        notification =
-                            Some((format!("Aviso em {}: {message}", step.label()), true));
-                    }
-                }
-                PostCreateEvent::Completed(summary) => {
-                    if summary.refresh_explorer {
-                        should_refresh = true;
-                    }
-                    if let Some(PostCreateStepOutcome::Warning { message, .. }) = summary.git_result
-                    {
-                        notification = Some((
-                            format!(
-                                "Projeto '{}' criado, mas git init falhou: {message}",
-                                summary.project_name
-                            ),
-                            true,
-                        ));
-                    } else if let Some(PostCreateStepOutcome::Succeeded { .. }) = summary.git_result
-                    {
-                        notification = Some((
-                            format!("Repositório Git inicializado em '{}'", summary.project_name),
-                            false,
-                        ));
-                    }
-                }
-                PostCreateEvent::Started { .. } | PostCreateEvent::StepStarted { .. } => {}
-            }
-        }
-
-        if should_refresh {
-            self.refresh_projects();
-        }
-        if let Some(note) = notification {
-            self.ui.notification = Some(note);
-        }
-    }
-
-    pub(in crate::app) fn create_project_from_wizard(&mut self) -> Result<PathBuf, String> {
-        self.ui.project_wizard.sync_manual_jdk_validation();
-        let project_root = match self.ui.project_wizard.resolved_project_root() {
-            Ok(root) => root,
-            Err(err) => {
-                self.ui.project_wizard.error = Some(err.clone());
-                return Err(err);
-            }
-        };
-
-        if let Some(warning) = self.ui.project_wizard.jdk_compatibility_warning() {
-            self.ui.project_wizard.error = Some(warning.clone());
-            return Err(warning);
-        }
-
-        let config = self.ui.project_wizard.to_java_project_config();
-        let plan = match scaffold_project(&project_root, &config) {
-            Ok(plan) => plan,
-            Err(err) => {
-                self.ui.project_wizard.error = Some(err.clone());
-                return Err(err);
-            }
-        };
-
-        if self.ui.project_wizard.save_as_default_projects_dir {
-            let trimmed_base = self.ui.project_wizard.base_dir_input.trim();
-            if !trimmed_base.is_empty() {
-                self.ui.preferences.default_projects_dir = Some(PathBuf::from(trimmed_base));
-                self.persist_preferences();
-            }
-        }
-
-        let effective_jdk_home = config.jdk_home.clone();
-        let selected_cluster_id = self.ui.project_wizard.selected_cluster_id.clone();
-        let should_run_git_init = self.ui.project_wizard.mode == ProjectCreationMode::Advanced
-            && self.ui.project_wizard.run_git_init
-            && self.ui.project_wizard.tools_availability.git.available;
-        let project_name = config.project_name.clone();
-
-        self.ensure_active_workspace_for_persistence();
-        let canonical_root = canonicalize_project_root(&project_root);
-
-        if let Some(manifest) = self.workspace.active.as_mut() {
-            let _ = workspace::add_project(manifest, &canonical_root);
-            if effective_jdk_home.is_some() {
-                let _ = workspace::set_project_jdk_home(
-                    manifest,
-                    &canonical_root,
-                    effective_jdk_home.clone(),
-                );
-            }
-        }
-
-        if let Some(cluster_id) = selected_cluster_id.as_deref() {
-            let scope_ids = self
-                .workspace
-                .active
-                .as_ref()
-                .map(|m| m.cluster_ids.clone())
-                .unwrap_or_default();
-            if self
-                .workspace
-                .store
-                .move_project_to_cluster(&canonical_root, Some(cluster_id), &scope_ids)
-                .is_ok()
-            {
-                self.workspace.refresh_clusters();
-                self.explorer
-                    .expanded_clusters
-                    .insert(cluster_id.to_owned());
-            }
-        }
-
-        self.ui.explorer_open = true;
-        self.persist_active_workspace_and_flush();
-        self.sync_active_workspace_projects();
-        self.sync_project_jdk_homes();
-
-        if let Some(main_entry) = plan.iter().find(|entry| {
-            !entry.is_dir() && entry.relative_path.file_name() == Some("Main.java".as_ref())
-        }) {
-            let main_disk_path = canonical_root.join(&main_entry.relative_path);
-            let _ = self.open_path(main_disk_path);
-        }
-
-        if should_run_git_init {
-            let mut request = PostCreateRequest::new(canonical_root.clone(), &project_name);
-            request.run_git_init = true;
-            request.jdk_home = effective_jdk_home;
-            let notify = Arc::clone(&self.notify);
-            self.ui.project_wizard.submit_post_create(request, notify);
-        }
-
-        self.ui.project_wizard.close();
-        self.ui.notification = Some((
-            format!("Projeto Java '{project_name}' criado e montado no workspace"),
-            false,
-        ));
-        Ok(canonical_root)
-    }
-
     pub(in crate::app) fn project_wizard_ui(&mut self, ctx: &egui::Context) {
         if !self.ui.project_wizard.open {
             return;
@@ -216,9 +46,17 @@ impl BlackHoleApp {
         let workspace_libs = self.workspace.libs.clone();
 
         let mut open = self.ui.project_wizard.open;
-        let mut step_actions = Vec::new();
+        let mut java_actions = Vec::new();
+        let mut common_actions = Vec::new();
+        let mut preset_actions = Vec::new();
+        let mut next_kind: Option<ProjectKind> = None;
         let mut submit_requested = false;
         let mut cancel_requested = false;
+
+        let window_title = match self.ui.project_wizard.kind {
+            ProjectKind::Java => "Novo Projeto Java",
+            ProjectKind::Maven => "Novo Projeto Maven",
+        };
 
         let window_frame = egui::Frame::window(&ctx.global_style())
             .fill(SURFACE)
@@ -226,7 +64,7 @@ impl BlackHoleApp {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(egui::Margin::same(12));
 
-        egui::Window::new("Novo Projeto Java")
+        egui::Window::new(window_title)
             .id(egui::Id::unique("project-wizard-modal"))
             .open(&mut open)
             .collapsible(false)
@@ -242,13 +80,18 @@ impl BlackHoleApp {
                 let (root_rect, _) = ui.allocate_exact_size(avail, Sense::hover());
 
                 let header_h = 28.0;
+                let presets_h = presets_bar_height(&self.ui.project_wizard);
                 let footer_h = 40.0;
                 let error_msg = self.ui.project_wizard.error.clone();
                 let error_h = if error_msg.is_some() { 38.0 } else { 0.0 };
 
                 let header_rect =
                     Rect::from_min_size(root_rect.min, Vec2::new(root_rect.width(), header_h));
-                let mut body_top = header_rect.bottom() + 6.0;
+                let presets_rect = Rect::from_min_size(
+                    Pos2::new(root_rect.left(), header_rect.bottom() + 6.0),
+                    Vec2::new(root_rect.width(), presets_h),
+                );
+                let mut body_top = presets_rect.bottom() + 6.0;
 
                 if let Some(error) = &error_msg {
                     let err_rect = Rect::from_min_size(
@@ -283,25 +126,50 @@ impl BlackHoleApp {
                     Vec2::new(root_rect.width(), body_h),
                 );
 
-                // Cabeçalho do Wizard
+                // Cabeçalho do Wizard com alternador rápido Java / Maven
                 ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
                     ui.horizontal_centered(|ui| {
                         icons::draw_inline(ui, Icon::Project, 18.0, ACCENT);
-                        ui.label(
-                            RichText::new("Assistente de Novo Projeto · Java")
-                                .size(14.5)
-                                .strong()
-                                .color(TEXT),
-                        );
+                        let heading = match self.ui.project_wizard.kind {
+                            ProjectKind::Java => "Assistente de Novo Projeto · Java",
+                            ProjectKind::Maven => "Assistente de Novo Projeto · Maven",
+                        };
+                        ui.label(RichText::new(heading).size(14.5).strong().color(TEXT));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
                                 RichText::new("Simples / Avançado")
                                     .size(11.5)
                                     .color(SECONDARY),
                             );
+                            ui.add_space(6.0);
+                            for (kind, label_txt) in
+                                [(ProjectKind::Maven, "Maven"), (ProjectKind::Java, "Java")]
+                            {
+                                let active = self.ui.project_wizard.kind == kind;
+                                let btn = egui::Button::new(
+                                    RichText::new(label_txt)
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if active { CANVAS } else { TEXT }),
+                                )
+                                .fill(if active { ACCENT } else { SURFACE })
+                                .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
+                                .corner_radius(4)
+                                .min_size(Vec2::new(56.0, 22.0));
+                                if ui
+                                    .add(btn)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    next_kind = Some(kind);
+                                }
+                            }
                         });
                     });
                 });
+
+                // Barra de Presets Globais
+                preset_actions = render_presets_bar(ui, &mut self.ui.project_wizard, presets_rect);
 
                 // Corpo dividido em duas colunas exatas
                 let col_gap = 12.0;
@@ -317,18 +185,28 @@ impl BlackHoleApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
                     ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
                     egui::ScrollArea::vertical()
-                        .id_salt("project-wizard-java-form")
+                        .id_salt(("project-wizard-form", self.ui.project_wizard.kind))
                         .max_width(left_w)
                         .max_height(body_h)
                         .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            step_actions = render_java_step(
-                                ui,
-                                &mut self.ui.project_wizard,
-                                &clusters,
-                                &workspace_libs,
-                                left_w,
-                            );
+                        .show(ui, |ui| match self.ui.project_wizard.kind {
+                            ProjectKind::Java => {
+                                java_actions = render_java_step(
+                                    ui,
+                                    &mut self.ui.project_wizard,
+                                    &clusters,
+                                    &workspace_libs,
+                                    left_w,
+                                );
+                            }
+                            ProjectKind::Maven => {
+                                common_actions = render_maven_step(
+                                    ui,
+                                    &mut self.ui.project_wizard,
+                                    &clusters,
+                                    left_w,
+                                );
+                            }
                         });
                 });
 
@@ -388,75 +266,22 @@ impl BlackHoleApp {
             return;
         }
 
-        for action in step_actions {
+        if let Some(kind) = next_kind {
+            self.ui.project_wizard.set_kind(kind);
+        }
+
+        for action in preset_actions {
+            self.handle_preset_action(action);
+        }
+        for action in java_actions {
             self.handle_java_step_action(action);
+        }
+        for action in common_actions {
+            self.handle_common_step_action(action);
         }
 
         if submit_requested {
             let _ = self.create_project_from_wizard();
-        }
-    }
-
-    fn handle_java_step_action(&mut self, action: JavaStepAction) {
-        match action {
-            JavaStepAction::BrowseBaseDir => {
-                let mut dialog =
-                    rfd::FileDialog::new().set_title("Selecionar pasta-base do projeto");
-                let cur = self.ui.project_wizard.base_dir_input.trim();
-                if !cur.is_empty() {
-                    let cur_path = PathBuf::from(cur);
-                    if cur_path.is_dir() {
-                        dialog = dialog.set_directory(&cur_path);
-                    }
-                }
-                if let Some(folder) = dialog.pick_folder() {
-                    self.ui.project_wizard.base_dir_input = folder.display().to_string();
-                    self.ui.project_wizard.error = None;
-                }
-            }
-            JavaStepAction::BrowseManualJdk => {
-                if let Some(folder) = rfd::FileDialog::new()
-                    .set_title("Selecionar pasta raiz do JDK (contendo bin/javac)")
-                    .pick_folder()
-                {
-                    self.ui.project_wizard.manual_jdk_input = folder.display().to_string();
-                    self.ui.project_wizard.sync_manual_jdk_validation();
-                    self.ui.project_wizard.error = None;
-                }
-            }
-            JavaStepAction::ResetManualJdk => {
-                self.ui.project_wizard.manual_jdk_input.clear();
-                self.ui.project_wizard.sync_manual_jdk_validation();
-                self.ui.project_wizard.error = None;
-            }
-            JavaStepAction::AddClasspathJars => {
-                if let Some(files) = rfd::FileDialog::new()
-                    .set_title("Selecionar bibliotecas .jar")
-                    .add_filter("Bibliotecas Java (JAR)", &["jar"])
-                    .pick_files()
-                {
-                    for file in files {
-                        self.ui.project_wizard.add_classpath_jar(file);
-                    }
-                }
-            }
-            JavaStepAction::AddClasspathDir => {
-                if let Some(folder) = rfd::FileDialog::new()
-                    .set_title("Selecionar pasta de classes ou JARs")
-                    .pick_folder()
-                {
-                    self.ui.project_wizard.add_classpath_dir(folder);
-                }
-            }
-            JavaStepAction::ToggleWorkspaceLib(path) => {
-                self.ui.project_wizard.toggle_workspace_lib(path);
-            }
-            JavaStepAction::RemoveClasspath(idx) => {
-                self.ui.project_wizard.remove_classpath_index(idx);
-            }
-            JavaStepAction::SetClasspathKind(idx, kind) => {
-                self.ui.project_wizard.set_classpath_kind(idx, kind);
-            }
         }
     }
 }
