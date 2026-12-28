@@ -13,6 +13,13 @@ impl BlackHoleApp {
     /// Sincroniza os projetos do workspace ativo reaproveitando árvores já carregadas em memória
     /// e agendando em background a leitura apenas de projetos novos ou ainda não carregados.
     pub(in crate::app) fn sync_active_workspace_projects(&mut self) {
+        self.sync_active_workspace_projects_and_expand(None);
+    }
+
+    pub(in crate::app) fn sync_active_workspace_projects_and_expand(
+        &mut self,
+        expand_after_scan: Option<PathBuf>,
+    ) {
         let Some(manifest) = self.workspace.active.clone() else {
             return;
         };
@@ -47,13 +54,16 @@ impl BlackHoleApp {
 
         if projects_to_scan.is_empty() {
             self.cancel_pending_tree_scan();
+            if let Some(path) = expand_after_scan {
+                self.reveal_path_in_explorer(&path);
+            }
         } else {
             self.schedule_tree_scan(
                 TreeScanJobKind::SyncNewProjects {
                     workspace_id: manifest.id,
                     projects_to_scan,
                 },
-                None,
+                expand_after_scan,
             );
         }
     }
@@ -244,6 +254,10 @@ impl BlackHoleApp {
         if projects_to_mount.is_empty() {
             self.cancel_pending_tree_scan();
         } else {
+            let expand_after_scan = self
+                .editor
+                .active_index()
+                .and_then(|idx| self.editor.documents[idx].path.clone());
             self.schedule_tree_scan(
                 TreeScanJobKind::MountWorkspace {
                     workspace_id,
@@ -253,7 +267,7 @@ impl BlackHoleApp {
                     show_refresh_notification: false,
                     show_missing_notification: true,
                 },
-                None,
+                expand_after_scan,
             );
         }
     }

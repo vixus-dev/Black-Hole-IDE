@@ -1,6 +1,6 @@
 use super::BlackHoleApp;
 use super::code_editor::render::{VirtualEditorRenderParams, render_virtualized_editor};
-use super::explorer::tree::{expand_ancestors_for_file, file_icon_for_name};
+use super::explorer::tree::file_icon_for_name;
 use super::markdown::{MarkdownViewMode, markdown_toolbar_ui, render_markdown_preview};
 use super::samples::sample_text;
 #[cfg(test)]
@@ -84,11 +84,7 @@ impl BlackHoleApp {
             .or_else(|| already_open.then_some(path));
         self.editor.activate(id);
         if let Some(target_path) = expand_target {
-            expand_ancestors_for_file(
-                &self.explorer.projects,
-                &target_path,
-                &mut self.explorer.expanded_nodes,
-            );
+            self.reveal_path_in_explorer(&target_path);
         }
         self.persist_active_workspace();
         true
@@ -183,14 +179,14 @@ impl BlackHoleApp {
         {
             self.ui.pending_close = Some(PendingClose::Tab(id));
         } else {
-            self.editor.close_tab(id);
+            self.close_tab_and_reveal(id);
             self.persist_active_workspace();
         }
     }
 
     pub(super) fn discard_tab(&mut self, id: u64) {
         // A sample is recreated from its source when explicitly reopened.
-        self.editor.close_tab(id);
+        self.close_tab_and_reveal(id);
         self.persist_active_workspace();
     }
 
@@ -201,7 +197,7 @@ impl BlackHoleApp {
 
     pub(super) fn request_tab_close_in_pane(&mut self, pane_id: u64, doc_id: u64) {
         if self.editor.layout.doc_open_in_other_pane(doc_id, pane_id) {
-            self.editor.close_tab_in_pane(pane_id, doc_id);
+            self.close_tab_in_pane_and_reveal(pane_id, doc_id);
             self.persist_active_workspace();
         } else {
             self.request_tab_close(doc_id);
@@ -214,12 +210,7 @@ impl BlackHoleApp {
             self.request_tab_close_in_pane(pane_id, self.editor.active);
         } else if self.editor.layout.editor_pane_count() > 1 {
             let pane_id = self.editor.layout.focused_editor;
-            if self.editor.layout.close_editor_pane(pane_id) {
-                self.editor.metrics_cache.evict_pane(pane_id);
-                self.editor.code_editor.evict_pane(pane_id);
-                self.editor.sync_from_layout();
-                self.persist_active_workspace();
-            }
+            self.close_empty_editor_pane_and_persist(pane_id);
         }
     }
 
@@ -288,7 +279,7 @@ impl BlackHoleApp {
         {
             for pr in &pane_rects {
                 if pr.is_editor && pr.rect.contains(pos) {
-                    self.editor.focus_pane(pr.pane_id);
+                    self.focus_editor_pane(pr.pane_id);
                     break;
                 }
             }
@@ -550,6 +541,9 @@ impl BlackHoleApp {
             .input(|i| i.pointer.any_released() || !i.pointer.primary_down());
         if released {
             if let Some((target_pane_id, zone, _, _)) = drop_target {
+                let prev_pane = self.editor.layout.focused_editor;
+                let prev_active = self.editor.active;
+                let mut force_reveal = false;
                 let mutated = match payload {
                     SplitDragPayload::Pane { pane_id, .. } => {
                         self.editor.layout.move_pane(pane_id, target_pane_id, zone)
@@ -587,6 +581,7 @@ impl BlackHoleApp {
                         if let Some(doc_id) = doc_id {
                             if zone == DropZone::Center {
                                 self.editor.activate_in_pane(target_pane_id, doc_id);
+                                force_reveal = true;
                                 true
                             } else if self
                                 .editor
@@ -594,6 +589,7 @@ impl BlackHoleApp {
                                 .split_pane_with_doc(target_pane_id, zone, doc_id)
                                 .is_some()
                             {
+                                force_reveal = true;
                                 true
                             } else {
                                 if self.editor.layout.editor_pane_count() >= MAX_EDITOR_PANES {
@@ -613,8 +609,7 @@ impl BlackHoleApp {
                     }
                 };
                 if mutated {
-                    self.editor.sync_from_layout();
-                    self.persist_active_workspace();
+                    self.finalize_editor_navigation(prev_pane, prev_active, force_reveal);
                 }
             }
             self.editor.layout.clear_drag();
@@ -888,7 +883,7 @@ impl BlackHoleApp {
             self.editor.layout.drag = Some(drag);
         }
         if let Some(id) = choose {
-            self.editor.activate_in_pane(pane_id, id);
+            self.activate_doc_in_pane(pane_id, id);
             self.persist_active_workspace();
         }
         if let Some(id) = close {
@@ -1020,13 +1015,12 @@ impl BlackHoleApp {
                     });
                 });
                 if let Some(doc_id) = pick_doc {
-                    self.editor.activate_in_pane(pane_id, doc_id);
+                    self.activate_doc_in_pane(pane_id, doc_id);
                     self.persist_active_workspace();
-                } else if close_empty_pane && self.editor.layout.close_editor_pane(pane_id) {
-                    self.editor.metrics_cache.evict_pane(pane_id);
-                    self.editor.code_editor.evict_pane(pane_id);
-                    self.editor.sync_from_layout();
-                    self.persist_active_workspace();
+                } else if close_empty_pane {
+                    self.close_empty_editor_pane_and_persist(pane_id);
+                } else if close_empty_pane {
+                    self.close_empty_editor_pane_and_persist(pane_id);
                 }
             }
             return;

@@ -27,6 +27,21 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.11",
+        date: "2026-12-27",
+        title: "Auto-expansão no Explorador para projetos recém-criados e arquivo ativo",
+        summary: "Projetos Java e Maven recém-criados pelo Wizard (com ou sem Main.java/pom.xml), arquivos abertos ou restaurados no workspace, troca de abas, foco entre split panes e saltos agora expandem automaticamente o projeto e o cluster pai no Explorador de forma estritamente orientada a evento.",
+        banner_teaser: "Auto-expansão orientada a evento no Explorador (Wizard, abas, splits e restauração)",
+        sections: &[ChangelogSection {
+            title: "Explorador e Navegação (#40)",
+            items: &[
+                "Novo módulo src/app/explorer/reveal.rs com reveal_path_in_explorer e wrappers orientados a evento para abrir/revelar ancestrais, raiz do projeto (inclusive Java Avançado sem Main.java) e cluster pai ativo.",
+                "Sincronização pós-Wizard (src/app/project_wizard/actions.rs) e restauração de workspace (src/app/workspace_ui/activation.rs) propagam expand_after_scan para WorkspaceTreeWorker, revelando o projeto assim que o scan assíncrono termina.",
+                "Troca de abas, foco entre split panes, drag-and-drop, fechamento de aba/divisão, Problemas e Command Palette revelam o projeto ativo apenas quando há mudança real de painel/documento, preservando o recolhimento manual entre quadros.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.10",
         date: "2026-12-27",
         title: "Widget virtualizado do editor de código integrado na IDE",

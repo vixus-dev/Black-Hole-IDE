@@ -1,5 +1,4 @@
 use super::super::BlackHoleApp;
-use super::super::explorer::tree::expand_ancestors_for_file;
 use super::super::state::MissingProjectEntry;
 use crate::documents::{normalized_path_key, same_file_path};
 use crate::workspace::{self, MountedProject, TreeScanJobKind, TreeScanResponse};
@@ -270,11 +269,7 @@ impl BlackHoleApp {
         }
 
         if let Some(path) = expand_after_scan {
-            expand_ancestors_for_file(
-                &self.explorer.projects,
-                &path,
-                &mut self.explorer.expanded_nodes,
-            );
+            self.reveal_path_in_explorer(&path);
         }
     }
 }
