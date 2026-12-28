@@ -65,6 +65,50 @@ Os **21 arquivos legados** que já possuíam `> 800` linhas na `v0.6.17` ficam c
 | `src/app/console/terminal_ui.rs` | 878 |
 | `src/app/explorer/tree.rs` | 802 |
 
+### Baseline vigente na `develop` (`v0.7.11` @ `e480f8f`)
+
+Auditoria via `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-modularity.ps1 -Mode WorkingTree`: **`exit 0`** (`Total=170 | OK=148 | WARN=6 | EXEMPT=1 | LEGACY_FROZEN=15 | VIOLATION=0`).
+
+- **6 arquivos removidos de `legacy_frozen` após `issue-core-012` / [#22](https://github.com/vixus-dev/Black-Hole-IDE/issues/22) (`v0.6.19`, PR #25):**
+  - `src/app/tests.rs` (`5937`) → `src/app/tests/` (`21` submódulos atualmente)
+  - `src/workspace.rs` (`4946`) → `src/workspace/` (inclui `tests/` com `2` submódulos)
+  - `src/app/workspace_ui.rs` (`4790`) → `src/app/workspace_ui/`
+  - `src/app/palette.rs` (`3335`) → `src/app/palette/`
+  - `src/app/settings_ui.rs` (`2036`) → `src/app/settings_ui/`
+  - `src/runtime/tests.rs` (`1939`) → `src/runtime/tests/` (`8` submódulos atualmente)
+- **Exceção nominal (`EXEMPT`):** [src/changelog.rs](../../../src/changelog.rs) em **`526` linhas** (teto `1.500`, margem `-974`), mantido puramente declarativo.
+
+#### 15 arquivos restantes em `legacy_frozen` ([scripts/modularity-baseline.json](../../../scripts/modularity-baseline.json))
+
+| Arquivo | Linhas atuais / baseline (`v0.7.11`) |
+| --- | ---: |
+| `src/runtime/snapshot_cache.rs` | 1713 |
+| `src/documents.rs` | 1550 |
+| `src/app/split.rs` | 1455 |
+| `src/app/editor.rs` | 1342 |
+| `src/app/markdown.rs` | 1269 |
+| `src/app/media.rs` | 1183 |
+| `src/app/overlays_ui.rs` | 1088 |
+| `src/app/explorer/context_menu.rs` | 1052 |
+| `src/app/explorer/panel_ui.rs` | 994 |
+| `src/app/state.rs` | 977 |
+| `src/app/explorer/actions.rs` | 974 |
+| `src/runtime/build.rs` | 921 |
+| `src/runtime/coordinator.rs` | 887 |
+| `src/app/console/terminal_ui.rs` | 878 |
+| `src/app/explorer/tree.rs` | 802 |
+
+#### 6 arquivos atuais em `WARN` (`601–800` linhas)
+
+| Arquivo | Linhas atuais | Limite |
+| --- | ---: | ---: |
+| `src/app/tests/project_wizard.rs` | 788 | 800 |
+| `src/explorer_ops.rs` | 752 | 800 |
+| `src/icons.rs` | 714 | 800 |
+| `src/runtime/java_source.rs` | 667 | 800 |
+| `src/app/tests/maven_wizard_presets.rs` | 657 | 800 |
+| `src/projects/maven_template.rs` | 618 | 800 |
+
 ## 4. Diretrizes de economia de tokens e formatação para agentes WWAI
 
 - **Leitura direcionada:** evitar carregar monolitos inteiros na janela de contexto; localizar o símbolo desejado com busca direcionada e ler apenas as faixas `StartLine`/`EndLine` pertinentes (ou o submódulo específico após fatiamento).
