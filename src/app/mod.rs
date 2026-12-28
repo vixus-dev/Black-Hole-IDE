@@ -1,4 +1,5 @@
 mod chrome_ui;
+mod code_editor;
 mod console;
 mod editor;
 mod execution;
@@ -87,7 +88,7 @@ impl BlackHoleApp {
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let mut app = Self {
-            editor: EditorState::new_with_samples(),
+            editor: EditorState::new_with_samples(Arc::clone(&notify)),
             explorer: ExplorerState::new(Arc::clone(&notify)),
             exec: ExecutionState::new(runtime),
             ui: UiState::default(),
@@ -117,7 +118,7 @@ impl BlackHoleApp {
         self.ui.error = Some(sanitized);
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
+    pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let shortcuts = self.ui.preferences.shortcuts.clone();
         if shortcuts.get(ShortcutAction::Run).consume(ctx) {
             self.trigger_run();
@@ -239,6 +240,7 @@ impl eframe::App for BlackHoleApp {
         self.editor
             .media
             .poll_and_sync(&ctx, &mut self.editor.documents);
+        self.editor.highlight_cache.poll();
         if self.exec.run_on_start {
             self.exec.run_on_start = false;
             self.exec.has_auto_run = true;

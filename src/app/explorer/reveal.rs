@@ -98,6 +98,7 @@ impl BlackHoleApp {
         let prev_active = self.editor.active;
         if self.editor.layout.close_editor_pane(pane_id) {
             self.editor.metrics_cache.evict_pane(pane_id);
+            self.editor.code_editor.evict_pane(pane_id);
             self.editor.sync_from_layout();
             if self.editor.layout.focused_editor != prev_pane || self.editor.active != prev_active {
                 self.reveal_active_document_in_explorer();

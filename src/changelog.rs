@@ -27,7 +27,7 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
-        version: "0.7.8",
+        version: "0.7.11",
         date: "2026-12-27",
         title: "Auto-expansão no Explorador para projetos recém-criados e arquivo ativo",
         summary: "Projetos Java e Maven recém-criados pelo Wizard (com ou sem Main.java/pom.xml), arquivos abertos ou restaurados no workspace, troca de abas, foco entre split panes e saltos agora expandem automaticamente o projeto e o cluster pai no Explorador de forma estritamente orientada a evento.",
@@ -38,6 +38,51 @@ pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
                 "Novo módulo src/app/explorer/reveal.rs com reveal_path_in_explorer e wrappers orientados a evento para abrir/revelar ancestrais, raiz do projeto (inclusive Java Avançado sem Main.java) e cluster pai ativo.",
                 "Sincronização pós-Wizard (src/app/project_wizard/actions.rs) e restauração de workspace (src/app/workspace_ui/activation.rs) propagam expand_after_scan para WorkspaceTreeWorker, revelando o projeto assim que o scan assíncrono termina.",
                 "Troca de abas, foco entre split panes, drag-and-drop, fechamento de aba/divisão, Problemas e Command Palette revelam o projeto ativo apenas quando há mudança real de painel/documento, preservando o recolhimento manual entre quadros.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.10",
+        date: "2026-12-27",
+        title: "Widget virtualizado do editor de código integrado na IDE",
+        summary: "Substituição do egui::TextEdit::multiline pelo novo editor virtualizado O(linhas visíveis) em src/app/code_editor/{render,input,metrics}.rs (3/3 do epico-003), com gutter fixo, paridade de teclado/IME PT-BR/clipboard/mouse com auto-scroll, preservação de cursor e scroll por aba, edição sincronizada multi-split, Markdown Split em tempo real e redução líquida dos monolitos legados editor.rs, state.rs e split.rs.",
+        banner_teaser: "Editor virtualizado O(linhas visíveis), IME PT-BR, preservação por aba e multi-split (#39)",
+        sections: &[ChangelogSection {
+            title: "Widget Virtualizado e Integração na IDE (#39)",
+            items: &[
+                "Implementada renderização virtualizada O(linhas visíveis) em src/app/code_editor/render.rs via ScrollArea::both::show_viewport, com gutter sticky, destaque da linha ativa, seleção e cursor piscante com largura horizontal estável.",
+                "Adicionado processador de entrada completo em src/app/code_editor/input.rs com navegação, Tab/Shift+Tab, IME/dead keys (Preedit + Commit PT-BR), clipboard (Copy/Cut/Paste), Undo/Redo, duplo/triplo clique, Shift+clique e arraste com auto-scroll sem bloquear atalhos globais.",
+                "Integrado CodeEditorEngine ao ciclo da IDE (src/app/{editor,state,split,mod,workspace_ui/activation}.rs), preservando cursor/scroll ao alternar abas, jump_to centralizado, Markdown Split em tempo real e reduzindo src/app/editor.rs (-212 linhas) e src/app/state.rs (-161 linhas) no baseline.",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.9",
+        date: "2026-12-27",
+        title: "Syntax highlighting incremental com checkpoints em background e cache persistente por aba",
+        summary: "Nova camada de syntax highlighting do editor virtualizado (2/3 do epico-003) em src/app/code_editor/{highlight,highlight_worker}.rs fora do egui::FrameCache, com cache persistente por aba (LayoutJob e Arc<egui::Galley> por linha), worker em background com checkpoints a cada 64 linhas e cancelamento cooperativo, fallback de 0 ms para saltos distantes e invalidação cirúrgica por linha editada.",
+        banner_teaser: "Syntax highlighting incremental, checkpoints multilinha e cache persistente por aba (#38)",
+        sections: &[ChangelogSection {
+            title: "Syntax Highlighting Incremental (#38)",
+            items: &[
+                "Implementado CodeEditorHighlightCache em src/app/code_editor/highlight.rs keyed por doc_id com política LRU, rastreando (revision, lang, font_size_bits, pixels_per_point_bits) e reutilizando Arc<egui::Galley> em troca de abas com zero re-tokenização.",
+                "Adicionado HighlightWorker em src/app/code_editor/highlight_worker.rs com checkpoints ParseState + HighlightState a cada 64 linhas, cancelamento cooperativo por (doc_id, generation), wakeup via notify e fallback viewport-first de 0 ms.",
+                "Integrada invalidação cirúrgica a partir da linha editada e ciclo de vida ao fechar abas, alterar escala ou trocar workspace (src/app/{state,mod,workspace_ui/activation}.rs).",
+            ],
+        }],
+    },
+    ChangelogRelease {
+        version: "0.7.8",
+        date: "2026-12-27",
+        title: "Motor puro de texto, índice de linhas, cursor/seleção e Undo/Redo para o editor virtualizado",
+        summary: "Nova base do editor virtualizado (1/3 do epico-003) em src/app/code_editor/{mod,buffer,cursor,history}.rs desacoplada de egui, com revision incremental em Document, índice de linhas em O(1) UTF-8 seguro, estado por (pane_id, doc_id), pilha Undo/Redo com coalescência temporal e sincronização segura multi-split.",
+        banner_teaser: "Motor de texto, índice de linhas e Undo/Redo multi-split do editor virtualizado (#37)",
+        sections: &[ChangelogSection {
+            title: "Motor do Editor Virtualizado (#37)",
+            items: &[
+                "Adicionado contador monotônico revision: u64 e replace_text_range() em Document (src/documents.rs) com redução líquida do arquivo no baseline.",
+                "Implementado LineIndex incremental em src/app/code_editor/buffer.rs com conversões bidirecionais (line, col) <-> byte_offset / char_idx seguras em fronteiras UTF-8, CRLF/LF, acentos PT-BR e emojis 4-bytes.",
+                "Adicionados PaneEditorViewState por (pane_id, doc_id), navegação completa, DocumentHistory com coalescência temporal determinística e sincronização multi-split em src/app/code_editor/{cursor,history,mod}.rs.",
             ],
         }],
     },

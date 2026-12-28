@@ -1,5 +1,25 @@
 # Conhecimento do projeto
 
+## Syntax highlighting incremental com checkpoints e cache persistente por aba (`issue-interface-011` / GitHub #38) — 2026-12-27
+
+- **Entrega na branch `feat/issue-38-incremental-syntax-highlighting` (`v0.7.9`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-011-01` (2/3 do `epico-003`), derivada da branch da `#37` (`feat/issue-37-code-editor-engine`).
+- **Mudanças principais:**
+  - `Cargo.toml` / `Cargo.lock`: exposta a dependência `syntect = "5.3.0"` (`default-fancy`, já travada no `Cargo.lock`) para uso direto de `ParseState` e `HighlightState` sem alterar versões de crates.
+  - `src/app/code_editor/highlight_worker.rs`: `SyntaxAssets` compartilhado (`OnceLock<Arc<SyntaxAssets>>`), `CHECKPOINT_INTERVAL = 64`, mapeamento de comentário Base16 Mocha para `MUTED`, e `HighlightWorker` em thread dedicada (`bh-highlight-worker`) com cancelamento cooperativo por `(doc_id, generation)` e wakeup via `notify`.
+  - `src/app/code_editor/highlight.rs`: `CodeEditorHighlightCache` persistente fora do `egui::FrameCache` keyed por `doc_id` com LRU (`DEFAULT_MAX_CACHED_DOCS = 32`), fallback viewport-first de 0 ms com convergência automática pós-worker, invalidação cirúrgica `invalidate_from_line` (`< edited_line` preservado) e cache de `LayoutJob` + `Arc<egui::Galley>` por linha.
+  - `src/app/{state,mod,workspace_ui/activation}.rs`: ciclo de vida integrado ao fechar abas (`evict_doc_caches`, mantendo `src/app/state.rs` em 1.138 linhas sem crescimento líquido), polling por frame e troca de workspace (`clear()`).
+  - `src/app/tests/code_editor_highlight.rs`: suíte cobrindo troca de abas sem re-tokenização/Galley, salto imediato a linha 1.500 em arquivo de 3.200 linhas com convergência `/* ... */`/`"""..."""`, invalidação cirúrgica na linha 1.200, ciclo de vida (escala, fechar aba, workspace, LRU) e cancelamento em edições rápidas.
+- **Validação:** `RUSTFLAGS='-D warnings' cargo check --all-targets --locked`, `cargo test --locked` (`191 passed` no sandbox + `reparse_point_junction_is_rejected_for_projects_and_libs` verificado fora do sandbox, `1 ignored` pré-existente), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate único pré-MR Jacquin `APROVADO` (`f4826d1`).
+
+## Motor de texto, índice de linhas, cursor/seleção e Undo/Redo (`issue-interface-010` / GitHub #37) — 2026-12-27
+
+- **Entrega na branch `feat/issue-37-code-editor-engine` (`v0.7.8`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-010-01` (1/3 do `epico-003`).
+- **Mudanças principais:**
+  - `src/documents.rs`: campo monotônico `revision: u64` em `Document` (iniciado em `1`) e helpers `bump_revision` / `replace_text_range`, com redução do arquivo legado no baseline (`1557 -> 1550` linhas em `scripts/modularity-baseline.json`).
+  - `src/app/code_editor/{mod,buffer,cursor,history}.rs`: motor puro sem dependência de `egui`/`eframe` com `LineIndex` incremental e `max_line_chars`, conversões bidirecionais `(line, col) <-> byte_offset / char_idx` UTF-8 seguras (CRLF/LF, acentos PT-BR, emojis 4-bytes), `PaneEditorViewState` por `(pane_id, doc_id)` (`preferred_col`, `ScrollState`, navegação completa, seleção `Shift+...`, palavra/linha), `DocumentHistory` com coalescência temporal determinística e sincronização segura multi-split (`sync_sibling_panes` / `adjust_selection_for_edit`).
+  - `src/app/tests/code_editor_engine.rs`: suíte unitária cobrindo `CA-IS-01` a `CA-IS-04` (incluindo arquivos de 10.500 linhas e sincronização multi-split em fronteiras UTF-8).
+- **Validação:** `RUSTFLAGS='-D warnings' cargo check --all-targets`, `cargo test --locked` (`186 passed` no sandbox + teste de junction Windows verificado fora do sandbox, `1 ignored` pré-existente), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações) e gate pré-MR Jacquin `APROVADO` (`7cef10b`).
+
 ## Planejamento do Editor Virtualizado (`epico-003`) e Fixes de Explorador/Wizard (`#37`–`#41`) — 2026-12-27
 
 - **Diagnóstico de performance do editor:** leitura de disco (`Document::open`) e retenção de abas em RAM já são instantâneas; os travamentos reais em arquivos > 500 linhas e principalmente na troca de abas vêm de: (1) evicção de 1 frame do `egui::FrameCache` usado por `egui_extras::syntax_highlighting::highlight` (forçando re-tokenização completa do `syntect` a cada troca de aba), (2) `fonts.layout_job(job)` reconstruindo o `Galley` do arquivo inteiro a cada frame em `TextEdit::multiline`, e (3) `TextFingerprint::of` fazendo duplo hash completo por frame.
@@ -8,7 +28,7 @@
 
 ## Auto-expansão orientada a evento no Explorador (`issue-interface-013` / GitHub #40) — 2026-12-27
 
-- **Entrega na branch `fix/issue-40-explorer-auto-expand` (`v0.7.8`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-013-01`.
+- **Entrega na branch `fix/issue-40-explorer-auto-expand` (`v0.7.11`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-013-01`.
 - **Mudanças principais:**
   - `src/app/explorer/{mod.rs, reveal.rs}`: helpers `reveal_path_in_explorer`, `reveal_active_document_in_explorer` e wrappers de navegação (`activate_doc_and_reveal`, `activate_doc_in_pane`, `focus_editor_pane`, `jump_to_doc`, `close_tab_and_reveal`, `close_tab_in_pane_and_reveal`, `close_empty_editor_pane_and_persist`, `finalize_editor_navigation`), expandindo ancestrais, nó raiz do projeto (incluindo Java Avançado com `create_main_class = false`) e cluster pai ativo em `expanded_clusters`.
   - `src/app/project_wizard/actions.rs`, `src/app/workspace_ui/{activation,tree_scan}.rs`: propagação de `expand_after_scan` na sincronização pós-Wizard (`sync_active_workspace_projects_and_expand`) e na restauração de workspace (`activate_workspace_manifest`), revelando após o retorno assíncrono do `WorkspaceTreeWorker`.
