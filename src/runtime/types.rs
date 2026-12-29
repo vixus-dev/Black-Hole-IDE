@@ -14,6 +14,7 @@ pub struct JdkInfo {
     pub home: PathBuf,
     pub version: String,
     pub major_version: u16,
+    pub vendor: Option<String>,
     pub java_bin: PathBuf,
     pub javac_bin: PathBuf,
 }
@@ -22,6 +23,28 @@ impl JdkInfo {
     #[allow(dead_code)]
     pub fn version_spec(&self) -> Option<crate::projects::JavaVersionSpec> {
         crate::projects::JavaVersionSpec::from_major(self.major_version)
+    }
+
+    pub fn vendor_label(&self) -> &str {
+        self.vendor
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("OpenJDK")
+    }
+
+    pub fn display_major_code(&self) -> String {
+        self.version_spec()
+            .map(|spec| spec.display_code().to_owned())
+            .unwrap_or_else(|| self.major_version.to_string())
+    }
+
+    pub fn combo_label(&self) -> String {
+        format!("{} · Java {}", self.vendor_label(), self.display_major_code())
+    }
+
+    pub fn runtime_short_label(&self) -> String {
+        format!("{} {}", self.vendor_label(), self.display_major_code())
     }
 }
 

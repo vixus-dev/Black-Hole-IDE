@@ -19,7 +19,7 @@ use std::path::PathBuf;
 pub const DEFAULT_MAVEN_GROUP_ID: &str = "com.example";
 
 /// Versão padrão inicial de projetos Maven recém-criados.
-pub const DEFAULT_MAVEN_VERSION: &str = "1.0-SNAPSHOT";
+pub const DEFAULT_MAVEN_VERSION: &str = "0.0.1-SNAPSHOT";
 
 /// Configuração completa para geração de projetos Maven (Simples ou Avançado).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +59,7 @@ impl MavenProjectConfig {
         }
     }
 
-    /// Cria configuração padrão de projeto **Maven Avançado** (`.gitignore`, `README.md`, `1.0-SNAPSHOT`).
+    /// Cria configuração padrão de projeto **Maven Avançado** (`.gitignore`, `README.md`, `0.0.1-SNAPSHOT`).
     pub fn advanced(project_name: impl Into<String>, java_version: JavaVersionSpec) -> Self {
         Self {
             project_name: project_name.into(),

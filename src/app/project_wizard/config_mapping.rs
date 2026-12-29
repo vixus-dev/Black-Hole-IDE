@@ -92,6 +92,9 @@ impl ProjectWizardState {
             self.step = WizardStep::Start;
         }
         self.java_version = preset.java_version;
+        self.selected_detected_jdk_home = self
+            .detected_jdk_for_version(preset.java_version)
+            .map(|jdk| jdk.home.clone());
         self.java_version_user_selected = true;
         self.manual_jdk_input = preset
             .jdk_home
@@ -306,6 +309,9 @@ impl ProjectWizardState {
     pub(in crate::app) fn apply_recommended_java_for_modules(&mut self) {
         if let Some(recommended) = self.recommended_java_for_selected_modules() {
             self.java_version = recommended;
+            self.selected_detected_jdk_home = self
+                .detected_jdk_for_version(recommended)
+                .map(|jdk| jdk.home.clone());
             self.java_version_user_selected = true;
             self.invalidate_preview();
         }

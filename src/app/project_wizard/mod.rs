@@ -14,7 +14,7 @@ use crate::projects::{ProjectCreationMode, ProjectKind};
 use crate::theme::{BORDER, ERROR, SURFACE};
 use crate::workspace::Cluster;
 use chrome::{
-    render_footer, render_stepper, render_subheader, render_top_bar, update_window_drag_and_snap,
+    render_footer, render_subheader, render_top_bar, update_window_drag_and_snap,
 };
 use common_step::render_start_step;
 use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -132,9 +132,7 @@ impl BlackHoleApp {
             let (root_rect, _) = ui.allocate_exact_size(avail, Sense::hover());
 
             let top_bar_h = 28.0;
-            let subheader_h = 34.0;
-            let show_stepper = self.ui.project_wizard.mode == ProjectCreationMode::Advanced;
-            let stepper_h = if show_stepper { 34.0 } else { 0.0 };
+            let subheader_h = 30.0;
             let footer_h = 40.0;
             let error_msg = self.ui.project_wizard.error.clone();
             let error_h = if error_msg.is_some() { 38.0 } else { 0.0 };
@@ -152,7 +150,7 @@ impl BlackHoleApp {
             );
 
             let subheader_rect = Rect::from_min_size(
-                Pos2::new(root_rect.left(), top_bar_rect.bottom() + 6.0),
+                Pos2::new(root_rect.left(), top_bar_rect.bottom() + 8.0),
                 Vec2::new(root_rect.width(), subheader_h),
             );
             let (kind_choice, btn_rect) =
@@ -160,15 +158,7 @@ impl BlackHoleApp {
             next_kind = kind_choice;
             presets_btn_rect = btn_rect;
 
-            let mut body_top = subheader_rect.bottom() + 6.0;
-            if show_stepper {
-                let stepper_rect = Rect::from_min_size(
-                    Pos2::new(root_rect.left(), body_top),
-                    Vec2::new(root_rect.width(), stepper_h),
-                );
-                render_stepper(ui, &mut self.ui.project_wizard, stepper_rect);
-                body_top = stepper_rect.bottom() + 6.0;
-            }
+            let mut body_top = subheader_rect.bottom() + 8.0;
 
             if let Some(error) = &error_msg {
                 let err_rect = Rect::from_min_size(
@@ -222,7 +212,6 @@ impl BlackHoleApp {
 
             ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
                 ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
-                let form_w = (left_w - 14.0).max(200.0);
                 egui::ScrollArea::vertical()
                     .id_salt((
                         "project-wizard-form",
@@ -232,7 +221,11 @@ impl BlackHoleApp {
                     .max_width(left_w)
                     .max_height(body_h)
                     .auto_shrink([false, false])
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
                     .show(ui, |ui| {
+                        let form_w = (ui.available_width() - 2.0).max(200.0);
                         ui.set_max_width(form_w);
                         match active_step {
                             WizardStep::Start => {

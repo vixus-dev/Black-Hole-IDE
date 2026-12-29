@@ -1,11 +1,12 @@
 use super::common_step::text_edit_30;
 use super::state::{PresetEditorMode, ProjectWizardState};
 use crate::app::workspace_ui::helpers::{ide_primary_button, ide_secondary_button};
+use crate::icons::{self, Icon};
 use crate::projects::{ProjectKind, ProjectPreset};
 use crate::theme::{
     ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, SURFACE, TEXT,
 };
-use eframe::egui::{self, Align, CornerRadius, Layout, Pos2, Rect, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 pub(super) enum PresetsBarAction {
     Select(Option<String>),
@@ -61,16 +62,25 @@ pub(super) fn render_presets_popover(
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Presets salvos").size(12.0).strong().color(TEXT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("×").size(12.5).color(MUTED))
-                                    .fill(SURFACE)
-                                    .stroke(Stroke::NONE)
-                                    .min_size(Vec2::new(20.0, 20.0)),
-                            )
+                        let (close_rect, close_resp) =
+                            ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
+                        let close_resp = close_resp
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                            .on_hover_text("Fechar");
+                        if close_resp.hovered() {
+                            ui.painter().rect_filled(
+                                close_rect,
+                                CornerRadius::same(4),
+                                ERROR.gamma_multiply(0.16),
+                            );
+                        }
+                        icons::draw(
+                            ui.painter(),
+                            Rect::from_center_size(close_rect.center(), Vec2::splat(10.0)),
+                            Icon::Close,
+                            if close_resp.hovered() { TEXT } else { MUTED },
+                        );
+                        if close_resp.clicked() {
                             wizard.presets_popover_open = false;
                             wizard.preset_editor_mode = PresetEditorMode::None;
                         }
@@ -287,10 +297,13 @@ fn draw_preset_choice_row(
     let inner = rect.shrink2(Vec2::new(8.0, 2.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.horizontal_centered(|ui| {
-            let prefix = if selected { "✓ " } else { "" };
+            ui.spacing_mut().item_spacing.x = 5.0;
+            if selected {
+                icons::draw_inline(ui, Icon::Check, 11.0, ACCENT);
+            }
             ui.add(
                 egui::Label::new(
-                    RichText::new(format!("{prefix}{name}"))
+                    RichText::new(name)
                         .size(11.5)
                         .color(if selected { ACCENT } else { TEXT }),
                 )

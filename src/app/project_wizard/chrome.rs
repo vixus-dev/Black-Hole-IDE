@@ -1,5 +1,6 @@
 use super::state::{ProjectWizardState, WizardStep};
 use crate::app::workspace_ui::helpers::{ide_primary_button, ide_secondary_button};
+use crate::icons::{self, Icon};
 use crate::projects::{ProjectCreationMode, ProjectKind};
 use crate::theme::{ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, TEXT};
 use eframe::egui::{self, Align, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -158,11 +159,10 @@ pub(super) fn render_top_bar(
             stroke,
             egui::StrokeKind::Inside,
         );
-        ui.painter().text(
-            close_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "×",
-            FontId::proportional(15.0),
+        icons::draw(
+            ui.painter(),
+            Rect::from_center_size(close_rect.center(), Vec2::splat(11.0)),
+            Icon::Close,
             if hovered { TEXT } else { SECONDARY },
         );
 
@@ -174,6 +174,72 @@ pub(super) fn render_top_bar(
     });
 }
 
+/// Botão padronizado com ícone vetorial chevron (`ChevronDown` / `ChevronUp`) e altura fixa.
+pub(super) fn draw_chevron_button(
+    ui: &mut egui::Ui,
+    label_txt: &str,
+    expanded: bool,
+    active: bool,
+    width: f32,
+    height: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hovered = resp.hovered();
+
+    let fill = if active {
+        ACCENT.gamma_multiply(0.14)
+    } else if hovered {
+        RAISED.gamma_multiply(1.18)
+    } else {
+        RAISED
+    };
+    let stroke = if active {
+        Stroke::new(1.0, ACCENT)
+    } else if hovered {
+        Stroke::new(1.0, ACCENT.gamma_multiply(0.55))
+    } else {
+        Stroke::new(1.0, BORDER)
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+
+    let text_color = if active { ACCENT } else { TEXT };
+    let galley = ui.fonts_mut(|f| {
+        f.layout_no_wrap(label_txt.to_owned(), FontId::proportional(12.0), text_color)
+    });
+    let icon_size = 11.0;
+    let gap = 6.0;
+    let content_w = galley.size().x + gap + icon_size;
+    let start_x = rect.center().x - content_w * 0.5;
+    ui.painter().galley(
+        Pos2::new(start_x, rect.center().y - galley.size().y * 0.5),
+        galley.clone(),
+        text_color,
+    );
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(start_x + galley.size().x + gap + icon_size * 0.5, rect.center().y),
+        Vec2::splat(icon_size),
+    );
+    icons::draw(
+        ui.painter(),
+        icon_rect,
+        if expanded {
+            Icon::ChevronUp
+        } else {
+            Icon::ChevronDown
+        },
+        text_color,
+    );
+
+    resp
+}
+
 pub(super) fn render_subheader(
     ui: &mut egui::Ui,
     wizard: &mut ProjectWizardState,
@@ -182,95 +248,112 @@ pub(super) fn render_subheader(
     let mut next_kind = None;
     let mut presets_btn_rect = None;
 
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.horizontal_centered(|ui| {
-            // Seletor segmentado [ Java | Maven ] à esquerda
-            egui::Frame::new()
-                .fill(EDITOR)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(egui::Margin::same(2))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+    const CONTROL_H: f32 = 28.0;
+    const KIND_SWITCH_W: f32 = 132.0;
+    const PRESETS_W: f32 = 88.0;
+    const ADVANCED_W: f32 = 104.0;
+    const RIGHT_GAP: f32 = 8.0;
+    const RIGHT_W: f32 = PRESETS_W + RIGHT_GAP + ADVANCED_W;
+
+    let ctrl_top = rect.center().y - CONTROL_H * 0.5;
+    let left_rect = Rect::from_min_size(Pos2::new(rect.left(), ctrl_top), Vec2::new(KIND_SWITCH_W, CONTROL_H));
+    let right_rect = Rect::from_min_size(
+        Pos2::new((rect.right() - RIGHT_W).max(left_rect.right() + 8.0), ctrl_top),
+        Vec2::new(RIGHT_W, CONTROL_H),
+    );
+
+    // 1. Seletor segmentado [ Java | Maven ] à esquerda (28px exatos)
+    ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.spacing_mut().interact_size.y = 24.0;
+        egui::Frame::new()
+            .fill(EDITOR)
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
+                    let seg_w = ((KIND_SWITCH_W - 6.0) * 0.5).floor();
                     for (kind, label_txt) in
                         [(ProjectKind::Java, "Java"), (ProjectKind::Maven, "Maven")]
                     {
                         let active = wizard.kind == kind;
-                        let btn = egui::Button::new(
-                            RichText::new(label_txt)
-                                .size(12.0)
-                                .strong()
-                                .color(if active { CANVAS } else { SECONDARY }),
-                        )
-                        .fill(if active {
+                        let (seg_rect, seg_resp) =
+                            ui.allocate_exact_size(Vec2::new(seg_w, 24.0), Sense::click());
+                        let seg_resp = seg_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let fill = if active {
                             ACCENT
+                        } else if seg_resp.hovered() {
+                            RAISED
                         } else {
                             egui::Color32::TRANSPARENT
-                        })
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(4))
-                        .min_size(Vec2::new(62.0, 24.0));
-                        if ui
-                            .add(btn)
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        };
+                        ui.painter()
+                            .rect_filled(seg_rect, CornerRadius::same(4), fill);
+                        ui.painter().text(
+                            seg_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            label_txt,
+                            FontId::proportional(12.0),
+                            if active { CANVAS } else { SECONDARY },
+                        );
+                        if seg_resp.clicked() {
                             next_kind = Some(kind);
                         }
                     }
                 });
-
-            // À direita: Presets ▾ + toggle switch Avançado
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-
-                let is_advanced = wizard.mode == ProjectCreationMode::Advanced;
-                if draw_advanced_toggle(ui, is_advanced) {
-                    let next_mode = if is_advanced {
-                        ProjectCreationMode::Simple
-                    } else {
-                        ProjectCreationMode::Advanced
-                    };
-                    wizard.set_mode(next_mode);
-                }
-
-                let presets_label = if wizard.presets_popover_open {
-                    "Presets ▴"
-                } else {
-                    "Presets ▾"
-                };
-                let presets_active =
-                    wizard.presets_popover_open || wizard.selected_preset_id.is_some();
-                let presets_resp = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(presets_label)
-                                .size(12.0)
-                                .color(if presets_active { ACCENT } else { TEXT }),
-                        )
-                        .fill(if presets_active {
-                            ACCENT.gamma_multiply(0.12)
-                        } else {
-                            RAISED
-                        })
-                        .stroke(Stroke::new(
-                            1.0,
-                            if presets_active { ACCENT } else { BORDER },
-                        ))
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::new(90.0, 28.0)),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                presets_btn_rect = Some(presets_resp.rect);
-                if presets_resp.clicked() {
-                    wizard.presets_popover_open = !wizard.presets_popover_open;
-                    if wizard.presets_popover_open {
-                        wizard.presets_popover_just_opened = true;
-                    } else {
-                        wizard.preset_editor_mode = super::state::PresetEditorMode::None;
-                    }
-                }
             });
+    });
+
+    // 2. Stepper embutido no vão central quando Avançado está ativo (sem deslocar a janela)
+    if wizard.mode == ProjectCreationMode::Advanced {
+        let middle_left = left_rect.right() + 10.0;
+        let middle_right = right_rect.left() - 10.0;
+        let middle_w = (middle_right - middle_left).max(0.0);
+        if middle_w >= 110.0 {
+            let middle_rect = Rect::from_min_size(
+                Pos2::new(middle_left, ctrl_top),
+                Vec2::new(middle_w, CONTROL_H),
+            );
+            let compact = rect.width() < 760.0 || middle_w < 330.0;
+            render_inline_stepper(ui, wizard, middle_rect, compact);
+        }
+    }
+
+    // 3. Presets + toggle Avançado à direita (ambos 28px exatos)
+    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(RIGHT_GAP, 0.0);
+            let presets_active =
+                wizard.presets_popover_open || wizard.selected_preset_id.is_some();
+            let presets_resp = draw_chevron_button(
+                ui,
+                "Presets",
+                wizard.presets_popover_open,
+                presets_active,
+                PRESETS_W,
+                CONTROL_H,
+            );
+            presets_btn_rect = Some(presets_resp.rect);
+            if presets_resp.clicked() {
+                wizard.presets_popover_open = !wizard.presets_popover_open;
+                if wizard.presets_popover_open {
+                    wizard.presets_popover_just_opened = true;
+                } else {
+                    wizard.preset_editor_mode = super::state::PresetEditorMode::None;
+                }
+            }
+
+            let is_advanced = wizard.mode == ProjectCreationMode::Advanced;
+            if draw_advanced_toggle(ui, is_advanced) {
+                let next_mode = if is_advanced {
+                    ProjectCreationMode::Simple
+                } else {
+                    ProjectCreationMode::Advanced
+                };
+                wizard.set_mode(next_mode);
+            }
         });
     });
 
@@ -328,50 +411,104 @@ fn draw_advanced_toggle(ui: &mut egui::Ui, is_advanced: bool) -> bool {
     resp.clicked()
 }
 
-pub(super) fn render_stepper(ui: &mut egui::Ui, wizard: &mut ProjectWizardState, rect: Rect) {
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+fn render_inline_stepper(
+    ui: &mut egui::Ui,
+    wizard: &mut ProjectWizardState,
+    rect: Rect,
+    compact: bool,
+) {
+    let sep_w = 14.0;
+    let gap = 4.0;
+    let pill_specs: Vec<(WizardStep, String, String, f32)> = WizardStep::ALL
+        .iter()
+        .copied()
+        .map(|step| {
+            let num = step.number();
+            let full_label = format!("{num}. {}", step.label(wizard.kind));
+            if compact {
+                (step, num.to_string(), full_label, 28.0)
+            } else {
+                let text_w = ui.fonts_mut(|f| {
+                    f.layout_no_wrap(full_label.clone(), FontId::proportional(11.5), TEXT)
+                        .size()
+                        .x
+                });
+                let pill_w = (text_w + 20.0).max(74.0);
+                (step, full_label.clone(), full_label, pill_w)
+            }
+        })
+        .collect();
+
+    let total_w: f32 = pill_specs.iter().map(|(_, _, _, w)| *w).sum::<f32>()
+        + (pill_specs.len().saturating_sub(1) as f32) * (sep_w + gap * 2.0);
+    let start_x = (rect.center().x - total_w * 0.5).max(rect.left());
+    let content_rect = Rect::from_min_size(
+        Pos2::new(start_x, rect.top()),
+        Vec2::new(total_w.min(rect.width()), rect.height()),
+    );
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (idx, step) in WizardStep::ALL.iter().copied().enumerate() {
+            ui.spacing_mut().item_spacing = Vec2::new(gap, 0.0);
+            for (idx, (step, display_txt, tooltip_txt, pill_w)) in pill_specs.into_iter().enumerate()
+            {
                 if idx > 0 {
-                    ui.label(RichText::new("›").size(13.0).color(MUTED));
+                    let (chev_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(sep_w, rect.height()), Sense::hover());
+                    icons::draw(
+                        ui.painter(),
+                        Rect::from_center_size(chev_rect.center(), Vec2::splat(10.0)),
+                        Icon::ChevronRight,
+                        MUTED,
+                    );
                 }
+
                 let active = wizard.step == step;
                 let completed = step.number() < wizard.step.number();
-                let badge_num = step.number();
-                let label_txt = format!("{badge_num}. {}", step.label(wizard.kind));
-                let text_color = if active {
-                    ACCENT
-                } else if completed {
-                    TEXT
-                } else {
-                    SECONDARY
-                };
+                let (pill_rect, mut resp) =
+                    ui.allocate_exact_size(Vec2::new(pill_w, rect.height()), Sense::click());
+                resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if compact {
+                    resp = resp.on_hover_text(tooltip_txt);
+                }
+
                 let fill = if active {
-                    ACCENT.gamma_multiply(0.12)
+                    ACCENT.gamma_multiply(0.14)
+                } else if resp.hovered() {
+                    RAISED
                 } else {
                     EDITOR
                 };
                 let stroke = if active {
                     Stroke::new(1.0, ACCENT)
+                } else if resp.hovered() {
+                    Stroke::new(1.0, ACCENT.gamma_multiply(0.5))
                 } else {
                     Stroke::new(1.0, BORDER)
                 };
-                let btn = egui::Button::new(
-                    RichText::new(label_txt)
-                        .size(12.0)
-                        .strong()
-                        .color(text_color),
-                )
-                .fill(fill)
-                .stroke(stroke)
-                .corner_radius(CornerRadius::same(6))
-                .min_size(Vec2::new(108.0, 28.0));
-                if ui
-                    .add(btn)
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
+                let text_color = if active {
+                    ACCENT
+                } else if completed || resp.hovered() {
+                    TEXT
+                } else {
+                    SECONDARY
+                };
+                ui.painter().rect(
+                    pill_rect,
+                    CornerRadius::same(6),
+                    fill,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    pill_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    display_txt,
+                    FontId::proportional(11.5),
+                    text_color,
+                );
+                if resp.clicked() {
                     wizard.step = step;
                 }
             }

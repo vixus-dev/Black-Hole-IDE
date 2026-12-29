@@ -30,6 +30,7 @@ mod media_checkerboard;
 mod media_viewer;
 mod project_props;
 mod project_wizard;
+mod project_wizard_hud;
 mod runtime;
 mod settings;
 mod split_screen;

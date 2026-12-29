@@ -1,13 +1,15 @@
+use super::chrome::draw_chevron_button;
 use super::common_step::text_edit_30;
 use super::state::ProjectWizardState;
 use crate::app::workspace_ui::helpers::ide_secondary_button;
+use crate::icons::{self, Icon};
 use crate::projects::{
     MavenModuleCatalogProvider, MavenModuleCategory, MavenScope, OfflineMavenCatalog,
 };
 use crate::theme::{
     ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
 };
-use eframe::egui::{self, Align, CornerRadius, FontId, Layout, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Vec2};
 
 pub(super) fn render_modules_picker(
     ui: &mut egui::Ui,
@@ -85,7 +87,7 @@ pub(super) fn render_modules_picker(
         text_edit_30(
             ui,
             &mut wizard.module_search_query,
-            "Buscar módulos (spring, lombok, junit, postgres, .env)…",
+            "Buscar módulos (spring, lombok, junit, postgres, dotenv)…",
             search_w,
         );
         if clear_w > 0.0
@@ -127,6 +129,7 @@ pub(super) fn render_modules_picker(
             label(ui, category.display_name(), SECONDARY, 11.5);
             for module in in_category {
                 let is_selected = wizard.has_maven_module(module.id);
+                let is_expanded = wizard.expanded_modules.contains(module.id);
                 let min_java_issue = module
                     .min_java_major
                     .is_some_and(|min_major| wizard.java_version.major < min_major);
@@ -137,65 +140,128 @@ pub(super) fn render_modules_picker(
                 };
                 let stroke = if is_selected {
                     Stroke::new(1.0, ACCENT.gamma_multiply(0.75))
+                } else if min_java_issue {
+                    Stroke::new(1.0, WARNING.gamma_multiply(0.55))
                 } else {
                     Stroke::new(1.0, BORDER)
                 };
-                let coord_hint = module
-                    .dependencies
-                    .first()
-                    .map(|dep| format!("{}:{}", dep.group_id, dep.artifact_id))
-                    .unwrap_or_default();
 
                 egui::Frame::new()
                     .fill(fill)
                     .stroke(stroke)
                     .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.set_max_width((content_w - 20.0).max(160.0));
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().interact_size.y = 24.0;
                             let mut checked = is_selected;
                             if ui.checkbox(&mut checked, "").changed() {
                                 wizard.toggle_maven_module(module.id);
                             }
 
-                            let badge_txt = module
-                                .min_java_major
-                                .map(|m| format!("Java {m}+"))
-                                .unwrap_or_else(|| category_short_label(category).to_owned());
-                            let badge_color = if min_java_issue { WARNING } else { MUTED };
-                            let text_w = (content_w - 118.0).max(110.0);
+                            let name_color = if is_selected {
+                                ACCENT
+                            } else if min_java_issue {
+                                WARNING
+                            } else {
+                                TEXT
+                            };
+                            let mut name_resp = ui.add(
+                                egui::Label::new(
+                                    RichText::new(module.name)
+                                        .size(12.0)
+                                        .strong()
+                                        .color(name_color),
+                                )
+                                .truncate(),
+                            );
+                            if min_java_issue
+                                && let Some(min_major) = module.min_java_major
+                            {
+                                name_resp = name_resp
+                                    .on_hover_text(format!("Requer Java {min_major}+"));
+                            }
+                            let _ = name_resp;
 
-                            ui.vertical(|ui| {
-                                ui.set_max_width(text_w);
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(module.name)
-                                            .size(12.0)
-                                            .strong()
-                                            .color(if is_selected { ACCENT } else { TEXT }),
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let (chev_rect, chev_resp) = ui
+                                    .allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
+                                let chev_resp = chev_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(if is_expanded {
+                                        "Ocultar detalhes"
+                                    } else {
+                                        "Mostrar detalhes"
+                                    });
+                                if chev_resp.hovered() || is_expanded {
+                                    ui.painter().rect_filled(
+                                        chev_rect,
+                                        CornerRadius::same(4),
+                                        if is_expanded {
+                                            ACCENT.gamma_multiply(0.14)
+                                        } else {
+                                            RAISED
+                                        },
                                     );
-                                    if !coord_hint.is_empty() {
-                                        ui.label(
-                                            RichText::new(&coord_hint)
-                                                .font(FontId::monospace(10.5))
-                                                .color(MUTED),
-                                        );
+                                }
+                                icons::draw(
+                                    ui.painter(),
+                                    Rect::from_center_size(chev_rect.center(), Vec2::splat(11.0)),
+                                    if is_expanded {
+                                        Icon::ChevronUp
+                                    } else {
+                                        Icon::ChevronDown
+                                    },
+                                    if is_expanded {
+                                        ACCENT
+                                    } else if min_java_issue {
+                                        WARNING
+                                    } else {
+                                        SECONDARY
+                                    },
+                                );
+                                if chev_resp.clicked() {
+                                    if is_expanded {
+                                        wizard.expanded_modules.remove(module.id);
+                                    } else {
+                                        wizard.expanded_modules.insert(module.id.to_owned());
                                     }
-                                });
+                                }
+                            });
+                        });
+
+                        if is_expanded {
+                            ui.indent(("module-details", module.id), |ui| {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(module.summary).size(11.0).color(SECONDARY),
                                     )
                                     .wrap(),
                                 );
+                                for dep in module.dependencies {
+                                    let coord = match dep.version {
+                                        Some(ver) => {
+                                            format!("{}:{}:{ver}", dep.group_id, dep.artifact_id)
+                                        }
+                                        None => format!("{}:{}", dep.group_id, dep.artifact_id),
+                                    };
+                                    ui.label(
+                                        RichText::new(coord)
+                                            .font(FontId::monospace(10.5))
+                                            .color(MUTED),
+                                    );
+                                }
+                                if let Some(min_major) = module.min_java_major {
+                                    ui.label(
+                                        RichText::new(format!("Requer Java {min_major}+"))
+                                            .size(10.5)
+                                            .color(if min_java_issue { WARNING } else { MUTED }),
+                                    );
+                                }
                             });
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(RichText::new(badge_txt).size(10.5).color(badge_color));
-                            });
-                        });
+                        }
                     });
             }
         }
@@ -205,62 +271,77 @@ pub(super) fn render_modules_picker(
     ui.separator();
     ui.add_space(4.0);
 
-    // Seção Adicionar coordenada manual com descrição opcional
-    label(ui, "Adicionar coordenada manual", SECONDARY, 12.0);
-    let scope_w = 92.0;
-    let add_btn_w = 84.0;
-    let coord_w = (content_w - scope_w - add_btn_w - 12.0).max(110.0);
-    let mut trigger_add = false;
+    // Seção recolhível Adicionar coordenada manual com descrição opcional
+    let manual_btn_w = 212.0_f32.min(content_w);
+    if draw_chevron_button(
+        ui,
+        "Adicionar coordenada manual",
+        wizard.manual_dep_expanded,
+        wizard.manual_dep_expanded,
+        manual_btn_w,
+        28.0,
+    )
+    .clicked()
+    {
+        wizard.manual_dep_expanded = !wizard.manual_dep_expanded;
+    }
 
-    ui.horizontal(|ui| {
-        let input_resp = text_edit_30(
+    if wizard.manual_dep_expanded {
+        let scope_w = 92.0;
+        let add_btn_w = 84.0;
+        let coord_w = (content_w - scope_w - add_btn_w - 12.0).max(110.0);
+        let mut trigger_add = false;
+
+        ui.horizontal(|ui| {
+            let input_resp = text_edit_30(
+                ui,
+                &mut wizard.manual_dep_input,
+                "groupId:artifactId:version",
+                coord_w,
+            );
+            if input_resp.changed() {
+                wizard.manual_dep_error = None;
+            }
+            egui::ComboBox::from_id_salt("project-wizard-manual-dep-scope")
+                .width(scope_w)
+                .selected_text(wizard.manual_dep_scope.as_str())
+                .show_ui(ui, |ui| {
+                    for scope in [
+                        MavenScope::Compile,
+                        MavenScope::Provided,
+                        MavenScope::Runtime,
+                        MavenScope::Test,
+                    ] {
+                        ui.selectable_value(&mut wizard.manual_dep_scope, scope, scope.as_str());
+                    }
+                });
+            if ide_secondary_button(ui, "Adicionar", Vec2::new(add_btn_w, 30.0))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+                || (input_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+            {
+                trigger_add = true;
+            }
+        });
+
+        label(ui, "Descrição (opcional)", MUTED, 11.5);
+        let desc_resp = text_edit_30(
             ui,
-            &mut wizard.manual_dep_input,
-            "groupId:artifactId:version",
-            coord_w,
+            &mut wizard.manual_dep_description,
+            "Descrição opcional da dependência (ex.: utilitários acadêmicos)",
+            content_w,
         );
-        if input_resp.changed() {
-            wizard.manual_dep_error = None;
-        }
-        egui::ComboBox::from_id_salt("project-wizard-manual-dep-scope")
-            .width(scope_w)
-            .selected_text(wizard.manual_dep_scope.as_str())
-            .show_ui(ui, |ui| {
-                for scope in [
-                    MavenScope::Compile,
-                    MavenScope::Provided,
-                    MavenScope::Runtime,
-                    MavenScope::Test,
-                ] {
-                    ui.selectable_value(&mut wizard.manual_dep_scope, scope, scope.as_str());
-                }
-            });
-        if ide_secondary_button(ui, "Adicionar", Vec2::new(add_btn_w, 30.0))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-            || (input_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-        {
+        if desc_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             trigger_add = true;
         }
-    });
 
-    label(ui, "Descrição (opcional)", MUTED, 11.5);
-    let desc_resp = text_edit_30(
-        ui,
-        &mut wizard.manual_dep_description,
-        "Descrição opcional da dependência (ex.: utilitários acadêmicos)",
-        content_w,
-    );
-    if desc_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-        trigger_add = true;
-    }
+        if trigger_add && let Err(err) = wizard.add_manual_dependency_from_input() {
+            wizard.manual_dep_error = Some(err);
+        }
 
-    if trigger_add && let Err(err) = wizard.add_manual_dependency_from_input() {
-        wizard.manual_dep_error = Some(err);
-    }
-
-    if let Some(err) = &wizard.manual_dep_error {
-        ui.add(egui::Label::new(RichText::new(err).size(11.0).color(ERROR)).wrap());
+        if let Some(err) = &wizard.manual_dep_error {
+            ui.add(egui::Label::new(RichText::new(err).size(11.0).color(ERROR)).wrap());
+        }
     }
 
     if !wizard.manual_dependencies.is_empty() {
@@ -277,18 +358,31 @@ pub(super) fn render_modules_picker(
                     ui.set_max_width((content_w - 20.0).max(160.0));
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new("×").size(12.0).color(ERROR))
-                                        .fill(SURFACE)
-                                        .stroke(Stroke::new(1.0, BORDER))
-                                        .corner_radius(CornerRadius::same(4))
-                                        .min_size(Vec2::new(22.0, 22.0)),
-                                )
+                            let (rm_rect, rm_resp) =
+                                ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
+                            let rm_resp = rm_resp
                                 .on_hover_text("Remover dependência")
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            ui.painter().rect(
+                                rm_rect,
+                                CornerRadius::same(4),
+                                if rm_resp.hovered() {
+                                    ERROR.gamma_multiply(0.16)
+                                } else {
+                                    SURFACE
+                                },
+                                Stroke::new(
+                                    1.0,
+                                    if rm_resp.hovered() {
+                                        ERROR.gamma_multiply(0.75)
+                                    } else {
+                                        BORDER
+                                    },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                            icons::draw(ui.painter(), rm_rect.shrink(5.0), Icon::Close, ERROR);
+                            if rm_resp.clicked() {
                                 remove_idx = Some(idx);
                             }
                             ui.add(
@@ -324,15 +418,5 @@ pub(super) fn render_modules_picker(
         if let Some(idx) = remove_idx {
             wizard.remove_manual_dependency(idx);
         }
-    }
-}
-
-const fn category_short_label(category: MavenModuleCategory) -> &'static str {
-    match category {
-        MavenModuleCategory::Productivity => "Produtividade",
-        MavenModuleCategory::SpringBoot => "Spring",
-        MavenModuleCategory::Testing => "Testes",
-        MavenModuleCategory::JsonAndLogging => "JSON & Logs",
-        MavenModuleCategory::Database => "Banco",
     }
 }

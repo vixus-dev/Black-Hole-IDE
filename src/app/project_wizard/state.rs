@@ -1,5 +1,6 @@
 use crate::app::java_project_widgets::{
     ClasspathItem, detected_jdk_for_version as find_detected_jdk_for_version,
+    find_selected_detected_jdk,
 };
 use crate::projects::{
     CreationToolsAvailability, DEFAULT_MAVEN_VERSION, JavaVersionSpec, MavenCoordinate, MavenScope,
@@ -12,7 +13,7 @@ use crate::runtime::{
     validate_jdk_home,
 };
 use eframe::egui::Pos2;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -84,6 +85,7 @@ pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) save_as_default_projects_dir: bool,
     pub(in crate::app) selected_cluster_id: Option<String>,
     pub(in crate::app) java_version: JavaVersionSpec,
+    pub(in crate::app) selected_detected_jdk_home: Option<PathBuf>,
     pub(in crate::app) java_version_user_selected: bool,
     pub(in crate::app) manual_jdk_input: String,
     manual_jdk_validated_input: String,
@@ -97,6 +99,8 @@ pub(in crate::app) struct ProjectWizardState {
     pub(in crate::app) artifact_id_user_edited: bool,
     pub(in crate::app) maven_version_input: String,
     pub(in crate::app) selected_modules: Vec<String>,
+    pub(in crate::app) expanded_modules: HashSet<String>,
+    pub(in crate::app) manual_dep_expanded: bool,
     pub(in crate::app) manual_dependencies: Vec<MavenCoordinate>,
     pub(in crate::app) module_search_query: String,
     pub(in crate::app) manual_dep_input: String,
@@ -152,6 +156,7 @@ impl Default for ProjectWizardState {
             save_as_default_projects_dir: false,
             selected_cluster_id: None,
             java_version: JavaVersionSpec::JAVA_21,
+            selected_detected_jdk_home: None,
             java_version_user_selected: false,
             manual_jdk_input: String::new(),
             manual_jdk_validated_input: String::new(),
@@ -165,6 +170,8 @@ impl Default for ProjectWizardState {
             artifact_id_user_edited: false,
             maven_version_input: DEFAULT_MAVEN_VERSION.to_owned(),
             selected_modules: Vec::new(),
+            expanded_modules: HashSet::new(),
+            manual_dep_expanded: false,
             manual_dependencies: Vec::new(),
             module_search_query: String::new(),
             manual_dep_input: String::new(),
@@ -226,6 +233,7 @@ impl ProjectWizardState {
         self.save_as_default_projects_dir = false;
         self.selected_cluster_id = preselected_cluster_id;
         self.java_version = JavaVersionSpec::JAVA_21;
+        self.selected_detected_jdk_home = None;
         self.java_version_user_selected = false;
         self.manual_jdk_input.clear();
         self.manual_jdk_validated_input.clear();
@@ -239,6 +247,8 @@ impl ProjectWizardState {
         self.artifact_id_user_edited = false;
         self.maven_version_input = DEFAULT_MAVEN_VERSION.to_owned();
         self.selected_modules.clear();
+        self.expanded_modules.clear();
+        self.manual_dep_expanded = false;
         self.manual_dependencies.clear();
         self.module_search_query.clear();
         self.manual_dep_input.clear();
@@ -395,7 +405,12 @@ impl ProjectWizardState {
             && let Some(spec) = preferred.version_spec()
         {
             self.java_version = spec;
+            self.selected_detected_jdk_home = Some(preferred.home.clone());
             self.refresh_preview_if_needed();
+        } else if self.selected_detected_jdk_home.is_none()
+            && let Some(matched) = self.detected_jdk_for_version(self.java_version)
+        {
+            self.selected_detected_jdk_home = Some(matched.home.clone());
         }
     }
 
@@ -473,6 +488,14 @@ impl ProjectWizardState {
         find_detected_jdk_for_version(&self.detected_jdks, version)
     }
 
+    pub(in crate::app) fn selected_detected_jdk(&self) -> Option<&JdkInfo> {
+        find_selected_detected_jdk(
+            &self.detected_jdks,
+            self.java_version,
+            self.selected_detected_jdk_home.as_deref(),
+        )
+    }
+
     pub(in crate::app) fn effective_jdk_home(&self) -> Option<PathBuf> {
         let manual_trimmed = self.manual_jdk_input.trim();
         if !manual_trimmed.is_empty() {
@@ -481,8 +504,7 @@ impl ProjectWizardState {
                 _ => Some(PathBuf::from(manual_trimmed)),
             };
         }
-        self.detected_jdk_for_version(self.java_version)
-            .map(|jdk| jdk.home.clone())
+        self.selected_detected_jdk().map(|jdk| jdk.home.clone())
     }
 
     pub(in crate::app) fn jdk_compatibility_warning(&self) -> Option<String> {

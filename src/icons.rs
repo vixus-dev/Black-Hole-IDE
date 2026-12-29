@@ -34,6 +34,8 @@ pub enum Icon {
     Export,
     Archive,
     ChevronRight,
+    ChevronDown,
+    ChevronUp,
     JavaClass,
     JavaInterface,
     JavaRecord,
@@ -313,6 +315,12 @@ pub fn draw(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::ChevronRight => {
             line(&[(-2.0, -4.5), (2.5, 0.0), (-2.0, 4.5)]);
         }
+        Icon::ChevronDown => {
+            line(&[(-4.5, -2.0), (0.0, 2.5), (4.5, -2.0)]);
+        }
+        Icon::ChevronUp => {
+            line(&[(-4.5, 2.0), (0.0, -2.5), (4.5, 2.0)]);
+        }
         Icon::JavaClass => {
             painter.circle_stroke(c, 6.8 * scale, stroke);
             line(&[
@@ -587,7 +595,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> Response {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 43] = [
+    const ALL_ICONS: [Icon; 45] = [
         Icon::Files,
         Icon::Search,
         Icon::Console,
@@ -614,6 +622,8 @@ mod tests {
         Icon::Export,
         Icon::Archive,
         Icon::ChevronRight,
+        Icon::ChevronDown,
+        Icon::ChevronUp,
         Icon::JavaClass,
         Icon::JavaInterface,
         Icon::JavaRecord,

@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.12",
+        date: "2026-12-28",
+        title: "Polimento visual do Wizard de Projetos, alinhamento de abas e seletor de JDK por fornecedor",
+        summary: "Alinhamento pixel-perfect das abas do editor e do Preview do Wizard, substituição de glifos Unicode quebrados por ícones vetoriais, stepper embutido no subheader do modo Avançado sem empurrar a janela, seletor de JDK listando cada fornecedor separadamente, cards de módulos Maven recolhíveis, revisão de copy e versão padrão Maven 0.0.1-SNAPSHOT.",
+        banner_teaser: "Polimento visual do Wizard, abas alinhadas, seletor de JDK por fornecedor e módulos expansíveis (#41)",
+        sections: &[ChangelogSection {
+            title: "HUD, Abas e Wizard de Projetos (#41)",
+            items: &[
+                "Corrigido o alinhamento vertical da barra de abas abertas do editor (src/app/editor.rs, -10 linhas no baseline) e das abas Árvore/pom.xml do Preview em seletor segmentado limpo acima da borda do card.",
+                "Adicionados ícones vetoriais Icon::ChevronDown e Icon::ChevronUp (src/icons.rs) e substituídos todos os glifos ▾/▴/›/✓/× no Wizard e em Propriedades por ícones vetoriais nítidos.",
+                "Stepper do modo Avançado embutido no vão central do subheader (compactando para 1 › 2 › 3 abaixo de 760 px), mantendo alinhamento das colunas e altura estável da janela.",
+                "Seletor de JDK no Wizard e em Propriedades exibe fornecedor e versão (<Fornecedor> · Java <major>) listando múltiplos JDKs da mesma versão separadamente; card de resumo enxuto (Runtime e Destino), módulos Maven compactos com expansão de detalhes (Dotenv), coordenada manual recolhível e versão padrão 0.0.1-SNAPSHOT.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.11",
         date: "2026-12-27",
         title: "Auto-expansão no Explorador para projetos recém-criados e arquivo ativo",

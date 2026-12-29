@@ -35,6 +35,12 @@ impl ClasspathItem {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct JavaJdkChoice {
+    pub(in crate::app) version: JavaVersionSpec,
+    pub(in crate::app) jdk_home: Option<PathBuf>,
+}
+
 pub(in crate::app) fn detected_jdk_for_version(
     detected_jdks: &[JdkInfo],
     version: JavaVersionSpec,
@@ -42,6 +48,41 @@ pub(in crate::app) fn detected_jdk_for_version(
     detected_jdks
         .iter()
         .find(|jdk| jdk.major_version == version.major)
+}
+
+pub(in crate::app) fn find_selected_detected_jdk<'a>(
+    detected_jdks: &'a [JdkInfo],
+    version: JavaVersionSpec,
+    selected_jdk_home: Option<&Path>,
+) -> Option<&'a JdkInfo> {
+    if let Some(selected_home) = selected_jdk_home
+        && let Some(exact) = detected_jdks
+            .iter()
+            .find(|jdk| same_file_path(&jdk.home, selected_home))
+    {
+        return Some(exact);
+    }
+    detected_jdk_for_version(detected_jdks, version)
+}
+
+pub(in crate::app) fn format_detected_jdk_combo_label(
+    jdk: &JdkInfo,
+    all_detected: &[JdkInfo],
+) -> String {
+    let base = jdk.combo_label();
+    let duplicate_label = all_detected
+        .iter()
+        .filter(|other| {
+            other.major_version == jdk.major_version
+                && other.vendor_label().eq_ignore_ascii_case(jdk.vendor_label())
+        })
+        .count()
+        > 1;
+    if duplicate_label {
+        format!("{base} ({})", jdk.version)
+    } else {
+        base
+    }
 }
 
 pub(in crate::app) fn add_classpath_jar_item(
@@ -132,17 +173,9 @@ pub(in crate::app) enum ClasspathEditorAction {
     SetKind(usize, ClasspathEntryKind),
 }
 
-pub(in crate::app) fn format_java_combo_label(spec: JavaVersionSpec, detected: bool) -> String {
-    let base = spec.display_label();
-    if detected {
-        format!("{base} · Detectado")
-    } else {
-        base
-    }
-}
-
-/// Seletor de versão Java (`1.8`–`26`) com destaque para JDKs detectados.
-/// Retorna `Some(spec)` quando o usuário escolhe uma nova versão no combo.
+/// Seletor de versão Java (`1.8`–`26`) listando cada JDK detectado individualmente
+/// (`<Fornecedor> · Java <major>`) seguido das versões genéricas sem JDK instalado.
+#[cfg(test)]
 pub(in crate::app) fn ordered_java_versions_for_combo(
     detected_jdks: &[JdkInfo],
 ) -> Vec<(JavaVersionSpec, bool)> {
@@ -159,73 +192,86 @@ pub(in crate::app) fn ordered_java_versions_for_combo(
     detected
 }
 
+pub(in crate::app) fn undetected_java_versions(detected_jdks: &[JdkInfo]) -> Vec<JavaVersionSpec> {
+    SUPPORTED_JAVA_VERSIONS
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&spec| detected_jdk_for_version(detected_jdks, spec).is_none())
+        .collect()
+}
+
 pub(in crate::app) fn render_java_version_combo(
     ui: &mut egui::Ui,
     combo_id_salt: &str,
     java_version: JavaVersionSpec,
+    selected_jdk_home: Option<&Path>,
     detected_jdks: &[JdkInfo],
     jdk_discovery_in_progress: bool,
-    show_detected_status: bool,
     content_w: f32,
-) -> Option<JavaVersionSpec> {
+) -> Option<JavaJdkChoice> {
     let mut selected_next = None;
-    let selected_detected = detected_jdk_for_version(detected_jdks, java_version).is_some();
-    let selected_label = format_java_combo_label(java_version, selected_detected);
+    let active_detected =
+        find_selected_detected_jdk(detected_jdks, java_version, selected_jdk_home);
+    let selected_label = active_detected
+        .map(|jdk| format_detected_jdk_combo_label(jdk, detected_jdks))
+        .unwrap_or_else(|| java_version.display_label());
+    let hover_tip = active_detected.map(|jdk| format!("JDK {} · {}", jdk.version, jdk.home.display()));
 
-    egui::ComboBox::from_id_salt(combo_id_salt)
+    let combo_resp = egui::ComboBox::from_id_salt(combo_id_salt)
         .width(content_w)
         .selected_text(selected_label)
         .show_ui(ui, |ui| {
-            let mut prev_was_detected = false;
-            for (spec, detected) in ordered_java_versions_for_combo(detected_jdks) {
-                if prev_was_detected && !detected {
-                    ui.separator();
-                }
-                prev_was_detected = detected;
-                let item_label = format_java_combo_label(spec, detected);
-                let is_selected = java_version == spec;
-                let text = if detected {
-                    RichText::new(item_label).color(if is_selected { ACCENT } else { SUCCESS })
-                } else {
-                    RichText::new(item_label).color(if is_selected { ACCENT } else { TEXT })
+            let mut listed_detected = false;
+            for jdk in detected_jdks {
+                let Some(spec) = jdk.version_spec() else {
+                    continue;
                 };
+                listed_detected = true;
+                let item_label = format_detected_jdk_combo_label(jdk, detected_jdks);
+                let is_selected =
+                    active_detected.is_some_and(|sel| same_file_path(&sel.home, &jdk.home));
+                let text =
+                    RichText::new(item_label).color(if is_selected { ACCENT } else { SUCCESS });
+                if ui
+                    .selectable_label(is_selected, text)
+                    .on_hover_text(format!("JDK {} · {}", jdk.version, jdk.home.display()))
+                    .clicked()
+                {
+                    selected_next = Some(JavaJdkChoice {
+                        version: spec,
+                        jdk_home: Some(jdk.home.clone()),
+                    });
+                }
+            }
+
+            let undetected = undetected_java_versions(detected_jdks);
+            if listed_detected && !undetected.is_empty() {
+                ui.separator();
+            }
+            for spec in undetected {
+                let is_selected = active_detected.is_none() && java_version == spec;
+                let text = RichText::new(spec.display_label())
+                    .color(if is_selected { ACCENT } else { TEXT });
                 if ui.selectable_label(is_selected, text).clicked() {
-                    selected_next = Some(spec);
+                    selected_next = Some(JavaJdkChoice {
+                        version: spec,
+                        jdk_home: None,
+                    });
                 }
             }
         });
 
-    if show_detected_status {
-        if jdk_discovery_in_progress {
-            ui.label(
-                RichText::new("● Buscando JDKs instalados na máquina…")
-                    .size(11.5)
-                    .color(SECONDARY),
-            );
-        } else if let Some(jdk) = detected_jdk_for_version(detected_jdks, java_version) {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "● JDK {} detectado: {}",
-                        jdk.version,
-                        jdk.home.display()
-                    ))
-                    .size(11.5)
-                    .color(SUCCESS),
-                )
-                .truncate(),
-            )
-            .on_hover_text(jdk.home.display().to_string());
-        } else {
-            ui.label(
-                RichText::new(format!(
-                    "● Nenhum JDK {} detectado automaticamente (usará o padrão do runtime ou pasta manual)",
-                    java_version.display_code()
-                ))
+    if let Some(tip) = hover_tip {
+        combo_resp.response.on_hover_text(tip);
+    }
+
+    if jdk_discovery_in_progress {
+        ui.label(
+            RichText::new("Buscando JDKs instalados…")
                 .size(11.5)
-                .color(WARNING),
-            );
-        }
+                .color(SECONDARY),
+        );
     }
 
     selected_next
@@ -277,19 +323,23 @@ pub(in crate::app) fn render_manual_jdk_input(
     if let Some(warning) = compatibility_warning {
         ui.label(RichText::new(warning).size(11.5).color(WARNING));
     } else if has_manual && let Some(Ok(info)) = manual_jdk_status {
-        ui.add(
-            egui::Label::new(
-                RichText::new(format!(
-                    "✓ JDK manual válido: {} ({})",
-                    info.version,
-                    info.home.display()
-                ))
-                .size(11.5)
-                .color(SUCCESS),
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            icons::draw_inline(ui, Icon::Check, 12.0, SUCCESS);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "JDK manual válido: {} ({})",
+                        info.runtime_short_label(),
+                        info.home.display()
+                    ))
+                    .size(11.5)
+                    .color(SUCCESS),
+                )
+                .truncate(),
             )
-            .truncate(),
-        )
-        .on_hover_text(info.home.display().to_string());
+            .on_hover_text(info.home.display().to_string());
+        });
     }
 
     action
@@ -373,16 +423,31 @@ pub(in crate::app) fn render_classpath_editor(
                         ACCENT,
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("×").size(12.0).color(ERROR))
-                                    .fill(CANVAS)
-                                    .stroke(Stroke::new(1.0, BORDER))
-                                    .min_size(Vec2::new(22.0, 20.0)),
-                            )
+                        let (rm_rect, rm_resp) =
+                            ui.allocate_exact_size(Vec2::new(22.0, 20.0), egui::Sense::click());
+                        let rm_resp = rm_resp
                             .on_hover_text("Remover do classpath")
-                            .clicked()
-                        {
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().rect(
+                            rm_rect,
+                            4.0,
+                            if rm_resp.hovered() {
+                                ERROR.gamma_multiply(0.16)
+                            } else {
+                                CANVAS
+                            },
+                            Stroke::new(
+                                1.0,
+                                if rm_resp.hovered() {
+                                    ERROR.gamma_multiply(0.75)
+                                } else {
+                                    BORDER
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        icons::draw(ui.painter(), rm_rect.shrink(4.5), Icon::Close, ERROR);
+                        if rm_resp.clicked() {
                             actions.push(ClasspathEditorAction::Remove(idx));
                         }
 
@@ -449,6 +514,7 @@ mod tests {
             home: PathBuf::from(format!(r"C:\jdks\jdk-{major}")),
             version: format!("{major}.0.1"),
             major_version: major,
+            vendor: Some("Amazon Corretto".to_owned()),
             java_bin: PathBuf::from(format!(r"C:\jdks\jdk-{major}\bin\java.exe")),
             javac_bin: PathBuf::from(format!(r"C:\jdks\jdk-{major}\bin\javac.exe")),
         }
