@@ -142,7 +142,7 @@ pub static OFFLINE_MAVEN_MODULES: &[MavenCatalogModule] = &[
     },
     MavenCatalogModule {
         id: "dotenv-java",
-        name: ".env (dotenv-java)",
+        name: "Dotenv",
         category: MavenModuleCategory::Productivity,
         summary: "Carrega variáveis de ambiente com .env.example, .env e inclusão no .gitignore",
         min_java_major: None,

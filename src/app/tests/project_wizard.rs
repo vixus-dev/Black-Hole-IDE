@@ -593,12 +593,13 @@ fn fake_jdk(major_version: u16, version: &str) -> JdkInfo {
         home,
         version: version.to_owned(),
         major_version,
+        vendor: Some("Amazon Corretto".to_owned()),
     }
 }
 
 #[test]
 fn wizard_java_version_combo_lists_detected_first_then_26_to_8_descending() {
-    let fake_jdks = vec![fake_jdk(11, "11.0.24"), fake_jdk(21, "21.0.5")];
+    let fake_jdks = vec![fake_jdk(21, "21.0.5"), fake_jdk(11, "11.0.24")];
     let ordered = ordered_java_versions_for_combo(&fake_jdks);
     assert_eq!(ordered[0], (JavaVersionSpec::JAVA_21, true));
     assert_eq!(ordered[1], (JavaVersionSpec::JAVA_11, true));
@@ -616,12 +617,12 @@ fn wizard_java_version_combo_lists_detected_first_then_26_to_8_descending() {
         .project_wizard
         .set_detected_jdks_for_test(JdkDiscoveryResult {
             jdks: fake_jdks,
-            preferred_index: Some(1),
+            preferred_index: Some(0),
         });
     let ctx = egui::Context::default();
     theme::setup(&ctx);
     let screen = egui::Vec2::new(1280.0, 800.0);
-    click_wizard_text(&ctx, &mut app, screen, "Java 21 (LTS) · Detectado");
+    click_wizard_text(&ctx, &mut app, screen, "Amazon Corretto · Java 21");
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
         ..Default::default()
@@ -631,12 +632,12 @@ fn wizard_java_version_combo_lists_detected_first_then_26_to_8_descending() {
     let texts = collect_all_texts(&out.shapes);
     let pos_21 = texts
         .iter()
-        .rposition(|t| t == "Java 21 (LTS) · Detectado")
-        .expect("Java 21 detectado no popup");
+        .rposition(|t| t == "Amazon Corretto · Java 21")
+        .expect("Amazon Corretto Java 21 detectado no popup");
     let pos_11 = texts
         .iter()
-        .position(|t| t == "Java 11 (LTS) · Detectado")
-        .expect("Java 11 detectado no popup");
+        .position(|t| t == "Amazon Corretto · Java 11")
+        .expect("Amazon Corretto Java 11 detectado no popup");
     let pos_26 = texts
         .iter()
         .position(|t| t == "Java 26")
@@ -674,11 +675,12 @@ fn wizard_extras_toggle_reveals_base_dir_workspace_option_cluster_and_manual_jdk
     let screen = egui::Vec2::new(1280.0, 800.0);
     assert!(!app.ui.project_wizard.extras_expanded);
     let collapsed = render_wizard_once(&ctx, &mut app, screen);
-    assert!(collapsed.iter().any(|t| t == "Extras ▾"));
+    assert!(collapsed.iter().any(|t| t == "Extras"));
+    assert!(!collapsed.iter().any(|t| t.contains('▾') || t.contains('▴')));
     assert!(!collapsed.iter().any(|t| t == "Pasta-base"));
     assert!(!collapsed.iter().any(|t| t == "Pasta JDK manual (opcional)"));
 
-    click_wizard_text(&ctx, &mut app, screen, "Extras ▾");
+    click_wizard_text(&ctx, &mut app, screen, "Extras");
     assert!(app.ui.project_wizard.extras_expanded);
     let expanded = render_wizard_once(&ctx, &mut app, screen);
     assert!(expanded.iter().any(|t| t == "Pasta-base"));
@@ -713,7 +715,7 @@ fn wizard_advanced_stepper_continue_finish_and_fullscreen_without_legacy_corner_
 
     let simple_texts = render_wizard_once(&ctx, &mut app, screen);
     assert!(simple_texts.iter().any(|t| t == "Novo projeto"));
-    assert!(simple_texts.iter().any(|t| t == "×"));
+    assert!(!simple_texts.iter().any(|t| t == "×"));
     assert!(simple_texts.iter().any(|t| t == "Criar projeto"));
     assert!(!simple_texts.iter().any(|t| t == "1. Início"));
     let simple_joined = simple_texts.join(" ");

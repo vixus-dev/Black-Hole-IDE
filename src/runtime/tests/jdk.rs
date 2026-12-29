@@ -46,10 +46,23 @@ fn validate_jdk_home_accepts_versions_1_8_through_26_and_rejects_invalid_homes()
             .unwrap_or_else(|err| panic!("esperado JDK válido para {version}: {err}"));
         assert_eq!(info.major_version, expected_major);
         assert_eq!(info.version, version);
+        assert_eq!(info.vendor.as_deref(), Some("Test"));
         let spec = info.version_spec().unwrap();
         assert_eq!(spec.major, expected_major);
         assert_eq!(spec.is_lts, expected_lts);
     }
+
+    // Normaliza fornecedores conhecidos a partir do arquivo release (ex.: Amazon Corretto, Adoptium).
+    let corretto_home = create_fake_jdk(&root, "jdk21.0.13_1", "21.0.13.1", true, true);
+    fs::write(
+        corretto_home.join("release"),
+        "IMPLEMENTOR=\"Amazon.com Inc.\"\nIMPLEMENTOR_VERSION=\"Corretto-21.0.13.1\"\nJAVA_VERSION=\"21.0.13.1\"\n",
+    )
+    .unwrap();
+    let corretto_info = validate_jdk_home(&corretto_home).unwrap();
+    assert_eq!(corretto_info.vendor_label(), "Amazon Corretto");
+    assert_eq!(corretto_info.combo_label(), "Amazon Corretto · Java 21");
+    assert_eq!(corretto_info.runtime_short_label(), "Amazon Corretto 21");
 
     // JRE sem javac deve falhar com mensagem clara.
     let jre_only = create_fake_jdk(&root, "jre-21", "21.0.10", true, false);

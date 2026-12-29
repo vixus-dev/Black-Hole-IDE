@@ -1,4 +1,4 @@
-use super::common_step::{render_git_init_checkbox, text_edit_30};
+use super::common_step::{render_column_top_label, render_git_init_checkbox, text_edit_30};
 use super::modules_picker::render_modules_picker;
 use super::state::ProjectWizardState;
 use crate::app::workspace_ui::helpers::ide_secondary_button;
@@ -6,8 +6,8 @@ use crate::projects::{
     DEFAULT_MAVEN_VERSION, validate_java_package, validate_maven_coordinate_part,
     validate_maven_version,
 };
-use crate::theme::{ERROR, MUTED, SECONDARY, WARNING, label};
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use crate::theme::{ERROR, MUTED, SECONDARY, label};
+use eframe::egui::{self, RichText, Vec2};
 
 pub(super) fn render_maven_organization_step(
     ui: &mut egui::Ui,
@@ -17,8 +17,7 @@ pub(super) fn render_maven_organization_step(
     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
     ui.spacing_mut().interact_size.y = 30.0;
 
-    label(ui, "Coordenadas do pom.xml", MUTED, 12.0);
-    label(ui, "artifactId", SECONDARY, 12.0);
+    render_column_top_label(ui, "artifactId", content_w);
     let auto_btn_w = if wizard.artifact_id_user_edited {
         56.0
     } else {
@@ -77,25 +76,14 @@ pub(super) fn render_maven_organization_step(
             "Ex.: com.gemini.inc",
             content_w,
         );
-
-        egui::Frame::new()
-            .fill(WARNING.gamma_multiply(0.11))
-            .stroke(Stroke::new(1.0, WARNING.gamma_multiply(0.7)))
-            .corner_radius(5)
-            .inner_margin(egui::Margin::symmetric(8, 5))
-            .show(ui, |ui| {
-                ui.set_max_width((content_w - 18.0).max(160.0));
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(
-                            "Aviso: cada '.' no groupId cria uma subpasta em src/main/java/ (ex.: com.gemini.inc -> src/main/java/com/gemini/inc/Main.java).",
-                        )
-                        .size(11.0)
-                        .color(WARNING),
-                    )
-                    .wrap(),
-                );
-            });
+        ui.label(
+            RichText::new("Cada '.' no groupId cria uma subpasta em src/main/java/.")
+                .size(11.0)
+                .color(MUTED),
+        )
+        .on_hover_text(
+            "Ex.: com.gemini.inc gera src/main/java/com/gemini/inc/Main.java.",
+        );
 
         let trimmed_group = wizard.group_id_input.trim();
         if trimmed_group.is_empty() {
@@ -119,10 +107,7 @@ pub(super) fn render_maven_organization_step(
     );
 
     ui.add_space(4.0);
-    ui.checkbox(
-        &mut wizard.create_main_class,
-        "Criar classe Main (Main.java)",
-    );
+    ui.checkbox(&mut wizard.create_main_class, "Gerar Main.java");
 
     ui.add_space(4.0);
     ui.separator();
@@ -146,10 +131,7 @@ pub(super) fn render_maven_organization_step(
     };
     ui.add_enabled(
         mvn_available,
-        egui::Checkbox::new(
-            &mut wizard.generate_maven_wrapper,
-            "Gerar Maven Wrapper (mvnw / mvnw.cmd)",
-        ),
+        egui::Checkbox::new(&mut wizard.generate_maven_wrapper, "Gerar Maven Wrapper"),
     )
     .on_hover_text(&mvn_tip)
     .on_disabled_hover_text(&mvn_tip);

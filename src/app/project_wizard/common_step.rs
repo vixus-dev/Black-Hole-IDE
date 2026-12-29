@@ -1,13 +1,12 @@
+use super::chrome::draw_chevron_button;
 use super::state::ProjectWizardState;
-use crate::app::java_project_widgets::{detected_jdk_for_version, render_java_version_combo};
+use crate::app::java_project_widgets::render_java_version_combo;
 use crate::app::workspace_ui::helpers::{draw_cluster_swatch, ide_secondary_button};
+use crate::icons::{self, Icon};
 use crate::projects::validate_project_name;
-use crate::theme::{
-    ACCENT, BORDER, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SUCCESS, TEXT, WARNING, label,
-};
+use crate::theme::{BORDER, EDITOR, ERROR, SECONDARY, SUCCESS, WARNING, label};
 use crate::workspace::Cluster;
 use eframe::egui::{self, Align, Align2, CornerRadius, Layout, RichText, Stroke, TextEdit, Vec2};
-use std::path::Path;
 
 pub(super) enum CommonStepAction {
     BrowseBaseDir,
@@ -30,6 +29,16 @@ pub(super) fn text_edit_30(
     )
 }
 
+pub(super) fn render_column_top_label(ui: &mut egui::Ui, text: &str, width: f32) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(width.max(60.0), 26.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            label(ui, text, SECONDARY, 12.0);
+        },
+    );
+}
+
 pub(super) fn render_start_step(
     ui: &mut egui::Ui,
     wizard: &mut ProjectWizardState,
@@ -38,10 +47,10 @@ pub(super) fn render_start_step(
     name_hint: &str,
 ) -> Vec<CommonStepAction> {
     let mut actions = Vec::new();
-    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
     ui.spacing_mut().interact_size.y = 30.0;
 
-    label(ui, "Nome do projeto", SECONDARY, 12.0);
+    render_column_top_label(ui, "Nome do projeto", content_w);
     text_edit_30(ui, &mut wizard.project_name, name_hint, content_w);
     let trimmed_name = wizard.project_name.trim();
     if !trimmed_name.is_empty()
@@ -50,101 +59,41 @@ pub(super) fn render_start_step(
         ui.label(RichText::new(err).size(11.5).color(ERROR));
     }
 
-    let final_path = wizard.display_target_path();
-    ui.add(
-        egui::Label::new(
-            RichText::new(format!("Pasta final: {final_path}"))
-                .size(11.5)
-                .color(MUTED),
-        )
-        .truncate(),
-    )
-    .on_hover_text(final_path);
-
     ui.add_space(4.0);
     label(ui, "Versão Java", SECONDARY, 12.0);
-    if let Some(next_spec) = render_java_version_combo(
+    if let Some(choice) = render_java_version_combo(
         ui,
         "project-wizard-java-version",
         wizard.java_version,
+        wizard.selected_detected_jdk_home.as_deref(),
         &wizard.detected_jdks,
         wizard.jdk_discovery_in_progress,
-        true,
         content_w,
     ) {
-        wizard.java_version = next_spec;
+        wizard.java_version = choice.version;
+        wizard.selected_detected_jdk_home = choice.jdk_home;
         wizard.java_version_user_selected = true;
     }
 
     ui.add_space(4.0);
-    let extras_summary = build_extras_summary(wizard, clusters);
-    ui.horizontal(|ui| {
-        let toggle_txt = if wizard.extras_expanded {
-            "Extras ▴"
-        } else {
-            "Extras ▾"
-        };
-        let active = wizard.extras_expanded;
-        let btn = egui::Button::new(
-            RichText::new(toggle_txt)
-                .size(12.0)
-                .strong()
-                .color(if active { ACCENT } else { TEXT }),
-        )
-        .fill(if active {
-            ACCENT.gamma_multiply(0.14)
-        } else {
-            RAISED
-        })
-        .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
-        .corner_radius(CornerRadius::same(6))
-        .min_size(Vec2::new(88.0, 28.0));
-        if ui
-            .add(btn)
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            wizard.extras_expanded = !wizard.extras_expanded;
-        }
-
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(&extras_summary).size(11.5).color(MUTED)).truncate(),
-            )
-            .on_hover_text(&extras_summary);
-        });
-    });
+    if draw_chevron_button(
+        ui,
+        "Extras",
+        wizard.extras_expanded,
+        wizard.extras_expanded,
+        88.0,
+        28.0,
+    )
+    .clicked()
+    {
+        wizard.extras_expanded = !wizard.extras_expanded;
+    }
 
     if wizard.extras_expanded {
         render_extras_panel(ui, wizard, clusters, content_w, &mut actions);
     }
 
     actions
-}
-
-fn build_extras_summary(wizard: &ProjectWizardState, clusters: &[Cluster]) -> String {
-    let base_leaf = Path::new(wizard.base_dir_input.trim())
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Pasta-base");
-    let jdk_part = if !wizard.manual_jdk_input.trim().is_empty() {
-        "JDK manual".to_owned()
-    } else if detected_jdk_for_version(&wizard.detected_jdks, wizard.java_version).is_some() {
-        format!("JDK {} Auto", wizard.java_version.display_code())
-    } else {
-        "JDK Auto".to_owned()
-    };
-    if let Some(cluster_name) = wizard
-        .selected_cluster_id
-        .as_deref()
-        .and_then(|id| clusters.iter().find(|c| c.id == id))
-        .map(|c| c.name.as_str())
-    {
-        format!("{base_leaf} · {cluster_name} · {jdk_part}")
-    } else {
-        format!("{base_leaf} · {jdk_part}")
-    }
 }
 
 fn render_extras_panel(
@@ -258,7 +207,7 @@ fn render_extras_panel(
                 text_edit_30(
                     ui,
                     &mut wizard.manual_jdk_input,
-                    "Automático (usar JDK detectado)",
+                    "Usar JDK selecionado acima",
                     jdk_input_w,
                 );
                 if ide_secondary_button(ui, "Pasta JDK…", Vec2::new(jdk_btn_w, 30.0))
@@ -279,19 +228,23 @@ fn render_extras_panel(
             if let Some(warning) = wizard.jdk_compatibility_warning() {
                 ui.add(egui::Label::new(RichText::new(warning).size(11.5).color(WARNING)).wrap());
             } else if has_manual && let Some(Ok(info)) = wizard.manual_jdk_status.as_ref() {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "JDK manual válido: {} ({})",
-                            info.version,
-                            info.home.display()
-                        ))
-                        .size(11.5)
-                        .color(SUCCESS),
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    icons::draw_inline(ui, Icon::Check, 12.0, SUCCESS);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "JDK manual válido: {} ({})",
+                                info.runtime_short_label(),
+                                info.home.display()
+                            ))
+                            .size(11.5)
+                            .color(SUCCESS),
+                        )
+                        .truncate(),
                     )
-                    .truncate(),
-                )
-                .on_hover_text(info.home.display().to_string());
+                    .on_hover_text(info.home.display().to_string());
+                });
             }
         });
 }
@@ -310,10 +263,7 @@ pub(super) fn render_git_init_checkbox(ui: &mut egui::Ui, wizard: &mut ProjectWi
     };
     ui.add_enabled(
         git_available,
-        egui::Checkbox::new(
-            &mut wizard.run_git_init,
-            "Inicializar repositório Git (git init)",
-        ),
+        egui::Checkbox::new(&mut wizard.run_git_init, "Inicializar Git"),
     )
     .on_hover_text(&git_tip)
     .on_disabled_hover_text(&git_tip);

@@ -1,4 +1,4 @@
-use super::common_step::{render_git_init_checkbox, text_edit_30};
+use super::common_step::{render_column_top_label, render_git_init_checkbox, text_edit_30};
 use super::state::ProjectWizardState;
 use crate::app::java_project_widgets::{ClasspathEditorAction, render_classpath_editor};
 use crate::projects::{ClasspathEntryKind, validate_java_package};
@@ -22,15 +22,12 @@ pub(super) fn render_java_organization_step(
     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
     ui.spacing_mut().interact_size.y = 30.0;
 
-    label(ui, "Organização Java", MUTED, 12.0);
-    label(ui, "Pacote base (opcional)", SECONDARY, 12.0);
+    render_column_top_label(ui, "Pacote base (opcional)", content_w);
     text_edit_30(ui, &mut wizard.base_package, "Ex.: com.empresa.app", content_w);
     ui.label(
-        RichText::new(
-            "Cada '.' cria uma subpasta em src/ (ex.: com.app -> src/com/app/Main.java).",
-        )
-        .size(11.0)
-        .color(MUTED),
+        RichText::new("Cada '.' cria uma subpasta em src/ (ex.: com.app → src/com/app).")
+            .size(11.0)
+            .color(MUTED),
     );
     let trimmed_pkg = wizard.base_package.trim();
     if !trimmed_pkg.is_empty()
@@ -49,10 +46,7 @@ pub(super) fn render_java_organization_step(
     );
 
     ui.add_space(4.0);
-    ui.checkbox(
-        &mut wizard.create_main_class,
-        "Criar classe Main (Main.java)",
-    );
+    ui.checkbox(&mut wizard.create_main_class, "Gerar Main.java");
 
     ui.add_space(4.0);
     ui.separator();

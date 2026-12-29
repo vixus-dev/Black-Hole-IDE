@@ -50,7 +50,7 @@ fn maven_simple_generates_valid_pom_for_java_8_and_java_21_and_matches_disk() {
     let pom_8 = cfg_8.preview_pom_xml().unwrap();
     assert!(pom_8.contains("<groupId>com.example</groupId>"));
     assert!(pom_8.contains("<artifactId>meu-projeto-8</artifactId>"));
-    assert!(pom_8.contains("<version>1.0-SNAPSHOT</version>"));
+    assert!(pom_8.contains("<version>0.0.1-SNAPSHOT</version>"));
     assert!(pom_8.contains("<maven.compiler.source>1.8</maven.compiler.source>"));
     assert!(pom_8.contains("<maven.compiler.target>1.8</maven.compiler.target>"));
     assert!(!pom_8.contains("<maven.compiler.release>"));

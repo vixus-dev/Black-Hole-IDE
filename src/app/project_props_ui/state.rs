@@ -1,4 +1,6 @@
-use crate::app::java_project_widgets::{ClasspathItem, detected_jdk_for_version};
+use crate::app::java_project_widgets::{
+    ClasspathItem, detected_jdk_for_version, find_selected_detected_jdk,
+};
 use crate::projects::{ClasspathEntryKind, JavaVersionSpec, LoadedProjectProperties, ProjectKind};
 use crate::runtime::{
     JdkDiscoveryHandle, JdkDiscoveryResult, JdkInfo, WakeCallback, discover_installed_jdks_async,
@@ -24,6 +26,7 @@ pub(in crate::app) struct ProjectPropsState {
     pub(in crate::app) metadata_existed: bool,
     pub(in crate::app) description: String,
     pub(in crate::app) java_version: JavaVersionSpec,
+    pub(in crate::app) selected_detected_jdk_home: Option<PathBuf>,
     pub(in crate::app) jdk_mode: ProjectJdkSelectionMode,
     pub(in crate::app) manual_jdk_input: String,
     manual_jdk_validated_input: String,
@@ -56,6 +59,7 @@ impl ProjectPropsState {
         self.metadata_existed = loaded.metadata_existed;
         self.description = loaded.metadata.description.unwrap_or_default();
         self.java_version = loaded.metadata.java_version;
+        self.selected_detected_jdk_home = None;
 
         let effective_jdk = workspace_project_jdk.or(loaded.metadata.jdk_home);
         if let Some(jdk_path) = effective_jdk {
@@ -110,6 +114,19 @@ impl ProjectPropsState {
 
     pub(in crate::app) fn apply_jdk_discovery(&mut self, result: JdkDiscoveryResult) {
         self.detected_jdks = result.jdks;
+        if self.selected_detected_jdk_home.is_none()
+            && let Some(jdk) = detected_jdk_for_version(&self.detected_jdks, self.java_version)
+        {
+            self.selected_detected_jdk_home = Some(jdk.home.clone());
+        }
+    }
+
+    pub(in crate::app) fn selected_detected_jdk(&self) -> Option<&JdkInfo> {
+        find_selected_detected_jdk(
+            &self.detected_jdks,
+            self.java_version,
+            self.selected_detected_jdk_home.as_deref(),
+        )
     }
 
     #[cfg(test)]
@@ -160,8 +177,7 @@ impl ProjectPropsState {
         match self.jdk_mode {
             ProjectJdkSelectionMode::WorkspaceDefault => Ok(None),
             ProjectJdkSelectionMode::DetectedForVersion => {
-                let Some(jdk) = detected_jdk_for_version(&self.detected_jdks, self.java_version)
-                else {
+                let Some(jdk) = self.selected_detected_jdk() else {
                     return Err(format!(
                         "Nenhum JDK {} foi detectado automaticamente. Escolha 'Pasta JDK manual' ou 'Usar padrão do Workspace'.",
                         self.java_version.display_code()

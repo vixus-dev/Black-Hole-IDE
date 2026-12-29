@@ -3,9 +3,8 @@ mod state;
 use super::BlackHoleApp;
 use super::java_project_widgets::{
     ClasspathEditorAction, ClasspathItem, ManualJdkWidgetAction, add_classpath_dir_item,
-    add_classpath_jar_item, detected_jdk_for_version, render_classpath_editor,
-    render_java_version_combo, render_manual_jdk_input, set_classpath_item_kind,
-    toggle_workspace_lib_item,
+    add_classpath_jar_item, render_classpath_editor, render_java_version_combo,
+    render_manual_jdk_input, set_classpath_item_kind, toggle_workspace_lib_item,
 };
 use super::workspace_ui::helpers::{ide_primary_button, ide_secondary_button};
 use crate::documents::same_file_path;
@@ -454,16 +453,17 @@ fn render_project_jdk_section(
     manual_action: &mut Option<ManualJdkWidgetAction>,
 ) {
     label(ui, "Versão do Java e JDK do projeto", MUTED, 12.0);
-    if let Some(next_spec) = render_java_version_combo(
+    if let Some(choice) = render_java_version_combo(
         ui,
         "project-props-java-version",
         state.java_version,
+        state.selected_detected_jdk_home.as_deref(),
         &state.detected_jdks,
         state.jdk_discovery_in_progress,
-        false,
         content_w,
     ) {
-        state.java_version = next_spec;
+        state.java_version = choice.version;
+        state.selected_detected_jdk_home = choice.jdk_home;
         state.error = None;
     }
 
@@ -485,12 +485,15 @@ fn render_project_jdk_section(
             state.jdk_mode = ProjectJdkSelectionMode::WorkspaceDefault;
             state.error = None;
         }
-        let detected_for_ver = detected_jdk_for_version(&state.detected_jdks, state.java_version);
+        let detected_for_ver = state.selected_detected_jdk();
+        let detected_btn_label = detected_for_ver
+            .map(JdkInfo::runtime_short_label)
+            .unwrap_or_else(|| format!("JDK {}", state.java_version.display_code()));
         ui.add_enabled_ui(detected_for_ver.is_some(), |ui| {
             if ui
                 .selectable_label(
                     state.jdk_mode == ProjectJdkSelectionMode::DetectedForVersion,
-                    format!("JDK {} detectado", state.java_version.display_code()),
+                    detected_btn_label,
                 )
                 .clicked()
             {
@@ -514,14 +517,14 @@ fn render_project_jdk_section(
         ProjectJdkSelectionMode::WorkspaceDefault => {
             let summary = if let Some(info) = workspace_jdk_info {
                 format!(
-                    "● Padrão do Workspace: JDK {} ({})",
-                    info.version,
+                    "Padrão do Workspace: {} ({})",
+                    info.runtime_short_label(),
                     info.home.display()
                 )
             } else if let Some(path) = workspace_jdk_configured {
-                format!("● Padrão do Workspace configurado: {}", path.display())
+                format!("Padrão do Workspace configurado: {}", path.display())
             } else {
-                "● Padrão do Workspace: JDK automático do sistema".to_owned()
+                "Padrão do Workspace: JDK automático do sistema".to_owned()
             };
             ui.add(
                 egui::Label::new(RichText::new(&summary).size(11.5).color(SECONDARY)).truncate(),
@@ -532,7 +535,7 @@ fn render_project_jdk_section(
             {
                 ui.label(
                     RichText::new(format!(
-                        "⚠ O JDK padrão atual ({}) é anterior à versão alvo {}.",
+                        "O JDK padrão atual ({}) é anterior à versão alvo {}.",
                         info.version,
                         state.java_version.display_label()
                     ))
@@ -544,26 +547,28 @@ fn render_project_jdk_section(
         ProjectJdkSelectionMode::DetectedForVersion => {
             if state.jdk_discovery_in_progress {
                 ui.label(
-                    RichText::new("● Buscando JDKs instalados na máquina…")
+                    RichText::new("Buscando JDKs instalados…")
                         .size(11.5)
                         .color(SECONDARY),
                 );
-            } else if let Some(jdk) =
-                detected_jdk_for_version(&state.detected_jdks, state.java_version)
-            {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "✓ JDK {} do projeto: {}",
-                            jdk.version,
-                            jdk.home.display()
-                        ))
-                        .size(11.5)
-                        .color(crate::theme::SUCCESS),
+            } else if let Some(jdk) = state.selected_detected_jdk() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    icons::draw_inline(ui, Icon::Check, 12.0, crate::theme::SUCCESS);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{} ({})",
+                                jdk.runtime_short_label(),
+                                jdk.home.display()
+                            ))
+                            .size(11.5)
+                            .color(crate::theme::SUCCESS),
+                        )
+                        .truncate(),
                     )
-                    .truncate(),
-                )
-                .on_hover_text(jdk.home.display().to_string());
+                    .on_hover_text(jdk.home.display().to_string());
+                });
             } else {
                 ui.label(
                     RichText::new(format!(

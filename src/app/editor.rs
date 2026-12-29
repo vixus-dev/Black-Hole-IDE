@@ -630,8 +630,8 @@ impl BlackHoleApp {
         let is_focused = pane_id == self.editor.layout.focused_editor;
         let compact = pane_rect.width() < 360.0;
         let bar_height = pane_tab_bar_height(pane_rect);
-        let bar_rect =
-            Rect::from_min_size(ui.cursor().min, Vec2::new(pane_rect.width(), bar_height));
+        let (bar_rect, _) =
+            ui.allocate_exact_size(Vec2::new(pane_rect.width(), bar_height), Sense::hover());
 
         ui.painter().rect_filled(bar_rect, 0.0, CANVAS);
         let top_border = if editor_pane_count > 1 && is_focused {
@@ -662,220 +662,209 @@ impl BlackHoleApp {
 
         let tabs_w = bar_rect.width().max(24.0);
 
-        ui.allocate_ui_with_layout(
-            Vec2::new(bar_rect.width(), bar_height),
-            Layout::left_to_right(Align::Center),
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bar_rect)
+                .layout(Layout::left_to_right(Align::Min)),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-
-                // Abas desta divisão
-                ui.allocate_ui_with_layout(
-                    Vec2::new(tabs_w, bar_height),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        egui::ScrollArea::horizontal()
-                            .id_salt(("tabs-scroll", pane_id))
-                            .max_width(tabs_w)
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                            )
-                            .show(ui, |ui| {
-                                ui.set_min_height(bar_height);
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
-                                    for &id in &pane_tabs {
-                                        let Some(d) =
-                                            self.editor.documents.iter().find(|d| d.id == id)
-                                        else {
-                                            continue;
-                                        };
-                                        let active = id == pane_active;
-                                        let is_dragged_tab = matches!(
-                                            &self.editor.layout.drag,
-                                            Some(SplitDragPayload::Tab {
-                                                source_pane_id,
-                                                doc_id,
-                                                ..
-                                            }) if *source_pane_id == pane_id && *doc_id == id
-                                        );
-                                        let (tab_icon, tab_icon_color) =
-                                            file_icon_for_name(&d.name);
-                                        let tab_icon_color = if is_dragged_tab {
-                                            tab_icon_color.gamma_multiply(0.4)
-                                        } else {
-                                            tab_icon_color
-                                        };
-                                        let name = format!(
-                                            "{}{}",
-                                            d.name,
-                                            if d.is_dirty() { "  •" } else { "" }
-                                        );
-                                        let font_size = if compact { 12.0 } else { 13.0 };
-                                        let font_id = FontId::proportional(font_size);
-                                        let galley = ui.fonts_mut(|f| {
-                                            f.layout_no_wrap(
-                                                name.clone(),
-                                                font_id,
-                                                if is_dragged_tab {
-                                                    SECONDARY.gamma_multiply(0.45)
-                                                } else if active {
-                                                    TEXT
-                                                } else {
-                                                    SECONDARY
-                                                },
-                                            )
-                                        });
-                                        let pad_x = if compact { 8.0 } else { 12.0 };
-                                        let icon_size = 16.0;
-                                        let gap = 8.0;
-                                        let min_tab_w = if compact { 96.0 } else { 120.0 };
-                                        let tab_w = (pad_x
-                                            + icon_size
-                                            + gap
-                                            + galley.size().x
-                                            + gap
-                                            + 16.0
-                                            + pad_x)
-                                            .max(min_tab_w);
-                                        let (rect, resp) = ui.allocate_exact_size(
-                                            Vec2::new(tab_w, bar_height),
-                                            Sense::click_and_drag(),
-                                        );
-                                        let resp =
-                                            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                                        let hovered = resp.hovered();
-
-                                        let tab_rect = Rect::from_min_max(
-                                            Pos2::new(rect.left(), rect.top() + 1.0),
-                                            Pos2::new(rect.right(), rect.bottom()),
-                                        );
-                                        let fill = if active {
-                                            EDITOR
-                                        } else if hovered {
-                                            SURFACE
-                                        } else {
-                                            CANVAS
-                                        };
-                                        ui.painter().rect_filled(
-                                            tab_rect,
-                                            CornerRadius {
-                                                nw: 4,
-                                                ne: 4,
-                                                sw: 0,
-                                                se: 0,
-                                            },
-                                            fill,
-                                        );
-
-                                        if active {
-                                            let accent_color = if is_focused {
-                                                ACCENT
-                                            } else {
-                                                ACCENT.gamma_multiply(0.45)
-                                            };
-                                            let bar = Rect::from_min_max(
-                                                tab_rect.left_top(),
-                                                Pos2::new(tab_rect.right(), tab_rect.top() + 2.0),
-                                            );
-                                            ui.painter().rect_filled(
-                                                bar,
-                                                CornerRadius {
-                                                    nw: 4,
-                                                    ne: 4,
-                                                    sw: 0,
-                                                    se: 0,
-                                                },
-                                                accent_color,
-                                            );
-                                        }
-
-                                        ui.painter().vline(
-                                            rect.right() - 1.0,
-                                            (rect.top() + 4.0)..=(rect.bottom() - 4.0),
-                                            Stroke::new(1.0, BORDER),
-                                        );
-
-                                        let icon_rect = Rect::from_center_size(
-                                            egui::pos2(
-                                                rect.left() + pad_x + icon_size * 0.5,
-                                                rect.center().y,
-                                            ),
-                                            Vec2::splat(icon_size),
-                                        );
-                                        icons::draw(
-                                            ui.painter(),
-                                            icon_rect,
-                                            tab_icon,
-                                            tab_icon_color,
-                                        );
-
-                                        let text_pos = egui::pos2(
-                                            icon_rect.right() + gap,
-                                            rect.center().y - galley.size().y * 0.5,
-                                        );
-                                        let text_color = if is_dragged_tab {
+                ui.set_clip_rect(bar_rect.intersect(ui.clip_rect()));
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                egui::ScrollArea::horizontal()
+                    .id_salt(("tabs-scroll", pane_id))
+                    .max_width(tabs_w)
+                    .max_height(bar_height)
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            for &id in &pane_tabs {
+                                let Some(d) = self.editor.documents.iter().find(|d| d.id == id)
+                                else {
+                                    continue;
+                                };
+                                let active = id == pane_active;
+                                let is_dragged_tab = matches!(
+                                    &self.editor.layout.drag,
+                                    Some(SplitDragPayload::Tab {
+                                        source_pane_id,
+                                        doc_id,
+                                        ..
+                                    }) if *source_pane_id == pane_id && *doc_id == id
+                                );
+                                let (tab_icon, tab_icon_color) = file_icon_for_name(&d.name);
+                                let tab_icon_color = if is_dragged_tab {
+                                    tab_icon_color.gamma_multiply(0.4)
+                                } else {
+                                    tab_icon_color
+                                };
+                                let name =
+                                    format!("{}{}", d.name, if d.is_dirty() { "  •" } else { "" });
+                                let font_size = if compact { 12.0 } else { 13.0 };
+                                let font_id = FontId::proportional(font_size);
+                                let galley = ui.fonts_mut(|f| {
+                                    f.layout_no_wrap(
+                                        name.clone(),
+                                        font_id,
+                                        if is_dragged_tab {
                                             SECONDARY.gamma_multiply(0.45)
-                                        } else if active || hovered {
+                                        } else if active {
                                             TEXT
                                         } else {
                                             SECONDARY
-                                        };
-                                        ui.painter().galley(text_pos, galley, text_color);
-
-                                        let close_rect = Rect::from_center_size(
-                                            egui::pos2(rect.right() - pad_x - 8.0, rect.center().y),
-                                            Vec2::splat(16.0),
-                                        );
-                                        let close_key = self
-                                            .ui
-                                            .preferences
-                                            .shortcuts
-                                            .get(crate::settings::ShortcutAction::CloseTab)
-                                            .format_label();
-                                        let close_resp = ui
-                                            .interact(
-                                                close_rect,
-                                                ui.scope_id().with((
-                                                    "editor-tab-close",
-                                                    pane_id,
-                                                    id,
-                                                )),
-                                                Sense::click(),
-                                            )
-                                            .on_hover_text(format!("Fechar aba · {close_key}"))
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                        if close_resp.hovered() {
-                                            ui.painter().rect_filled(close_rect, 4.0, RAISED);
-                                        }
-                                        icons::draw(
-                                            ui.painter(),
-                                            close_rect.shrink(3.0),
-                                            Icon::Close,
-                                            if active || close_resp.hovered() {
-                                                TEXT
-                                            } else {
-                                                SECONDARY
-                                            },
-                                        );
-
-                                        if close_resp.clicked() {
-                                            close = Some(id);
-                                        } else if resp.drag_started()
-                                            && !close_resp.is_pointer_button_down_on()
-                                        {
-                                            start_drag = Some(SplitDragPayload::Tab {
-                                                source_pane_id: pane_id,
-                                                doc_id: id,
-                                                label: d.name.clone(),
-                                            });
-                                        } else if resp.clicked() {
-                                            choose = Some(id);
-                                        }
-                                    }
+                                        },
+                                    )
                                 });
-                            });
-                    },
-                );
+                                let pad_x = if compact { 8.0 } else { 12.0 };
+                                let icon_size = 16.0;
+                                let gap = 8.0;
+                                let min_tab_w = if compact { 96.0 } else { 120.0 };
+                                let tab_w = (pad_x
+                                    + icon_size
+                                    + gap
+                                    + galley.size().x
+                                    + gap
+                                    + 16.0
+                                    + pad_x)
+                                    .max(min_tab_w);
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(tab_w, bar_height),
+                                    Sense::click_and_drag(),
+                                );
+                                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                let hovered = resp.hovered();
+
+                                let tab_rect = Rect::from_min_max(
+                                    Pos2::new(rect.left(), bar_rect.top() + 1.0),
+                                    Pos2::new(
+                                        rect.right(),
+                                        if active {
+                                            bar_rect.bottom()
+                                        } else {
+                                            bar_rect.bottom() - 1.0
+                                        },
+                                    ),
+                                );
+                                let fill = if active {
+                                    EDITOR
+                                } else if hovered {
+                                    SURFACE
+                                } else {
+                                    CANVAS
+                                };
+                                ui.painter().rect_filled(
+                                    tab_rect,
+                                    CornerRadius {
+                                        nw: 4,
+                                        ne: 4,
+                                        sw: 0,
+                                        se: 0,
+                                    },
+                                    fill,
+                                );
+
+                                if active {
+                                    let accent_color = if is_focused {
+                                        ACCENT
+                                    } else {
+                                        ACCENT.gamma_multiply(0.45)
+                                    };
+                                    let bar = Rect::from_min_max(
+                                        tab_rect.left_top(),
+                                        Pos2::new(tab_rect.right(), tab_rect.top() + 2.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bar,
+                                        CornerRadius {
+                                            nw: 4,
+                                            ne: 4,
+                                            sw: 0,
+                                            se: 0,
+                                        },
+                                        accent_color,
+                                    );
+                                }
+
+                                ui.painter().vline(
+                                    tab_rect.right() - 1.0,
+                                    (tab_rect.top() + 4.0)..=(tab_rect.bottom() - 4.0),
+                                    Stroke::new(1.0, BORDER),
+                                );
+
+                                let icon_rect = Rect::from_center_size(
+                                    egui::pos2(
+                                        tab_rect.left() + pad_x + icon_size * 0.5,
+                                        tab_rect.center().y,
+                                    ),
+                                    Vec2::splat(icon_size),
+                                );
+                                icons::draw(ui.painter(), icon_rect, tab_icon, tab_icon_color);
+
+                                let text_pos = egui::pos2(
+                                    icon_rect.right() + gap,
+                                    tab_rect.center().y - galley.size().y * 0.5,
+                                );
+                                let text_color = if is_dragged_tab {
+                                    SECONDARY.gamma_multiply(0.45)
+                                } else if active || hovered {
+                                    TEXT
+                                } else {
+                                    SECONDARY
+                                };
+                                ui.painter().galley(text_pos, galley, text_color);
+
+                                let close_rect = Rect::from_center_size(
+                                    egui::pos2(
+                                        tab_rect.right() - pad_x - 8.0,
+                                        tab_rect.center().y,
+                                    ),
+                                    Vec2::splat(16.0),
+                                );
+                                let close_key = self
+                                    .ui
+                                    .preferences
+                                    .shortcuts
+                                    .get(crate::settings::ShortcutAction::CloseTab)
+                                    .format_label();
+                                let close_resp = ui
+                                    .interact(
+                                        close_rect,
+                                        ui.scope_id().with(("editor-tab-close", pane_id, id)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_text(format!("Fechar aba · {close_key}"))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if close_resp.hovered() {
+                                    ui.painter().rect_filled(close_rect, 4.0, RAISED);
+                                }
+                                icons::draw(
+                                    ui.painter(),
+                                    close_rect.shrink(3.0),
+                                    Icon::Close,
+                                    if active || close_resp.hovered() {
+                                        TEXT
+                                    } else {
+                                        SECONDARY
+                                    },
+                                );
+
+                                if close_resp.clicked() {
+                                    close = Some(id);
+                                } else if resp.drag_started()
+                                    && !close_resp.is_pointer_button_down_on()
+                                {
+                                    start_drag = Some(SplitDragPayload::Tab {
+                                        source_pane_id: pane_id,
+                                        doc_id: id,
+                                        label: d.name.clone(),
+                                    });
+                                } else if resp.clicked() {
+                                    choose = Some(id);
+                                }
+                            }
+                        });
+                    });
             },
         );
 
@@ -898,6 +887,7 @@ impl BlackHoleApp {
         pane_rect: Rect,
         editor_pane_count: usize,
     ) {
+        ui.spacing_mut().item_spacing.y = 0.0;
         self.pane_tabs_ui(ui, pane_id, pane_rect, editor_pane_count);
 
         let pane_active = self

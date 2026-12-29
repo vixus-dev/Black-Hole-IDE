@@ -318,7 +318,8 @@ pub fn validate_jdk_home(home: &Path) -> Result<JdkInfo, String> {
         ));
     }
 
-    let version = read_jdk_version(&safe_home, &javac_bin)?;
+    let release_content = fs::read_to_string(safe_home.join("release")).ok();
+    let version = read_jdk_version(release_content.as_deref(), &javac_bin)?;
     let major_version = JavaVersionSpec::parse_major_number(&version).ok_or_else(|| {
         format!(
             "Não foi possível identificar a versão do JDK em {} (versão informada: '{version}').",
@@ -331,11 +332,13 @@ pub fn validate_jdk_home(home: &Path) -> Result<JdkInfo, String> {
             safe_home.display()
         ));
     }
+    let vendor = detect_jdk_vendor(&safe_home, release_content.as_deref());
 
     Ok(JdkInfo {
         home: safe_home,
         version,
         major_version,
+        vendor,
         java_bin,
         javac_bin,
     })
@@ -389,17 +392,85 @@ fn exe_name(stem: &str) -> String {
     }
 }
 
-fn read_jdk_version(home: &Path, javac_bin: &Path) -> Result<String, String> {
-    let release_file = home.join("release");
-    if let Ok(content) = fs::read_to_string(&release_file) {
-        for line in content.lines() {
-            if let Some(value) = line.strip_prefix("JAVA_VERSION=") {
-                let trimmed = value.trim().trim_matches('"');
-                if !trimmed.is_empty() {
-                    return Ok(trimmed.to_owned());
-                }
+fn read_release_field<'a>(content: &'a str, key: &str) -> Option<&'a str> {
+    let prefix = format!("{key}=");
+    for line in content.lines() {
+        if let Some(value) = line.strip_prefix(&prefix) {
+            let trimmed = value.trim().trim_matches('"').trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
             }
         }
+    }
+    None
+}
+
+fn normalize_vendor_hint(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("corretto") || lower.contains("amazon") {
+        return Some("Amazon Corretto".to_owned());
+    }
+    if lower.contains("adoptium") || lower.contains("temurin") {
+        return Some("Eclipse Adoptium".to_owned());
+    }
+    if lower.contains("microsoft") {
+        return Some("Microsoft OpenJDK".to_owned());
+    }
+    if lower.contains("zulu") || lower.contains("azul") {
+        return Some("Azul Zulu".to_owned());
+    }
+    if lower.contains("bellsoft") || lower.contains("liberica") {
+        return Some("BellSoft Liberica".to_owned());
+    }
+    if lower.contains("graalvm") {
+        return Some("GraalVM".to_owned());
+    }
+    if lower.contains("jetbrains") {
+        return Some("JetBrains Runtime".to_owned());
+    }
+    if lower.contains("semeru") || lower.contains("ibm") {
+        return Some("IBM Semeru".to_owned());
+    }
+    if lower.contains("sapmachine") || lower.contains("sap se") {
+        return Some("SapMachine".to_owned());
+    }
+    if lower.contains("red hat") {
+        return Some("Red Hat OpenJDK".to_owned());
+    }
+    if lower.contains("oracle") {
+        return Some("Oracle JDK".to_owned());
+    }
+    None
+}
+
+fn detect_jdk_vendor(home: &Path, release_content: Option<&str>) -> Option<String> {
+    if let Some(content) = release_content {
+        for key in ["IMPLEMENTOR_VERSION", "IMPLEMENTOR"] {
+            if let Some(val) = read_release_field(content, key)
+                && let Some(known) = normalize_vendor_hint(val)
+            {
+                return Some(known);
+            }
+        }
+    }
+    let home_str = home.to_string_lossy();
+    if let Some(known) = normalize_vendor_hint(&home_str) {
+        return Some(known);
+    }
+    if let Some(content) = release_content
+        && let Some(implementor) = read_release_field(content, "IMPLEMENTOR")
+        && !implementor.eq_ignore_ascii_case("n/a")
+    {
+        return Some(implementor.to_owned());
+    }
+    None
+}
+
+fn read_jdk_version(release_content: Option<&str>, javac_bin: &Path) -> Result<String, String> {
+    if let Some(content) = release_content
+        && let Some(value) = read_release_field(content, "JAVA_VERSION")
+    {
+        return Ok(value.to_owned());
     }
     let mut cmd = Command::new(javac_bin);
     configure_child_command(&mut cmd);

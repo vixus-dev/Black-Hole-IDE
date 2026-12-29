@@ -135,7 +135,7 @@ fn maven_wizard_opens_from_context_menu_warns_group_dots_and_previews_pom() {
         .expect("preview do pom.xml válido");
     assert!(pom_xml.contains("<groupId>com.gemini.inc</groupId>"));
     assert!(pom_xml.contains("<artifactId>pedidos-api</artifactId>"));
-    assert!(pom_xml.contains("<version>1.0-SNAPSHOT</version>"));
+    assert!(pom_xml.contains("<version>0.0.1-SNAPSHOT</version>"));
 
     // Renderiza UI (rolando a coluna esquerda para percorrer Coordenadas/groupId) e verifica aviso e pom.xml
     let _ = raw;
@@ -148,8 +148,8 @@ fn maven_wizard_opens_from_context_menu_warns_group_dots_and_previews_pom() {
     );
     let joined = texts.join(" ");
     assert!(
-        joined.contains("cada '.' no groupId cria uma subpasta"),
-        "aviso explícito de subpastas no groupId deve ser exibido: {texts:?}"
+        joined.contains("Cada '.' no groupId cria uma subpasta"),
+        "aviso de subpastas no groupId deve ser exibido: {texts:?}"
     );
     assert!(
         joined.contains("<groupId>com.gemini.inc</groupId>"),
@@ -203,6 +203,7 @@ fn maven_modules_catalog_compatibility_alert_and_disk_generation() {
     app.ui.project_wizard.manual_dep_input = "org.apache.commons:commons-lang3:3.17.0".to_owned();
     app.ui.project_wizard.manual_dep_scope = MavenScope::Compile;
     app.ui.project_wizard.manual_dep_description = "Utilitários Apache para strings".to_owned();
+    app.ui.project_wizard.manual_dep_expanded = true;
     app.ui
         .project_wizard
         .add_manual_dependency_from_input()
@@ -630,11 +631,12 @@ fn presets_popover_hidden_by_default_opens_and_saves_named_preset() {
 
     assert!(!app.ui.project_wizard.presets_popover_open);
     let closed_texts = render_wizard_texts(&ctx, &mut app, screen);
-    assert!(closed_texts.iter().any(|t| t == "Presets ▾"));
+    assert!(closed_texts.iter().any(|t| t == "Presets"));
+    assert!(!closed_texts.iter().any(|t| t.contains('▾') || t.contains('▴')));
     assert!(!closed_texts.iter().any(|t| t == "Presets salvos"));
     assert!(!closed_texts.iter().any(|t| t == "Salvar preset atual…"));
 
-    click_wizard_label(&ctx, &mut app, screen, "Presets ▾");
+    click_wizard_label(&ctx, &mut app, screen, "Presets");
     assert!(app.ui.project_wizard.presets_popover_open);
     let open_texts = render_wizard_texts(&ctx, &mut app, screen);
     assert!(open_texts.iter().any(|t| t == "Presets salvos"));

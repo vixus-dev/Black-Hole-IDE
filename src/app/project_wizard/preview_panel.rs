@@ -1,78 +1,86 @@
 use super::state::{ProjectWizardState, WizardPreviewTab};
-use crate::app::java_project_widgets::detected_jdk_for_version;
 use crate::icons::{self, Icon};
-use crate::projects::{
-    DEFAULT_MAVEN_GROUP_ID, DEFAULT_MAVEN_VERSION, PlannedFile, PlannedFileKind,
-    ProjectCreationMode, ProjectKind, slugify_maven_artifact_id,
-};
+use crate::projects::{PlannedFile, PlannedFileKind, ProjectKind};
 use crate::theme::{
     ACCENT, BORDER, CANVAS, EDITOR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
 };
 use crate::workspace::Cluster;
-use eframe::egui::{self, Align, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{
+    self, Align, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2,
+};
 use std::path::Component;
 
 pub(super) fn render_preview_panel(
     ui: &mut egui::Ui,
     wizard: &mut ProjectWizardState,
-    clusters: &[Cluster],
-    rect: egui::Rect,
+    _clusters: &[Cluster],
+    rect: Rect,
 ) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-        let width = rect.width();
+        let header_h = 26.0;
+        let header_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
 
-        // Cabeçalho limpo sem badges de modo/versão nos cantos
-        ui.allocate_ui_with_layout(
-            Vec2::new(width, 24.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
+            ui.horizontal_centered(|ui| {
                 label(ui, "Preview ao vivo", MUTED, 12.0);
-                if let Ok(plan) = &wizard.cached_plan {
-                    ui.label(
-                        RichText::new(format!("· {} itens", plan.len()))
-                            .size(11.0)
-                            .color(MUTED),
-                    );
-                }
 
                 if wizard.kind == ProjectKind::Maven {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for (tab, title) in [
-                            (WizardPreviewTab::PomXml, "pom.xml"),
-                            (WizardPreviewTab::Tree, "Árvore"),
-                        ] {
-                            let active = wizard.preview_tab == tab;
-                            let btn = egui::Button::new(
-                                RichText::new(title).size(11.5).strong().color(if active {
-                                    CANVAS
-                                } else {
-                                    SECONDARY
-                                }),
-                            )
-                            .fill(if active { ACCENT } else { SURFACE })
-                            .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
-                            .corner_radius(CornerRadius::same(4))
-                            .min_size(Vec2::new(68.0, 22.0));
-                            if ui
-                                .add(btn)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                wizard.preview_tab = tab;
-                            }
-                        }
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        ui.spacing_mut().interact_size.y = 20.0;
+                        egui::Frame::new()
+                            .fill(EDITOR)
+                            .stroke(Stroke::new(1.0, BORDER))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(2))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
+                                    for (tab, title) in [
+                                        (WizardPreviewTab::Tree, "Árvore"),
+                                        (WizardPreviewTab::PomXml, "pom.xml"),
+                                    ] {
+                                        let active = wizard.preview_tab == tab;
+                                        let (seg_rect, seg_resp) = ui.allocate_exact_size(
+                                            Vec2::new(64.0, 20.0),
+                                            Sense::click(),
+                                        );
+                                        let seg_resp = seg_resp
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        let fill = if active {
+                                            ACCENT
+                                        } else if seg_resp.hovered() {
+                                            RAISED
+                                        } else {
+                                            egui::Color32::TRANSPARENT
+                                        };
+                                        ui.painter()
+                                            .rect_filled(seg_rect, CornerRadius::same(4), fill);
+                                        ui.painter().text(
+                                            seg_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            title,
+                                            FontId::proportional(11.5),
+                                            if active { CANVAS } else { SECONDARY },
+                                        );
+                                        if seg_resp.clicked() {
+                                            wizard.preview_tab = tab;
+                                        }
+                                    }
+                                });
+                            });
                     });
                 }
-            },
-        );
+            });
+        });
 
-        let summary_h = 84.0;
-        let box_bottom = (rect.bottom() - summary_h - 8.0).max(rect.top() + 120.0);
-        let box_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left(), rect.top() + 28.0),
-            egui::pos2(rect.right(), box_bottom),
+        let summary_h = 56.0;
+        let box_top = header_rect.bottom() + 6.0;
+        let box_bottom = (rect.bottom() - summary_h - 8.0).max(box_top + 100.0);
+        let box_rect = Rect::from_min_max(
+            Pos2::new(rect.left(), box_top),
+            Pos2::new(rect.right(), box_bottom),
         );
         ui.painter().rect(
             box_rect,
@@ -109,20 +117,13 @@ pub(super) fn render_preview_panel(
             }
         });
 
-        let summary_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left(), box_bottom + 8.0),
-            rect.max,
-        );
-        render_summary_card(ui, wizard, clusters, summary_rect);
+        let summary_rect =
+            Rect::from_min_max(Pos2::new(rect.left(), box_bottom + 8.0), rect.max);
+        render_summary_card(ui, wizard, summary_rect);
     });
 }
 
-fn render_summary_card(
-    ui: &mut egui::Ui,
-    wizard: &ProjectWizardState,
-    clusters: &[Cluster],
-    rect: egui::Rect,
-) {
+fn render_summary_card(ui: &mut egui::Ui, wizard: &ProjectWizardState, rect: Rect) {
     ui.painter().rect(
         rect,
         CornerRadius::same(6),
@@ -134,105 +135,45 @@ fn render_summary_card(
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.set_clip_rect(inner.intersect(ui.clip_rect()));
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+        ui.spacing_mut().interact_size.y = 18.0;
 
-        let runtime_value = if !wizard.manual_jdk_input.trim().is_empty() {
+        let (runtime_value, runtime_tip) = if !wizard.manual_jdk_input.trim().is_empty() {
             if let Some(Ok(info)) = wizard.manual_jdk_status.as_ref() {
-                format!("JDK {} manual", info.version)
+                (
+                    info.runtime_short_label(),
+                    format!("JDK {} · {}", info.version, info.home.display()),
+                )
             } else {
-                "JDK manual".to_owned()
-            }
-        } else if let Some(jdk) = detected_jdk_for_version(&wizard.detected_jdks, wizard.java_version)
-        {
-            format!("JDK {} (Detectado)", jdk.version)
-        } else {
-            format!("{} (Auto)", wizard.java_version.display_label())
-        };
-
-        let cluster_name = wizard
-            .selected_cluster_id
-            .as_deref()
-            .and_then(|id| clusters.iter().find(|c| c.id == id))
-            .map(|c| c.name.as_str());
-        let target_path = wizard.display_target_path();
-        let dest_value = if let Some(cluster) = cluster_name {
-            format!("{target_path} · {cluster}")
-        } else {
-            target_path
-        };
-
-        let (third_label, third_value) = match wizard.kind {
-            ProjectKind::Maven => {
-                let group = if wizard.mode == ProjectCreationMode::Advanced && wizard.use_group {
-                    let g = wizard.group_id_input.trim();
-                    if g.is_empty() {
-                        DEFAULT_MAVEN_GROUP_ID
-                    } else {
-                        g
-                    }
-                } else {
-                    DEFAULT_MAVEN_GROUP_ID
-                };
-                let artifact = if wizard.mode == ProjectCreationMode::Advanced {
-                    let a = wizard.artifact_id_input.trim();
-                    if a.is_empty() { "<artifact>" } else { a }.to_owned()
-                } else if wizard.project_name.trim().is_empty() {
-                    "<artifact>".to_owned()
-                } else {
-                    slugify_maven_artifact_id(wizard.project_name.trim())
-                };
-                let version = if wizard.mode == ProjectCreationMode::Advanced {
-                    let v = wizard.maven_version_input.trim();
-                    if v.is_empty() {
-                        DEFAULT_MAVEN_VERSION
-                    } else {
-                        v
-                    }
-                } else {
-                    DEFAULT_MAVEN_VERSION
-                };
-                let deps_count = if wizard.mode == ProjectCreationMode::Advanced {
-                    wizard.selected_modules.len() + wizard.manual_dependencies.len()
-                } else {
-                    0
-                };
                 (
-                    "Coordenada",
-                    format!("{group}:{artifact}:{version} · {deps_count} deps"),
+                    "JDK manual".to_owned(),
+                    wizard.manual_jdk_input.trim().to_owned(),
                 )
             }
-            ProjectKind::Java => {
-                let pkg = if wizard.mode == ProjectCreationMode::Advanced {
-                    let p = wizard.base_package.trim();
-                    if p.is_empty() { "(raiz src/)" } else { p }
-                } else {
-                    "(raiz src/)"
-                };
-                let cp_count = if wizard.mode == ProjectCreationMode::Advanced {
-                    wizard.classpath.len()
-                } else {
-                    0
-                };
-                (
-                    "Estrutura",
-                    format!("{pkg} · {cp_count} bibliotecas"),
-                )
-            }
+        } else if let Some(jdk) = wizard.selected_detected_jdk() {
+            (
+                jdk.runtime_short_label(),
+                format!("JDK {} · {}", jdk.version, jdk.home.display()),
+            )
+        } else {
+            let label = format!("Java {}", wizard.java_version.display_code());
+            (label.clone(), label)
         };
 
-        for (key, val) in [
-            ("Runtime", runtime_value),
-            ("Destino", dest_value),
-            (third_label, third_value),
+        let dest_value = wizard.display_target_path();
+
+        for (key, val, tip) in [
+            ("Runtime", runtime_value, runtime_tip),
+            ("Destino", dest_value.clone(), dest_value),
         ] {
             ui.horizontal(|ui| {
                 ui.add_sized(
-                    Vec2::new(72.0, 18.0),
+                    Vec2::new(60.0, 18.0),
                     egui::Label::new(RichText::new(key).size(11.0).color(MUTED)),
                 );
                 ui.add(
                     egui::Label::new(RichText::new(&val).size(11.0).color(SECONDARY)).truncate(),
                 )
-                .on_hover_text(&val);
+                .on_hover_text(&tip);
             });
         }
     });
