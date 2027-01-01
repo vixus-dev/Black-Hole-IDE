@@ -1,7 +1,26 @@
 //! Estruturas de protocolo JSON-RPC 2.0 e Language Server Protocol (LSP) usadas pelo Eclipse JDT LS.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+
+/// Formato `InsertTextFormat` LSP (`1 = PlainText`, `2 = Snippet`).
+pub const INSERT_TEXT_FORMAT_PLAIN_TEXT: u32 = 1;
+pub const INSERT_TEXT_FORMAT_SNIPPET: u32 = 2;
+
+/// Tag `CompletionItemTag` LSP (`1 = Deprecated`).
+pub const COMPLETION_ITEM_TAG_DEPRECATED: u32 = 1;
+
+/// Tags `DiagnosticTag` LSP (`1 = Unnecessary`, `2 = Deprecated`).
+pub const DIAGNOSTIC_TAG_UNNECESSARY: u32 = 1;
+pub const DIAGNOSTIC_TAG_DEPRECATED: u32 = 2;
+
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 /// Identificador JSON-RPC 2.0 (inteiro ou string).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -67,9 +86,11 @@ pub enum IncomingJsonRpc {
         method: String,
         params: Option<Value>,
     },
+    /// Erro de protocolo JSON-RPC com `"id": null` (ex.: `-32700` Parse error, `-32600` Invalid Request).
+    ProtocolError { error: JsonRpcError },
 }
 
-/// Classifica um payload JSON bruto em resposta, requisição ou notificação JSON-RPC 2.0.
+/// Classifica um payload JSON bruto em resposta, requisição, notificação ou erro de protocolo JSON-RPC 2.0.
 pub fn parse_incoming_jsonrpc(bytes: &[u8]) -> Result<IncomingJsonRpc, String> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|err| format!("Payload JSON-RPC inválido: {err}"))?;
@@ -104,6 +125,10 @@ pub fn parse_incoming_jsonrpc(bytes: &[u8]) -> Result<IncomingJsonRpc, String> {
             .transpose()
             .map_err(|err| format!("Campo 'error' JSON-RPC inválido: {err}"))?;
         Ok(IncomingJsonRpc::Response { id, result, error })
+    } else if let Some(err_val) = obj.get("error").filter(|v| !v.is_null()) {
+        let error = serde_json::from_value::<JsonRpcError>(err_val.clone())
+            .map_err(|err| format!("Campo 'error' JSON-RPC inválido: {err}"))?;
+        Ok(IncomingJsonRpc::ProtocolError { error })
     } else {
         Err("Mensagem JSON-RPC sem 'method' nem 'id' válido.".to_owned())
     }
@@ -123,12 +148,70 @@ pub struct LspRange {
     pub end: LspPosition,
 }
 
+/// Localização LSP (`uri` + `range`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspLocation {
+    pub uri: String,
+    pub range: LspRange,
+}
+
 /// Edição textual LSP (`range` + `newText`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LspTextEdit {
     pub range: LspRange,
     pub new_text: String,
+}
+
+/// Edição LSP 3.16+ que distingue intervalo de inserção e de substituição.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsertReplaceEdit {
+    pub new_text: String,
+    pub insert: LspRange,
+    pub replace: LspRange,
+}
+
+/// Edição principal de [`CompletionItem`] (`TextEdit` ou `InsertReplaceEdit`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CompletionTextEdit {
+    TextEdit(LspTextEdit),
+    InsertReplace(InsertReplaceEdit),
+}
+
+impl CompletionTextEdit {
+    pub fn as_text_edit(&self) -> Option<&LspTextEdit> {
+        match self {
+            Self::TextEdit(edit) => Some(edit),
+            Self::InsertReplace(_) => None,
+        }
+    }
+
+    pub fn as_insert_replace(&self) -> Option<&InsertReplaceEdit> {
+        match self {
+            Self::InsertReplace(edit) => Some(edit),
+            Self::TextEdit(_) => None,
+        }
+    }
+
+    pub fn new_text(&self) -> &str {
+        match self {
+            Self::TextEdit(edit) => edit.new_text.as_str(),
+            Self::InsertReplace(edit) => edit.new_text.as_str(),
+        }
+    }
+
+    /// Converte para [`LspTextEdit`] usando o intervalo `replace` quando for `InsertReplaceEdit`.
+    pub fn to_replace_text_edit(&self) -> LspTextEdit {
+        match self {
+            Self::TextEdit(edit) => edit.clone(),
+            Self::InsertReplace(edit) => LspTextEdit {
+                range: edit.replace,
+                new_text: edit.new_text.clone(),
+            },
+        }
+    }
 }
 
 /// Pasta de workspace LSP (`workspaceFolders`).
@@ -231,7 +314,7 @@ pub struct ClientCapabilities {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub process_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_info: Option<ClientInfo>,
@@ -306,13 +389,38 @@ pub struct DidCloseTextDocumentParams {
     pub text_document: TextDocumentIdentifier,
 }
 
-/// Modo de ativação de `textDocument/completion`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Modo de ativação de `textDocument/completion` (serializado como inteiro LSP `1`, `2` ou `3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CompletionTriggerKind {
     Invoked = 1,
     TriggerCharacter = 2,
     TriggerForIncompleteCompletions = 3,
+}
+
+impl Serialize for CompletionTriggerKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompletionTriggerKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        match u8::deserialize(deserializer)? {
+            1 => Ok(Self::Invoked),
+            2 => Ok(Self::TriggerCharacter),
+            3 => Ok(Self::TriggerForIncompleteCompletions),
+            other => Err(serde::de::Error::custom(format!(
+                "CompletionTriggerKind inválido: {other}"
+            ))),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,6 +429,15 @@ pub struct CompletionContext {
     pub trigger_kind: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trigger_character: Option<String>,
+}
+
+impl CompletionContext {
+    pub fn from_kind(kind: CompletionTriggerKind, trigger_character: Option<String>) -> Self {
+        Self {
+            trigger_kind: kind as u8,
+            trigger_character,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,6 +499,8 @@ pub struct CompletionItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preselect: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_text: Option<String>,
@@ -390,11 +509,28 @@ pub struct CompletionItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insert_text_format: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_edit: Option<LspTextEdit>,
+    pub insert_text_mode: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_edit: Option<CompletionTextEdit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_text_edits: Option<Vec<LspTextEdit>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_characters: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
+}
+
+impl CompletionItem {
+    /// Retorna `true` quando marcado como obsoleto via `deprecated: true` ou tag `Deprecated (1)`.
+    pub fn is_deprecated(&self) -> bool {
+        self.deprecated.unwrap_or(false)
+            || self
+                .tags
+                .as_deref()
+                .is_some_and(|tags| tags.contains(&COMPLETION_ITEM_TAG_DEPRECATED))
+    }
 }
 
 /// Lista estruturada de completion LSP.
@@ -452,8 +588,19 @@ pub enum DiagnosticCode {
     Str(String),
 }
 
-/// Diagnóstico publicado por `textDocument/publishDiagnostics`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeDescription {
+    pub href: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticRelatedInformation {
+    pub location: LspLocation,
+    pub message: String,
+}
+
+/// Diagnóstico publicado por `textDocument/publishDiagnostics`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostic {
     pub range: LspRange,
@@ -462,8 +609,16 @@ pub struct Diagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<DiagnosticCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_description: Option<CodeDescription>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_information: Option<Vec<DiagnosticRelatedInformation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 impl Diagnostic {
@@ -472,7 +627,7 @@ impl Diagnostic {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishDiagnosticsParams {
     pub uri: String,
@@ -515,7 +670,7 @@ pub struct ConfigurationParams {
 pub struct LanguageStatusParams {
     #[serde(rename = "type")]
     pub status_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub message: String,
 }
 
@@ -523,4 +678,28 @@ pub struct LanguageStatusParams {
 pub struct ProgressParams {
     pub token: Value,
     pub value: Value,
+}
+
+/// Parâmetros de `window/showMessage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShowMessageParams {
+    #[serde(rename = "type")]
+    pub message_type: u32,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub message: String,
+}
+
+/// Parâmetros de `window/logMessage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogMessageParams {
+    #[serde(rename = "type")]
+    pub message_type: u32,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub message: String,
+}
+
+/// Parâmetros de `$/cancelRequest`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelParams {
+    pub id: JsonRpcId,
 }
