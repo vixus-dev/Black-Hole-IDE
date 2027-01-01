@@ -7,13 +7,19 @@ use super::types::{
     ToolInstallStage, ToolProvider,
 };
 use crate::runtime::WakeCallback;
+use std::any::Any;
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 static NEXT_TOOL_JOB_ID: AtomicU64 = AtomicU64::new(1);
+
+const DROP_SHUTDOWN_WAIT: Duration = Duration::from_millis(250);
+const DOWNLOAD_PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(40);
 
 /// Handle retornado ao enfileirar uma instalação em background no `ToolManager`.
 #[derive(Clone, Debug)]
@@ -54,6 +60,7 @@ struct WorkerState {
     queue: VecDeque<QueuedToolJob>,
     active_job: Option<ActiveJobInfo>,
     shutdown: bool,
+    worker_alive: bool,
 }
 
 struct WorkerShared {
@@ -67,10 +74,36 @@ struct WorkerShared {
 }
 
 impl WorkerShared {
-    fn emit(&self, event: ToolInstallEvent) {
-        let _ = self.event_tx.send(event);
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, WorkerState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn wake_now(&self) {
         if let Some(wake) = &self.waker {
             wake();
+        }
+    }
+
+    fn emit_non_terminal(&self, event: ToolInstallEvent) {
+        let should_wake = {
+            let guard = self.lock_state();
+            let _ = self.event_tx.send(event);
+            !guard.shutdown
+        };
+        if should_wake {
+            self.wake_now();
+        }
+    }
+
+    fn finish_active_job(&self, event: ToolInstallEvent) {
+        let should_wake = {
+            let mut guard = self.lock_state();
+            guard.active_job = None;
+            let _ = self.event_tx.send(event);
+            !guard.shutdown
+        };
+        if should_wake {
+            self.wake_now();
         }
     }
 }
@@ -110,15 +143,26 @@ impl ToolManager {
             extractor,
             waker,
             event_tx,
-            state: Mutex::new(WorkerState::default()),
+            state: Mutex::new(WorkerState {
+                worker_alive: true,
+                ..WorkerState::default()
+            }),
             cv: Condvar::new(),
         });
 
         let worker_shared = Arc::clone(&shared);
-        let worker_join = thread::Builder::new()
+        let worker_join = match thread::Builder::new()
             .name("black-hole-tools-manager".to_owned())
             .spawn(move || run_worker_loop(worker_shared))
-            .ok();
+        {
+            Ok(join) => Some(join),
+            Err(_) => {
+                if let Ok(mut guard) = shared.state.lock() {
+                    guard.worker_alive = false;
+                }
+                None
+            }
+        };
 
         Self {
             registry,
@@ -150,6 +194,9 @@ impl ToolManager {
 
         if guard.shutdown {
             return Err("ToolManager já foi encerrado.".to_owned());
+        }
+        if !guard.worker_alive {
+            return Err("Worker em background do ToolManager não está ativo.".to_owned());
         }
 
         if let Some(active) = &guard.active_job
@@ -184,15 +231,19 @@ impl ToolManager {
             provider,
             cancel: cancel.clone(),
         });
-        self.shared.cv.notify_one();
-        drop(guard);
-
         if has_active_or_queued {
-            self.shared.emit(ToolInstallEvent::Progress {
+            let _ = self.shared.event_tx.send(ToolInstallEvent::Progress {
                 job_id,
                 tool_id: tool_id.clone(),
                 stage: ToolInstallStage::Queued,
             });
+        }
+        let should_wake = has_active_or_queued && !guard.shutdown;
+        self.shared.cv.notify_one();
+        drop(guard);
+
+        if should_wake {
+            self.shared.wake_now();
         }
 
         Ok(ToolInstallHandle {
@@ -209,7 +260,7 @@ impl ToolManager {
 
     /// Solicita o cancelamento da instalação ativa ou pendente para a ferramenta informada.
     pub fn cancel_tool(&self, tool_id: &ToolId) -> bool {
-        let Ok(guard) = self.shared.state.lock() else {
+        let Ok(mut guard) = self.shared.state.lock() else {
             return false;
         };
         let mut matched = false;
@@ -219,24 +270,57 @@ impl ToolManager {
             active.cancel.cancel();
             matched = true;
         }
-        for queued in &guard.queue {
-            if queued.provider.id() == tool_id {
-                queued.cancel.cancel();
+
+        let mut remaining = VecDeque::with_capacity(guard.queue.len());
+        let mut cancelled_queued = Vec::new();
+        while let Some(job) = guard.queue.pop_front() {
+            if job.provider.id() == tool_id {
+                job.cancel.cancel();
+                cancelled_queued.push((job.job_id, job.provider.id().clone()));
                 matched = true;
+            } else {
+                remaining.push_back(job);
             }
+        }
+        guard.queue = remaining;
+
+        for (job_id, tid) in &cancelled_queued {
+            let _ = self.shared.event_tx.send(ToolInstallEvent::Cancelled {
+                job_id: *job_id,
+                tool_id: tid.clone(),
+            });
+        }
+        let should_wake = !cancelled_queued.is_empty() && !guard.shutdown;
+        drop(guard);
+
+        if should_wake {
+            self.shared.wake_now();
         }
         matched
     }
 
     /// Solicita cancelamento de todos os jobs ativos e na fila.
     pub fn cancel_all(&self) {
-        if let Ok(guard) = self.shared.state.lock() {
-            if let Some(active) = &guard.active_job {
-                active.cancel.cancel();
-            }
-            for queued in &guard.queue {
-                queued.cancel.cancel();
-            }
+        let Ok(mut guard) = self.shared.state.lock() else {
+            return;
+        };
+        if let Some(active) = &guard.active_job {
+            active.cancel.cancel();
+        }
+        let mut emitted_any = false;
+        while let Some(job) = guard.queue.pop_front() {
+            job.cancel.cancel();
+            let _ = self.shared.event_tx.send(ToolInstallEvent::Cancelled {
+                job_id: job.job_id,
+                tool_id: job.provider.id().clone(),
+            });
+            emitted_any = true;
+        }
+        let should_wake = emitted_any && !guard.shutdown;
+        drop(guard);
+
+        if should_wake {
+            self.shared.wake_now();
         }
     }
 
@@ -244,10 +328,13 @@ impl ToolManager {
         let Ok(guard) = self.shared.state.lock() else {
             return false;
         };
+        if guard.shutdown || !guard.worker_alive {
+            return false;
+        }
         let active_match = guard
             .active_job
             .as_ref()
-            .is_some_and(|job| &job.tool_id == tool_id);
+            .is_some_and(|job| &job.tool_id == tool_id && !job.cancel.is_cancelled());
         let queued_match = guard
             .queue
             .iter()
@@ -270,23 +357,140 @@ impl ToolManager {
 
 impl Drop for ToolManager {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.shared.state.lock() {
-            guard.shutdown = true;
-            if let Some(active) = &guard.active_job {
-                active.cancel.cancel();
-            }
-            for queued in &guard.queue {
-                queued.cancel.cancel();
-            }
-            self.shared.cv.notify_all();
+        let mut guard = self.shared.lock_state();
+        guard.shutdown = true;
+        if let Some(active) = &guard.active_job {
+            active.cancel.cancel();
         }
-        if let Some(join) = self.worker_join.take() {
+        for queued in guard.queue.drain(..) {
+            queued.cancel.cancel();
+        }
+        self.shared.cv.notify_all();
+
+        let deadline = Instant::now() + DROP_SHUTDOWN_WAIT;
+        while guard.worker_alive {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if remaining.is_zero() {
+                break;
+            }
+            match self.shared.cv.wait_timeout(guard, remaining) {
+                Ok((next_guard, wait_res)) => {
+                    guard = next_guard;
+                    if wait_res.timed_out() {
+                        break;
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+        let worker_finished = !guard.worker_alive;
+        drop(guard);
+
+        if worker_finished && let Some(join) = self.worker_join.take() {
             let _ = join.join();
+        } else {
+            // Evita bloquear indefinidamente a thread da UI caso o backend demore para encerrar.
+            self.worker_join.take();
+        }
+    }
+}
+
+struct WorkerAliveGuard {
+    shared: Arc<WorkerShared>,
+}
+
+impl Drop for WorkerAliveGuard {
+    fn drop(&mut self) {
+        let mut guard = self.shared.lock_state();
+        guard.worker_alive = false;
+        self.shared.cv.notify_all();
+    }
+}
+
+struct ActiveJobGuard<'a> {
+    shared: &'a WorkerShared,
+    job_id: u64,
+    tool_id: ToolId,
+    completed: bool,
+}
+
+impl<'a> ActiveJobGuard<'a> {
+    fn new(shared: &'a WorkerShared, job_id: u64, tool_id: ToolId) -> Self {
+        Self {
+            shared,
+            job_id,
+            tool_id,
+            completed: false,
+        }
+    }
+
+    fn finish(mut self, terminal_event: ToolInstallEvent) {
+        self.completed = true;
+        self.shared.finish_active_job(terminal_event);
+    }
+}
+
+impl Drop for ActiveJobGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.shared.finish_active_job(ToolInstallEvent::Failed {
+                job_id: self.job_id,
+                tool_id: self.tool_id.clone(),
+                error: "Instalação interrompida por falha interna inesperada.".to_owned(),
+                retryable: true,
+            });
+        }
+    }
+}
+
+#[derive(Default)]
+struct DownloadProgressThrottle {
+    last_emitted_at: Option<Instant>,
+    emitted_complete: bool,
+}
+
+impl DownloadProgressThrottle {
+    fn should_emit(&mut self, stage: &ToolInstallStage) -> bool {
+        match stage {
+            ToolInstallStage::Downloading {
+                downloaded_bytes,
+                total_bytes,
+                ..
+            } => {
+                let now = Instant::now();
+                let is_complete =
+                    total_bytes.is_some_and(|total| total > 0 && *downloaded_bytes >= total);
+                let emit = match self.last_emitted_at {
+                    None => true,
+                    Some(_) if is_complete && !self.emitted_complete => true,
+                    Some(prev) => {
+                        now.saturating_duration_since(prev) >= DOWNLOAD_PROGRESS_MIN_INTERVAL
+                    }
+                };
+                if emit {
+                    self.last_emitted_at = Some(now);
+                    if is_complete {
+                        self.emitted_complete = true;
+                    }
+                }
+                emit
+            }
+            _ => {
+                self.last_emitted_at = None;
+                self.emitted_complete = false;
+                true
+            }
         }
     }
 }
 
 fn run_worker_loop(shared: Arc<WorkerShared>) {
+    let _alive_guard = WorkerAliveGuard {
+        shared: Arc::clone(&shared),
+    };
+
     loop {
         let next_job = {
             let mut guard = match shared.state.lock() {
@@ -305,6 +509,18 @@ fn run_worker_loop(shared: Arc<WorkerShared>) {
             let Some(job) = guard.queue.pop_front() else {
                 continue;
             };
+            if job.cancel.is_cancelled() {
+                let _ = shared.event_tx.send(ToolInstallEvent::Cancelled {
+                    job_id: job.job_id,
+                    tool_id: job.provider.id().clone(),
+                });
+                let should_wake = !guard.shutdown;
+                drop(guard);
+                if should_wake {
+                    shared.wake_now();
+                }
+                continue;
+            }
             guard.active_job = Some(ActiveJobInfo {
                 job_id: job.job_id,
                 tool_id: job.provider.id().clone(),
@@ -315,21 +531,18 @@ fn run_worker_loop(shared: Arc<WorkerShared>) {
 
         let tool_id = next_job.provider.id().clone();
         let spec = next_job.provider.spec().clone();
+        let job_guard = ActiveJobGuard::new(&shared, next_job.job_id, tool_id.clone());
 
-        if next_job.cancel.is_cancelled() {
-            shared.emit(ToolInstallEvent::Cancelled {
-                job_id: next_job.job_id,
-                tool_id: tool_id.clone(),
-            });
-        } else {
-            shared.emit(ToolInstallEvent::Started {
-                job_id: next_job.job_id,
-                tool_id: tool_id.clone(),
-                display_name: spec.display_name.clone(),
-                version: spec.version.clone(),
-            });
+        shared.emit_non_terminal(ToolInstallEvent::Started {
+            job_id: next_job.job_id,
+            tool_id: tool_id.clone(),
+            display_name: spec.display_name.clone(),
+            version: spec.version.clone(),
+        });
 
-            let result = install_tool_with_staging(
+        let mut throttle = DownloadProgressThrottle::default();
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            install_tool_with_staging(
                 &shared.tools_root,
                 next_job.job_id,
                 next_job.provider.as_ref(),
@@ -337,36 +550,56 @@ fn run_worker_loop(shared: Arc<WorkerShared>) {
                 shared.extractor.as_ref(),
                 &next_job.cancel,
                 &mut |stage| {
-                    shared.emit(ToolInstallEvent::Progress {
-                        job_id: next_job.job_id,
-                        tool_id: tool_id.clone(),
-                        stage,
-                    });
+                    if throttle.should_emit(&stage) {
+                        shared.emit_non_terminal(ToolInstallEvent::Progress {
+                            job_id: next_job.job_id,
+                            tool_id: tool_id.clone(),
+                            stage,
+                        });
+                    }
                 },
-            );
+            )
+        }));
 
-            match result {
-                Ok(outcome) => shared.emit(ToolInstallEvent::Completed {
-                    job_id: next_job.job_id,
-                    tool_id: tool_id.clone(),
-                    version: outcome.version,
-                    install_dir: outcome.install_dir,
-                }),
-                Err(ToolError::Cancelled) => shared.emit(ToolInstallEvent::Cancelled {
-                    job_id: next_job.job_id,
-                    tool_id: tool_id.clone(),
-                }),
-                Err(err) => shared.emit(ToolInstallEvent::Failed {
-                    job_id: next_job.job_id,
-                    tool_id: tool_id.clone(),
-                    error: err.to_string(),
-                    retryable: err.is_retryable(),
-                }),
-            }
-        }
+        let terminal_event = match outcome {
+            Ok(Ok(installed)) => ToolInstallEvent::Completed {
+                job_id: next_job.job_id,
+                tool_id: tool_id.clone(),
+                version: installed.version,
+                install_dir: installed.install_dir,
+            },
+            Ok(Err(ToolError::Cancelled)) => ToolInstallEvent::Cancelled {
+                job_id: next_job.job_id,
+                tool_id: tool_id.clone(),
+            },
+            Ok(Err(err)) => ToolInstallEvent::Failed {
+                job_id: next_job.job_id,
+                tool_id: tool_id.clone(),
+                error: err.to_string(),
+                retryable: err.is_retryable(),
+            },
+            Err(panic_payload) => ToolInstallEvent::Failed {
+                job_id: next_job.job_id,
+                tool_id: tool_id.clone(),
+                error: format!(
+                    "Falha interna inesperada durante a instalação: {}",
+                    format_panic_payload(panic_payload)
+                ),
+                retryable: true,
+            },
+        };
 
-        if let Ok(mut guard) = shared.state.lock() {
-            guard.active_job = None;
-        }
+        // Limpa `active_job` sob mutex ANTES de emitir o evento terminal + `wake()`.
+        job_guard.finish(terminal_event);
+    }
+}
+
+fn format_panic_payload(payload: Box<dyn Any + Send>) -> String {
+    if let Some(msg) = payload.downcast_ref::<&str>() {
+        (*msg).to_owned()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        "erro interno não especificado".to_owned()
     }
 }

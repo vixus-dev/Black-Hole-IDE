@@ -1,8 +1,10 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
+use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +31,26 @@ impl ToolId {
 impl fmt::Display for ToolId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for ToolId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for ToolId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for ToolId {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
     }
 }
 
@@ -156,6 +178,35 @@ pub enum ToolInstallEvent {
     },
 }
 
+impl ToolInstallEvent {
+    pub fn job_id(&self) -> u64 {
+        match self {
+            Self::Started { job_id, .. }
+            | Self::Progress { job_id, .. }
+            | Self::Completed { job_id, .. }
+            | Self::Cancelled { job_id, .. }
+            | Self::Failed { job_id, .. } => *job_id,
+        }
+    }
+
+    pub fn tool_id(&self) -> &ToolId {
+        match self {
+            Self::Started { tool_id, .. }
+            | Self::Progress { tool_id, .. }
+            | Self::Completed { tool_id, .. }
+            | Self::Cancelled { tool_id, .. }
+            | Self::Failed { tool_id, .. } => tool_id,
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::Completed { .. } | Self::Cancelled { .. } | Self::Failed { .. }
+        )
+    }
+}
+
 /// Erro estruturado do pipeline de provisionamento de ferramentas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolError {
@@ -192,6 +243,8 @@ impl fmt::Display for ToolError {
         }
     }
 }
+
+impl Error for ToolError {}
 
 /// Abstração de download para permitir uso de `curl` real e mocks determinísticos nos testes.
 pub trait ToolDownloader: Send + Sync {
@@ -302,14 +355,7 @@ pub(super) fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     if let Some(rest) = raw.strip_prefix(r"\\?\") {
         let bytes = rest.as_bytes();
         if bytes.len() >= 3
-            && bytes[0].is_ascii_lowercase()
-            && bytes[1] == b':'
-            && bytes[2] == b'\\'
-        {
-            return PathBuf::from(rest);
-        }
-        if bytes.len() >= 3
-            && bytes[0].is_ascii_uppercase()
+            && bytes[0].is_ascii_alphabetic()
             && bytes[1] == b':'
             && bytes[2] == b'\\'
         {
