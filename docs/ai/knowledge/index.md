@@ -2,7 +2,7 @@
 
 ## Cliente LSP e ciclo de vida do Eclipse JDT LS (`issue-core-014` / GitHub #48) — 2026-12-31
 
-- **Entrega na branch `feat/issue-48-lsp-jdtls-client` (`v0.7.14`, 2/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-core-014-01`.
+- **Entrega na branch `feat/issue-48-lsp-jdtls-client` (`v0.8.2`, 2/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-core-014-01`.
 - **Decisões arquiteturais consolidadas:**
   - Adicionados `serde = "=1.0.229"` (`derive`) e `serde_json = "=1.0.154"` ao `Cargo.toml`/`Cargo.lock` (crates já travadas no `Cargo.lock`, atualização offline).
   - Módulo `src/lsp/` (`mod, protocol, transport, utf16, jdtls_classpath, jdtls_config, spawner, session, coordinator` + `tests/{mod, utf16_and_uri, protocol_and_transport, jdtls_config, coordinator_lifecycle}.rs`) puro e sem dependência de `eframe`/`egui` ou `crate::app`.
