@@ -1,9 +1,9 @@
 # Especificação Funcional e Técnica — Versão 0.8 (Code Assistant, Eclipse JDT LS & Templates)
 
 - **Projeto:** Black Hole IDE
-- **Versão alvo:** `0.8.0` (transição MINOR a partir da série `0.7.x`; base verificada: `develop` @ `dcb6acd`, `v0.7.12`)
-- **Estado:** Especificação consolidada (pré-quebra em épico e issues)
-- **Data:** 2026-12-29
+- **Versão alvo:** série `0.8.x` (transição MINOR a partir da série `0.7.x`; base inicial `develop` @ `dcb6acd`, `v0.7.12`; `#47`–`#48` já entregues na camada core/infraestrutura em `v0.8.2` e `#49`–`#53` seguem em incremento PATCH sequencial: `0.8.3`, `0.8.4`, ...)
+- **Estado:** Em andamento no `epico-004` (`2/7` issues `#47`–`#48` validadas; `#49`–`#53` planejadas)
+- **Data:** 2026-12-29 (cabeçalho atualizado em 2027-01-01)
 
 ---
 
