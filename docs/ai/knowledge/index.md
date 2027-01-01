@@ -1,5 +1,17 @@
 # Conhecimento do projeto
 
+## Gerenciador de Ferramentas (`src/tools/`) e provisionamento do Eclipse JDT LS (`issue-core-013` / GitHub #47) — 2026-12-31
+
+- **Entrega na branch `feat/issue-47-tools-jdtls-manager` (`v0.7.13`, 1/7 do `epico-004`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-013-01`.
+- **Decisões arquiteturais consolidadas:**
+  - Diretório gerenciado em `%LOCALAPPDATA%\BlackHoleIDE\tools\jdtls` (Unix: `$XDG_DATA_HOME`/`$HOME/.local/share/BlackHoleIDE/tools/jdtls`), com `.tools/jdtls` como fallback portátil local e rejeição de symlinks/pontos de junção.
+  - Download via `curl` do sistema (`SystemCurlDownloader`), verificação SHA-256 em Rust puro (`src/tools/sha256.rs`, zero crates extras em `Cargo.toml`) e extração via `tar` do sistema (`SystemTarExtractor`) com pré-validação anti-traversal/symlink/hardlink e checagem pós-extração.
+  - Versão oficial fixada do Eclipse JDT LS compatível com **JDK 21+**: `1.60.0-202606262232` (`jdt-language-server-1.60.0-202606262232.tar.gz`, SHA-256 `e94c303d8198f977930803582738771fd18c52c5492878410bf222b1aa81ef1d`).
+  - Ordem de detecção `Manual -> Gerenciada -> Portátil -> Standalone` (`JDTLS_HOME`, `PATH`, pastas padrão, excluindo `.vscode/extensions`); caminho manual inválido falha explicitamente sem fallback silencioso; instalações gerenciadas válidas de versão divergente mantêm uso *local-first* e sinalizam `update_available`.
+  - Seleção de JDK 21+ em `src/tools/jdtls_jdk.rs` reutilizando `src/runtime/jdk.rs`, com erro explícito para JDK manual `< 21`/inválido e `MissingJdk21` não-fatal quando ausente.
+  - `ToolManager` assíncrono com `ToolRegistry` extensível, `WakeCallback`, cancelamento cooperativo, retry e staging atômico com rollback (`src/tools/{mod,types,registry,sha256,manifest,curl_downloader,tar_extractor,installer,manager,jdtls,jdtls_jdk}.rs` + `src/tools/tests/`).
+- **Validação (gate único pré-MR Jacquin `APROVADO`):** `check-modularity.ps1` (`Diff` 16/16 `OK`, `WorkingTree` `0` violações), `rustfmt --edition 2024 --check` nos arquivos de `src/tools/`, `cargo-local.ps1 test --locked tools::` (`20 passed, 0 failed`) e `0` warnings/erros em `src/tools/**` e `src/main.rs` no `clippy`.
+
 ## Snapshot e estado atual da arquitetura (`develop` @ `e480f8f`, `v0.7.11`) — 2026-12-27
 
 - **Snapshot verificado (Nexus + Maia `maia-main`):** branch `develop` @ `e480f8f4265d92e983dc374c62ee38e90e91e4d2`, pacote `black-hole-ide` v`0.7.11` ([Cargo.toml](../../../Cargo.toml): `edition = "2024"`, `rust-version = "1.95"`, `eframe = 0.37.0`, `egui_extras = 0.37.0`, `syntect = 5.3.0`, `rfd = 0.18.0`, `image = 0.25`).
