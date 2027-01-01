@@ -9,6 +9,7 @@ mod projects;
 mod runtime;
 mod settings;
 mod theme;
+mod tools;
 mod workspace;
 
 fn main() -> eframe::Result {
