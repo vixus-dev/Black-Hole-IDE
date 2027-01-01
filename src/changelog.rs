@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.7.13",
+        date: "2026-12-31",
+        title: "Gerenciador extensível de ferramentas (src/tools/) e provisionamento do Eclipse JDT LS",
+        summary: "Novo módulo de domínio src/tools/ desacoplado de UI para gerenciamento e provisionamento de dependências externas da IDE (1/7 do epico-004), estreando com detecção ordenada e instalação assíncrona verificada por SHA-256 do Eclipse JDT LS compatível com JDK 21+.",
+        banner_teaser: "Gerenciador src/tools/ e provisionamento automático do Eclipse JDT LS com SHA-256 (#47)",
+        sections: &[ChangelogSection {
+            title: "Core, Ferramentas e Integração Java (#47)",
+            items: &[
+                "Criado módulo src/tools/ (mod, registry, types, sha256, manifest, curl_downloader, tar_extractor, installer, manager, jdtls, jdtls_jdk e tests/) sem dependências de eframe/egui ou crate::app.",
+                "Detecção ordenada do Eclipse JDT LS: caminho manual (erro explícito sem fallback), pasta gerenciada (%LOCALAPPDATA%\\BlackHoleIDE\\tools\\jdtls / fallback portátil .tools/jdtls) e instalações standalone na máquina (JDTLS_HOME, PATH e pastas padrão, excluindo extensões do VS Code), validando launcher JAR e config_<os>/config.ini.",
+                "Pipeline assíncrono em background (ToolManager) com download via curl, SHA-256 em Rust puro, extração segura via tar com pré-validação anti-traversal/symlink, manifesto .blackhole-tool.dat, sinalização de update_available, cancelamento, retry e staging atômico com rollback.",
+                "Política de JDK 21+ em src/tools/jdtls_jdk.rs reutilizando src/runtime/jdk.rs (priorizando JDK 21, maior LTS >= 21 e maior >= 21) com sinalização não-fatal quando ausente.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.12",
         date: "2026-12-28",
         title: "Polimento visual do Wizard de Projetos, alinhamento de abas e seletor de JDK por fornecedor",
