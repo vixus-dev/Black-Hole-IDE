@@ -3,7 +3,9 @@ use crate::app::workspace_ui::helpers::{ide_primary_button, ide_secondary_button
 use crate::icons::{self, Icon};
 use crate::projects::{ProjectCreationMode, ProjectKind};
 use crate::theme::{ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, TEXT};
-use eframe::egui::{self, Align, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{
+    self, Align, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2,
+};
 
 pub(super) struct FooterOutcome {
     pub(super) cancel: bool,
@@ -11,67 +13,71 @@ pub(super) struct FooterOutcome {
     pub(super) next_step: Option<WizardStep>,
 }
 
+pub(super) struct WindowDragConfig {
+    pub(super) screen_rect: Rect,
+    pub(super) default_pos: Pos2,
+    pub(super) default_size: Vec2,
+    pub(super) win_id: egui::Id,
+    pub(super) header_id: egui::Id,
+    pub(super) max_header_id: egui::Id,
+}
+
 pub(super) fn update_window_drag_and_snap(
     ctx: &egui::Context,
     wizard: &mut ProjectWizardState,
-    screen_rect: Rect,
-    default_pos: Pos2,
-    default_size: Vec2,
-    win_id: egui::Id,
-    header_id: egui::Id,
-    max_header_id: egui::Id,
+    cfg: WindowDragConfig,
 ) {
     if wizard.maximized {
-        if let Some(resp) = ctx.read_response(max_header_id)
+        if let Some(resp) = ctx.read_response(cfg.max_header_id)
             && resp.dragged()
         {
             let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
             let delta = ctx.input(|i| i.pointer.delta());
-            if pointer_pos.is_some_and(|p| p.y > screen_rect.top() + 34.0) || delta.y > 4.0 {
+            if pointer_pos.is_some_and(|p| p.y > cfg.screen_rect.top() + 34.0) || delta.y > 4.0 {
                 wizard.maximized = false;
                 wizard.snap_top_preview = false;
                 if let Some(p) = pointer_pos {
                     let normal_w = ctx
-                        .memory(|m| m.area_rect(win_id))
+                        .memory(|m| m.area_rect(cfg.win_id))
                         .map(|r| r.width())
-                        .unwrap_or(default_size.x);
+                        .unwrap_or(cfg.default_size.x);
                     let new_x = (p.x - normal_w * 0.5).clamp(
-                        screen_rect.left(),
-                        (screen_rect.right() - normal_w).max(screen_rect.left()),
+                        cfg.screen_rect.left(),
+                        (cfg.screen_rect.right() - normal_w).max(cfg.screen_rect.left()),
                     );
-                    let new_y = (p.y - 14.0).max(screen_rect.top() + 2.0);
+                    let new_y = (p.y - 14.0).max(cfg.screen_rect.top() + 2.0);
                     wizard.pending_pos = Some(Pos2::new(new_x, new_y));
                 }
             }
         }
-    } else if let Some(resp) = ctx.read_response(header_id) {
+    } else if let Some(resp) = ctx.read_response(cfg.header_id) {
         if resp.dragged() {
             let delta = ctx.input(|i| i.pointer.delta());
             if delta != Vec2::ZERO {
                 let cur = ctx
-                    .memory(|m| m.area_rect(win_id))
+                    .memory(|m| m.area_rect(cfg.win_id))
                     .map(|r| r.min)
-                    .unwrap_or(default_pos);
+                    .unwrap_or(cfg.default_pos);
                 wizard.pending_pos = Some(cur + delta);
             }
             let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
             let current_top = ctx
-                .memory(|m| m.area_rect(win_id))
+                .memory(|m| m.area_rect(cfg.win_id))
                 .map(|r| r.top())
                 .unwrap_or(f32::INFINITY);
             wizard.snap_top_preview = pointer_pos.is_some_and(|p| {
-                p.y <= screen_rect.top() + 14.0
-                    || (current_top <= screen_rect.top() + 2.0
-                        && p.y <= screen_rect.top() + 36.0)
+                p.y <= cfg.screen_rect.top() + 14.0
+                    || (current_top <= cfg.screen_rect.top() + 2.0
+                        && p.y <= cfg.screen_rect.top() + 36.0)
             });
         } else {
             if wizard.snap_top_preview
                 && (resp.drag_stopped() || !ctx.input(|i| i.pointer.primary_down()))
             {
                 wizard.maximized = true;
-                if let Some(cur) = ctx.memory(|m| m.area_rect(win_id)).map(|r| r.min) {
+                if let Some(cur) = ctx.memory(|m| m.area_rect(cfg.win_id)).map(|r| r.min) {
                     wizard.pending_pos =
-                        Some(Pos2::new(cur.x, cur.y.max(screen_rect.top() + 24.0)));
+                        Some(Pos2::new(cur.x, cur.y.max(cfg.screen_rect.top() + 24.0)));
                 }
             }
             wizard.snap_top_preview = false;
@@ -81,10 +87,10 @@ pub(super) fn update_window_drag_and_snap(
     if !wizard.maximized && wizard.snap_top_preview {
         let preview_painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Middle,
-            win_id.with("snap-top-preview"),
+            cfg.win_id.with("snap-top-preview"),
         ));
         preview_painter.rect(
-            screen_rect.shrink(3.0),
+            cfg.screen_rect.shrink(3.0),
             CornerRadius::same(6),
             ACCENT.gamma_multiply(0.10),
             Stroke::new(1.5, ACCENT.gamma_multiply(0.75)),
@@ -223,7 +229,10 @@ pub(super) fn draw_chevron_button(
         text_color,
     );
     let icon_rect = Rect::from_center_size(
-        Pos2::new(start_x + galley.size().x + gap + icon_size * 0.5, rect.center().y),
+        Pos2::new(
+            start_x + galley.size().x + gap + icon_size * 0.5,
+            rect.center().y,
+        ),
         Vec2::splat(icon_size),
     );
     icons::draw(
@@ -256,9 +265,15 @@ pub(super) fn render_subheader(
     const RIGHT_W: f32 = PRESETS_W + RIGHT_GAP + ADVANCED_W;
 
     let ctrl_top = rect.center().y - CONTROL_H * 0.5;
-    let left_rect = Rect::from_min_size(Pos2::new(rect.left(), ctrl_top), Vec2::new(KIND_SWITCH_W, CONTROL_H));
+    let left_rect = Rect::from_min_size(
+        Pos2::new(rect.left(), ctrl_top),
+        Vec2::new(KIND_SWITCH_W, CONTROL_H),
+    );
     let right_rect = Rect::from_min_size(
-        Pos2::new((rect.right() - RIGHT_W).max(left_rect.right() + 8.0), ctrl_top),
+        Pos2::new(
+            (rect.right() - RIGHT_W).max(left_rect.right() + 8.0),
+            ctrl_top,
+        ),
         Vec2::new(RIGHT_W, CONTROL_H),
     );
 
@@ -325,8 +340,7 @@ pub(super) fn render_subheader(
     ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(RIGHT_GAP, 0.0);
-            let presets_active =
-                wizard.presets_popover_open || wizard.selected_preset_id.is_some();
+            let presets_active = wizard.presets_popover_open || wizard.selected_preset_id.is_some();
             let presets_resp = draw_chevron_button(
                 ui,
                 "Presets",
@@ -451,7 +465,8 @@ fn render_inline_stepper(
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(gap, 0.0);
-            for (idx, (step, display_txt, tooltip_txt, pill_w)) in pill_specs.into_iter().enumerate()
+            for (idx, (step, display_txt, tooltip_txt, pill_w)) in
+                pill_specs.into_iter().enumerate()
             {
                 if idx > 0 {
                     let (chev_rect, _) =
@@ -567,22 +582,7 @@ pub(super) fn render_footer(
                         {
                             outcome.next_step = Some(WizardStep::Organization);
                         }
-                        if ui
-                            .add_enabled(
-                                can_create,
-                                egui::Button::new(
-                                    RichText::new("Finalizar")
-                                        .size(12.0)
-                                        .color(if can_create { TEXT } else { MUTED }),
-                                )
-                                .fill(RAISED)
-                                .stroke(Stroke::new(1.0, BORDER))
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(96.0, 30.0)),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        if render_finish_button(ui, can_create) {
                             outcome.submit = true;
                         }
                     }
@@ -593,22 +593,7 @@ pub(super) fn render_footer(
                         {
                             outcome.next_step = Some(WizardStep::Modules);
                         }
-                        if ui
-                            .add_enabled(
-                                can_create,
-                                egui::Button::new(
-                                    RichText::new("Finalizar")
-                                        .size(12.0)
-                                        .color(if can_create { TEXT } else { MUTED }),
-                                )
-                                .fill(RAISED)
-                                .stroke(Stroke::new(1.0, BORDER))
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(96.0, 30.0)),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        if render_finish_button(ui, can_create) {
                             outcome.submit = true;
                         }
                         if ide_secondary_button(ui, "Voltar", Vec2::new(88.0, 30.0))
@@ -643,4 +628,21 @@ pub(super) fn render_footer(
     });
 
     outcome
+}
+
+fn render_finish_button(ui: &mut egui::Ui, can_create: bool) -> bool {
+    ui.add_enabled(
+        can_create,
+        egui::Button::new(RichText::new("Finalizar").size(12.0).color(if can_create {
+            TEXT
+        } else {
+            MUTED
+        }))
+        .fill(RAISED)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(6))
+        .min_size(Vec2::new(96.0, 30.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
 }

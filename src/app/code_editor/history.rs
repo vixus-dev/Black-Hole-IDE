@@ -98,10 +98,8 @@ impl DocumentHistory {
         let edit_start = entry.start;
         let old_len = entry.inserted_text.len();
         let new_len = entry.deleted_text.len();
-        let new_revision = doc.replace_text_range(
-            edit_start..(edit_start + old_len),
-            &entry.deleted_text,
-        );
+        let new_revision =
+            doc.replace_text_range(edit_start..(edit_start + old_len), &entry.deleted_text);
         let restored_cursor = entry.cursor_before;
         self.redo_stack.push(entry);
         Some(UndoRedoOutcome {
@@ -120,10 +118,8 @@ impl DocumentHistory {
         let edit_start = entry.start;
         let old_len = entry.deleted_text.len();
         let new_len = entry.inserted_text.len();
-        let new_revision = doc.replace_text_range(
-            edit_start..(edit_start + old_len),
-            &entry.inserted_text,
-        );
+        let new_revision =
+            doc.replace_text_range(edit_start..(edit_start + old_len), &entry.inserted_text);
         let restored_cursor = entry.cursor_after;
         if self.undo_stack.len() >= MAX_HISTORY_ENTRIES {
             self.undo_stack.pop_front();

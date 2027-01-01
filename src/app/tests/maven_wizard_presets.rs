@@ -581,7 +581,8 @@ fn click_wizard_label(
         out.textures_delta.clear();
         pos = find_text_pos(&out.shapes, target);
     }
-    let click_pos = pos.unwrap_or_else(|| panic!("texto '{target}' não encontrado")) + egui::vec2(6.0, 4.0);
+    let click_pos =
+        pos.unwrap_or_else(|| panic!("texto '{target}' não encontrado")) + egui::vec2(6.0, 4.0);
     for pressed in [true, false] {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
@@ -621,7 +622,8 @@ fn render_wizard_texts(
 fn presets_popover_hidden_by_default_opens_and_saves_named_preset() {
     let store = temp_workspace_store("maven-wiz-popover");
     let mut app = new_headless_app_with_store(store);
-    app.create_and_activate_workspace("Popover WS", false).unwrap();
+    app.create_and_activate_workspace("Popover WS", false)
+        .unwrap();
     app.open_maven_project_wizard(None);
     app.ui.project_wizard.project_name = "api-popover".to_owned();
 
@@ -632,7 +634,11 @@ fn presets_popover_hidden_by_default_opens_and_saves_named_preset() {
     assert!(!app.ui.project_wizard.presets_popover_open);
     let closed_texts = render_wizard_texts(&ctx, &mut app, screen);
     assert!(closed_texts.iter().any(|t| t == "Presets"));
-    assert!(!closed_texts.iter().any(|t| t.contains('▾') || t.contains('▴')));
+    assert!(
+        !closed_texts
+            .iter()
+            .any(|t| t.contains('▾') || t.contains('▴'))
+    );
     assert!(!closed_texts.iter().any(|t| t == "Presets salvos"));
     assert!(!closed_texts.iter().any(|t| t == "Salvar preset atual…"));
 
@@ -643,7 +649,10 @@ fn presets_popover_hidden_by_default_opens_and_saves_named_preset() {
     assert!(open_texts.iter().any(|t| t == "Salvar preset atual…"));
 
     click_wizard_label(&ctx, &mut app, screen, "Salvar preset atual…");
-    assert_eq!(app.ui.project_wizard.preset_editor_mode, PresetEditorMode::SaveNew);
+    assert_eq!(
+        app.ui.project_wizard.preset_editor_mode,
+        PresetEditorMode::SaveNew
+    );
     app.ui.project_wizard.preset_name_input = "Preset Popover UI".to_owned();
     click_wizard_label(&ctx, &mut app, screen, "Salvar");
 

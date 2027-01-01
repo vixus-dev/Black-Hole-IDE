@@ -139,13 +139,23 @@ fn maven_module_compatibility_flags_spring_boot_and_java_8_incompatibilities() {
 
 #[test]
 fn maven_coordinate_description_trims_validates_and_rejects_invalid_inputs() {
-    let blank = MavenCoordinate::new("com.acme", "demo", Some("1.0.0".to_owned()), MavenScope::Compile)
-        .with_description(Some("   \t  ".to_owned()));
+    let blank = MavenCoordinate::new(
+        "com.acme",
+        "demo",
+        Some("1.0.0".to_owned()),
+        MavenScope::Compile,
+    )
+    .with_description(Some("   \t  ".to_owned()));
     assert_eq!(blank.description, None);
     assert!(blank.validate().is_ok());
 
-    let valid = MavenCoordinate::new("com.acme", "demo", Some("1.0.0".to_owned()), MavenScope::Compile)
-        .with_description(Some("  Cliente HTTP síncrono  ".to_owned()));
+    let valid = MavenCoordinate::new(
+        "com.acme",
+        "demo",
+        Some("1.0.0".to_owned()),
+        MavenScope::Compile,
+    )
+    .with_description(Some("  Cliente HTTP síncrono  ".to_owned()));
     assert_eq!(valid.description.as_deref(), Some("Cliente HTTP síncrono"));
     assert!(valid.validate().is_ok());
 

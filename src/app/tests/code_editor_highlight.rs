@@ -1,7 +1,5 @@
 use super::code_editor::{
-    buffer::LineIndex,
-    highlight::CodeEditorHighlightCache,
-    highlight_worker::CHECKPOINT_INTERVAL,
+    buffer::LineIndex, highlight::CodeEditorHighlightCache, highlight_worker::CHECKPOINT_INTERVAL,
 };
 use super::*;
 use crate::documents::Document;
@@ -24,11 +22,7 @@ fn make_java_doc(id: u64, name: &str, lines: usize) -> Document {
     Document::sample(id, name, text)
 }
 
-fn wait_worker_until(
-    cache: &mut CodeEditorHighlightCache,
-    doc_id: u64,
-    timeout: Duration,
-) -> bool {
+fn wait_worker_until(cache: &mut CodeEditorHighlightCache, doc_id: u64, timeout: Duration) -> bool {
     let start = Instant::now();
     while start.elapsed() < timeout {
         cache.poll();
@@ -63,7 +57,11 @@ fn tab_switch_reuses_persistent_cache_with_zero_rehighlight_and_zero_galley_buil
             assert_eq!(galley.text(), idx_a.line_str(&doc_a.text, line));
         }
     });
-    assert!(wait_worker_until(&mut cache, doc_a.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        doc_a.id,
+        Duration::from_secs(20)
+    ));
 
     // Alterna para aba B (linhas 0..40) e aguarda conclusão do worker.
     run_ui_frame(&ctx, |ui| {
@@ -71,7 +69,11 @@ fn tab_switch_reuses_persistent_cache_with_zero_rehighlight_and_zero_galley_buil
             let _ = cache.line_galley(ui, &doc_b, &idx_b, line, 14.0);
         }
     });
-    assert!(wait_worker_until(&mut cache, doc_b.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        doc_b.id,
+        Duration::from_secs(20)
+    ));
 
     let stats_before_switch_back = cache.stats();
 
@@ -92,8 +94,7 @@ fn tab_switch_reuses_persistent_cache_with_zero_rehighlight_and_zero_galley_buil
         "alternar de volta para aba já cacheada não deve re-tokenizar com syntect"
     );
     assert_eq!(
-        stats_after_switch_back.galley_builds,
-        stats_before_switch_back.galley_builds,
+        stats_after_switch_back.galley_builds, stats_before_switch_back.galley_builds,
         "alternar de volta para aba já cacheada não deve recriar Galleys"
     );
     assert!(
@@ -147,7 +148,11 @@ fn large_file_jump_renders_immediately_then_converges_multiline_blocks() {
     assert!(cache.has_cached_galley(doc.id, 1500));
 
     // Aguarda worker concluir checkpoints em background e notificar UI.
-    assert!(wait_worker_until(&mut cache, doc.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        doc.id,
+        Duration::from_secs(20)
+    ));
     assert!(notify_count.load(Ordering::Relaxed) >= 1);
 
     let checkpoints = cache.checkpoint_lines(doc.id);
@@ -206,7 +211,11 @@ fn surgical_edit_invalidation_preserves_prefix_and_rehighlights_tail() {
         let _ = cache.line_galley(ui, &doc, &idx, 1190, 14.0);
         let _ = cache.line_galley(ui, &doc, &idx, 1210, 14.0);
     });
-    assert!(wait_worker_until(&mut cache, doc.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        doc.id,
+        Duration::from_secs(20)
+    ));
     run_ui_frame(&ctx, |ui| {
         let _ = cache.line_galley(ui, &doc, &idx, 10, 14.0);
         let _ = cache.line_galley(ui, &doc, &idx, 1190, 14.0);
@@ -246,7 +255,11 @@ fn surgical_edit_invalidation_preserves_prefix_and_rehighlights_tail() {
     assert_eq!(after_prefix.galley_builds, before_prefix.galley_builds);
 
     // Aguarda worker recalcular tail a partir de 1.152 e valida nova cor na linha 1.210.
-    assert!(wait_worker_until(&mut cache, doc.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        doc.id,
+        Duration::from_secs(20)
+    ));
     assert!(cache.checkpoint_lines(doc.id).contains(&1216));
 
     run_ui_frame(&ctx, |ui| {
@@ -277,7 +290,11 @@ fn cache_lifecycle_eviction_on_scale_close_workspace_and_lru() {
     run_ui_frame(&ctx, |ui| {
         let _ = cache.line_galley(ui, &doc1, &idx1, 5, 14.0);
     });
-    assert!(wait_worker_until(&mut cache, doc1.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        doc1.id,
+        Duration::from_secs(20)
+    ));
 
     // Mudança de font_size invalida apenas Galleys, preservando tokens do syntect.
     let before_font = cache.stats();
@@ -333,10 +350,18 @@ fn cache_lifecycle_eviction_on_scale_close_workspace_and_lru() {
 fn rapid_edits_cancel_superseded_worker_generations_and_integrate_with_app() {
     let mut app = new_headless_app();
     let doc_id = app.editor.active;
-    let doc = app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().clone();
+    let doc = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap()
+        .clone();
     let idx = LineIndex::build(&doc.text, doc.revision);
 
-    app.editor.highlight_cache.sync_document(&doc, &idx, 15.0, 1.0);
+    app.editor
+        .highlight_cache
+        .sync_document(&doc, &idx, 15.0, 1.0);
     assert!(app.editor.highlight_cache.has_doc(doc_id));
 
     // Fechar aba na IDE evicta entrada no highlight_cache.
@@ -353,7 +378,11 @@ fn rapid_edits_cancel_superseded_worker_generations_and_integrate_with_app() {
         big_idx.apply_edit(&big_doc.text, rev, pos, 0, 6);
         cache.invalidate_from_line(&big_doc, &big_idx, 100 + step, 14.0, 1.0);
     }
-    assert!(wait_worker_until(&mut cache, big_doc.id, Duration::from_secs(20)));
+    assert!(wait_worker_until(
+        &mut cache,
+        big_doc.id,
+        Duration::from_secs(20)
+    ));
     assert!(cache.stats().worker_jobs_cancelled >= 1);
     let job = cache.line_job(&big_doc, &big_idx, 107, 14.0, 1.0);
     assert!(job.text.starts_with("/*x*/ "));

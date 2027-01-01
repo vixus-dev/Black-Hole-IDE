@@ -23,8 +23,7 @@ pub(super) fn render_maven_organization_step(
     } else {
         0.0
     };
-    let artifact_w =
-        (content_w - auto_btn_w - if auto_btn_w > 0.0 { 6.0 } else { 0.0 }).max(120.0);
+    let artifact_w = (content_w - auto_btn_w - if auto_btn_w > 0.0 { 6.0 } else { 0.0 }).max(120.0);
     ui.horizontal(|ui| {
         let resp = text_edit_30(
             ui,
@@ -81,9 +80,7 @@ pub(super) fn render_maven_organization_step(
                 .size(11.0)
                 .color(MUTED),
         )
-        .on_hover_text(
-            "Ex.: com.gemini.inc gera src/main/java/com/gemini/inc/Main.java.",
-        );
+        .on_hover_text("Ex.: com.gemini.inc gera src/main/java/com/gemini/inc/Main.java.");
 
         let trimmed_group = wizard.group_id_input.trim();
         if trimmed_group.is_empty() {

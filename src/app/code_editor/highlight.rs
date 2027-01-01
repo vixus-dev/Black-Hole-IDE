@@ -122,7 +122,10 @@ impl DocHighlightEntry {
     }
 }
 
-fn nearest_checkpoint_in(checkpoints: &[ParserCheckpoint], line: usize) -> Option<&ParserCheckpoint> {
+fn nearest_checkpoint_in(
+    checkpoints: &[ParserCheckpoint],
+    line: usize,
+) -> Option<&ParserCheckpoint> {
     let idx = checkpoints.partition_point(|cp| cp.line <= line);
     idx.checked_sub(1).and_then(|i| checkpoints.get(i))
 }
@@ -271,9 +274,7 @@ impl CodeEditorHighlightCache {
             }
         }
 
-        if reschedule_from_start
-            && let Some(entry) = self.entries.get_mut(&doc.id)
-        {
+        if reschedule_from_start && let Some(entry) = self.entries.get_mut(&doc.id) {
             Self::submit_job_for_entry(
                 &self.assets,
                 &self.worker,
@@ -467,15 +468,13 @@ impl CodeEditorHighlightCache {
     ) {
         let seed_checkpoint = match seed {
             Some(cp) => Some(cp),
-            None => assets
-                .resolve_syntax(&entry.lang)
-                .map(|syntax| {
-                    let cp0 = assets.initial_checkpoint(syntax);
-                    if entry.checkpoints.is_empty() {
-                        entry.checkpoints.push(cp0.clone());
-                    }
-                    cp0
-                }),
+            None => assets.resolve_syntax(&entry.lang).map(|syntax| {
+                let cp0 = assets.initial_checkpoint(syntax);
+                if entry.checkpoints.is_empty() {
+                    entry.checkpoints.push(cp0.clone());
+                }
+                cp0
+            }),
         };
         let start_line = seed_checkpoint.as_ref().map_or(0, |cp| cp.line);
         let start_byte = line_index
@@ -512,11 +511,17 @@ impl CodeEditorHighlightCache {
         }
 
         let Some(entry) = self.entries.get_mut(&doc.id) else {
-            return Arc::new(plain_line_job(line_index.line_str(&doc.text, line), font_size));
+            return Arc::new(plain_line_job(
+                line_index.line_str(&doc.text, line),
+                font_size,
+            ));
         };
 
         let Some(syntax) = self.assets.resolve_syntax(&entry.lang) else {
-            let job = Arc::new(plain_line_job(line_index.line_str(&doc.text, line), font_size));
+            let job = Arc::new(plain_line_job(
+                line_index.line_str(&doc.text, line),
+                font_size,
+            ));
             entry.line_jobs.insert(
                 line,
                 CachedLineJob {
@@ -527,30 +532,30 @@ impl CodeEditorHighlightCache {
             return job;
         };
 
-        let (start_line, mut parse_state, mut highlight_state, is_exact) =
-            if let Some(cursor) = entry.rolling_cursor.take()
-                && cursor.next_line == line
-            {
-                (
-                    line,
-                    cursor.parse_state,
-                    cursor.highlight_state,
-                    cursor.from_exact_checkpoint,
-                )
-            } else if let Some(cp) = entry.nearest_checkpoint(line)
-                && line.saturating_sub(cp.line) <= CHECKPOINT_INTERVAL
-            {
-                (
-                    cp.line,
-                    cp.parse_state.clone(),
-                    cp.highlight_state.clone(),
-                    true,
-                )
-            } else {
-                // Viewport-first fallback de 0 ms enquanto o worker ainda calcula checkpoints anteriores.
-                let initial = self.assets.initial_checkpoint(syntax);
-                (line, initial.parse_state, initial.highlight_state, false)
-            };
+        let (start_line, mut parse_state, mut highlight_state, is_exact) = if let Some(cursor) =
+            entry.rolling_cursor.take()
+            && cursor.next_line == line
+        {
+            (
+                line,
+                cursor.parse_state,
+                cursor.highlight_state,
+                cursor.from_exact_checkpoint,
+            )
+        } else if let Some(cp) = entry.nearest_checkpoint(line)
+            && line.saturating_sub(cp.line) <= CHECKPOINT_INTERVAL
+        {
+            (
+                cp.line,
+                cp.parse_state.clone(),
+                cp.highlight_state.clone(),
+                true,
+            )
+        } else {
+            // Viewport-first fallback de 0 ms enquanto o worker ainda calcula checkpoints anteriores.
+            let initial = self.assets.initial_checkpoint(syntax);
+            (line, initial.parse_state, initial.highlight_state, false)
+        };
 
         let mut target_job: Option<Arc<LayoutJob>> = None;
         for cur_line in start_line..=line {

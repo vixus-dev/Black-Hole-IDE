@@ -11,6 +11,7 @@ pub(crate) mod input;
 pub(crate) mod metrics;
 pub(crate) mod render;
 
+use crate::documents::Document;
 use buffer::{LineCol, LineIndex, next_char_boundary, prev_char_boundary};
 use cursor::{
     CursorSelection, EditorViewKey, NavMove, PaneEditorViewState, ScrollState,
@@ -18,7 +19,6 @@ use cursor::{
     word_left_boundary, word_range_at, word_right_boundary,
 };
 use history::{DocumentHistory, EditEntry, UndoRedoOutcome};
-use crate::documents::Document;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
@@ -77,7 +77,11 @@ impl CodeEditorEngine {
         self.views.get(&key)
     }
 
-    pub(crate) fn view_mut(&mut self, key: EditorViewKey, doc: &Document) -> &mut PaneEditorViewState {
+    pub(crate) fn view_mut(
+        &mut self,
+        key: EditorViewKey,
+        doc: &Document,
+    ) -> &mut PaneEditorViewState {
         let view = self.views.entry(key).or_default();
         view.selection.clamp(&doc.text);
         view
@@ -93,10 +97,7 @@ impl CodeEditorEngine {
         doc: &Document,
         selection: CursorSelection,
     ) {
-        self.histories
-            .entry(doc.id)
-            .or_default()
-            .break_coalescing();
+        self.histories.entry(doc.id).or_default().break_coalescing();
         let view = self.view_mut(key, doc);
         view.selection = selection;
         view.selection.clamp(&doc.text);
@@ -110,10 +111,7 @@ impl CodeEditorEngine {
     }
 
     pub(crate) fn navigate(&mut self, key: EditorViewKey, doc: &Document, mov: NavMove) {
-        self.histories
-            .entry(doc.id)
-            .or_default()
-            .break_coalescing();
+        self.histories.entry(doc.id).or_default().break_coalescing();
         self.ensure_doc_index(doc);
         let index = self.line_indices.get(&doc.id).expect("line index synced");
         let view = self.views.entry(key).or_default();
@@ -121,10 +119,7 @@ impl CodeEditorEngine {
     }
 
     pub(crate) fn select_all(&mut self, key: EditorViewKey, doc: &Document) {
-        self.histories
-            .entry(doc.id)
-            .or_default()
-            .break_coalescing();
+        self.histories.entry(doc.id).or_default().break_coalescing();
         let view = self.view_mut(key, doc);
         view.selection = CursorSelection::new(0, doc.text.len());
         view.preferred_col = None;
@@ -136,10 +131,7 @@ impl CodeEditorEngine {
         doc: &Document,
         byte_offset: usize,
     ) {
-        self.histories
-            .entry(doc.id)
-            .or_default()
-            .break_coalescing();
+        self.histories.entry(doc.id).or_default().break_coalescing();
         let range = word_range_at(&doc.text, byte_offset);
         let view = self.view_mut(key, doc);
         view.selection = CursorSelection::new(range.start, range.end);
@@ -152,10 +144,7 @@ impl CodeEditorEngine {
         doc: &Document,
         byte_offset: usize,
     ) {
-        self.histories
-            .entry(doc.id)
-            .or_default()
-            .break_coalescing();
+        self.histories.entry(doc.id).or_default().break_coalescing();
         let range = {
             let index = self.ensure_doc_index(doc);
             let line = index.byte_to_line_col(&doc.text, byte_offset).line;
@@ -166,7 +155,11 @@ impl CodeEditorEngine {
         view.preferred_col = None;
     }
 
-    pub(crate) fn selected_text<'a>(&self, key: EditorViewKey, doc: &'a Document) -> Option<&'a str> {
+    pub(crate) fn selected_text<'a>(
+        &self,
+        key: EditorViewKey,
+        doc: &'a Document,
+    ) -> Option<&'a str> {
         let mut selection = self.views.get(&key)?.selection;
         selection.clamp(&doc.text);
         (!selection.is_empty()).then(|| &doc.text[selection.range()])
@@ -226,7 +219,12 @@ impl CodeEditorEngine {
         self.replace_selection(key, doc, newline, false, now)
     }
 
-    pub(crate) fn backspace(&mut self, key: EditorViewKey, doc: &mut Document, now: Instant) -> bool {
+    pub(crate) fn backspace(
+        &mut self,
+        key: EditorViewKey,
+        doc: &mut Document,
+        now: Instant,
+    ) -> bool {
         if !doc.is_text() {
             return false;
         }
@@ -237,7 +235,7 @@ impl CodeEditorEngine {
             return false;
         } else {
             let mut prev = prev_char_boundary(&doc.text, cursor_before.head);
-            if doc.text.as_bytes()[prev..cursor_before.head] == [b'\n']
+            if doc.text.as_bytes()[prev..cursor_before.head] == *b"\n"
                 && prev > 0
                 && doc.text.as_bytes()[prev - 1] == b'\r'
             {
@@ -261,7 +259,7 @@ impl CodeEditorEngine {
             return false;
         } else {
             let mut next = next_char_boundary(&doc.text, cursor_before.head);
-            if doc.text.as_bytes()[cursor_before.head..next] == [b'\r']
+            if doc.text.as_bytes()[cursor_before.head..next] == *b"\r"
                 && next < doc.text.len()
                 && doc.text.as_bytes()[next] == b'\n'
             {
@@ -341,7 +339,9 @@ impl CodeEditorEngine {
         }
 
         let original_block = &doc.text[block_start..block_end];
-        let mut replacement = String::with_capacity(original_block.len() + (end_line - start_line + 1) * self.indent_width);
+        let mut replacement = String::with_capacity(
+            original_block.len() + (end_line - start_line + 1) * self.indent_width,
+        );
         let mut first_line_added = 0usize;
         let mut total_added = 0usize;
         for (idx, segment) in original_block.split('\n').enumerate() {
@@ -374,7 +374,12 @@ impl CodeEditorEngine {
         true
     }
 
-    pub(crate) fn unindent(&mut self, key: EditorViewKey, doc: &mut Document, now: Instant) -> bool {
+    pub(crate) fn unindent(
+        &mut self,
+        key: EditorViewKey,
+        doc: &mut Document,
+        now: Instant,
+    ) -> bool {
         if !doc.is_text() {
             return false;
         }
@@ -499,7 +504,9 @@ impl CodeEditorEngine {
         if end_line > start_line && sel_range.end == end_line_start {
             end_line -= 1;
         }
-        let block_start = index.line_range(&doc.text, start_line).map_or(0, |r| r.start);
+        let block_start = index
+            .line_range(&doc.text, start_line)
+            .map_or(0, |r| r.start);
         let block_end = index
             .line_range(&doc.text, end_line)
             .map_or(doc.text.len(), |r| r.end);

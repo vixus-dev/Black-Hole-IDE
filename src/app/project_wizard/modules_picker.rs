@@ -9,7 +9,9 @@ use crate::projects::{
 use crate::theme::{
     ACCENT, BORDER, CANVAS, EDITOR, ERROR, MUTED, RAISED, SECONDARY, SURFACE, TEXT, WARNING, label,
 };
-use eframe::egui::{self, Align, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{
+    self, Align, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Vec2,
+};
 
 pub(super) fn render_modules_picker(
     ui: &mut egui::Ui,
@@ -177,17 +179,15 @@ pub(super) fn render_modules_picker(
                                 )
                                 .truncate(),
                             );
-                            if min_java_issue
-                                && let Some(min_major) = module.min_java_major
-                            {
-                                name_resp = name_resp
-                                    .on_hover_text(format!("Requer Java {min_major}+"));
+                            if min_java_issue && let Some(min_major) = module.min_java_major {
+                                name_resp =
+                                    name_resp.on_hover_text(format!("Requer Java {min_major}+"));
                             }
                             let _ = name_resp;
 
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let (chev_rect, chev_resp) = ui
-                                    .allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
+                                let (chev_rect, chev_resp) =
+                                    ui.allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
                                 let chev_resp = chev_resp
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(if is_expanded {

@@ -28,7 +28,10 @@ fn line_index_handles_ascii_crlf_ptbr_emojis_and_10k_lines() {
     let rocket_byte = sample.find('🚀').unwrap();
     let snapped = floor_char_boundary(sample, rocket_byte + 2);
     assert_eq!(snapped, rocket_byte);
-    assert_eq!(idx.byte_to_line_col(sample, rocket_byte + 2), LineCol::new(0, 5));
+    assert_eq!(
+        idx.byte_to_line_col(sample, rocket_byte + 2),
+        LineCol::new(0, 5)
+    );
 
     // Round-trip every valid char index and (line, col).
     for (char_i, (byte_i, _)) in sample.char_indices().enumerate() {
@@ -36,7 +39,11 @@ fn line_index_handles_ascii_crlf_ptbr_emojis_and_10k_lines() {
         assert_eq!(idx.char_idx_to_byte(sample, char_i), byte_i);
         assert_eq!(idx.byte_to_char_idx(sample, byte_i), char_i);
         assert_eq!(idx.char_idx_to_line_col(sample, char_i), lc);
-        if sample[byte_i..].chars().next().is_some_and(|c| c != '\r' && c != '\n') {
+        if sample[byte_i..]
+            .chars()
+            .next()
+            .is_some_and(|c| c != '\r' && c != '\n')
+        {
             assert_eq!(idx.line_col_to_byte(sample, lc), byte_i);
             assert_eq!(idx.line_col_to_char_idx(sample, lc), char_i);
         }
@@ -63,8 +70,14 @@ fn line_index_handles_ascii_crlf_ptbr_emojis_and_10k_lines() {
     let full = LineIndex::build(&doc.text, rev);
     assert_eq!(inc.line_count(), full.line_count());
     assert_eq!(inc.max_line_chars(), full.max_line_chars());
-    assert_eq!(inc.line_str(&doc.text, 5_000), full.line_str(&doc.text, 5_000));
-    assert_eq!(inc.line_str(&doc.text, 5_002), full.line_str(&doc.text, 5_002));
+    assert_eq!(
+        inc.line_str(&doc.text, 5_000),
+        full.line_str(&doc.text, 5_000)
+    );
+    assert_eq!(
+        inc.line_str(&doc.text, 5_002),
+        full.line_str(&doc.text, 5_002)
+    );
 
     // Delete across multiple lines including the longest line.
     let del_start = inc.line_range(&doc.text, 5_000).unwrap().start;
@@ -74,25 +87,50 @@ fn line_index_handles_ascii_crlf_ptbr_emojis_and_10k_lines() {
     let full2 = LineIndex::build(&doc.text, rev2);
     assert_eq!(inc.line_count(), full2.line_count());
     assert_eq!(inc.max_line_chars(), full2.max_line_chars());
-    assert_eq!(inc.line_str(&doc.text, 5_000), full2.line_str(&doc.text, 5_000));
+    assert_eq!(
+        inc.line_str(&doc.text, 5_000),
+        full2.line_str(&doc.text, 5_000)
+    );
 }
 
 #[test]
 fn navigation_selection_and_editing_preserve_invariants_and_revision() {
-    let mut doc = Document::sample(1, "Main.java", "    alpha_beta ação 🚀\nhi\n    gamma_delta");
+    let mut doc = Document::sample(
+        1,
+        "Main.java",
+        "    alpha_beta ação 🚀\nhi\n    gamma_delta",
+    );
     let mut engine = CodeEditorEngine::new();
     let key = EditorViewKey::new(1, doc.id);
     let t0 = Instant::now();
     let initial_rev = doc.revision;
 
     // Smart Home toggles between first non-whitespace (col 4) and column 0.
-    let line0_end = engine.ensure_doc_index(&doc).line_range(&doc.text, 0).unwrap().end;
+    let line0_end = engine
+        .ensure_doc_index(&doc)
+        .line_range(&doc.text, 0)
+        .unwrap()
+        .end;
     engine.set_cursor(key, &doc, CursorSelection::collapsed(line0_end));
     assert_eq!(engine.cursor_line_col(key, &doc), LineCol::new(0, 21));
 
-    engine.navigate(key, &doc, NavMove::Home { extend: false, smart: true });
+    engine.navigate(
+        key,
+        &doc,
+        NavMove::Home {
+            extend: false,
+            smart: true,
+        },
+    );
     assert_eq!(engine.cursor_line_col(key, &doc), LineCol::new(0, 4));
-    engine.navigate(key, &doc, NavMove::Home { extend: false, smart: true });
+    engine.navigate(
+        key,
+        &doc,
+        NavMove::Home {
+            extend: false,
+            smart: true,
+        },
+    );
     assert_eq!(engine.cursor_line_col(key, &doc), LineCol::new(0, 0));
     engine.navigate(key, &doc, NavMove::End { extend: false });
     assert_eq!(engine.cursor_line_col(key, &doc), LineCol::new(0, 21));
@@ -122,16 +160,33 @@ fn navigation_selection_and_editing_preserve_invariants_and_revision() {
     assert_eq!(engine.selected_text(key, &doc), Some("ação"));
 
     engine.select_line_at(key, &doc, acao_offset);
-    assert_eq!(engine.selected_text(key, &doc), Some("    alpha_beta ação 🚀\n"));
+    assert_eq!(
+        engine.selected_text(key, &doc),
+        Some("    alpha_beta ação 🚀\n")
+    );
 
     engine.select_all(key, &doc);
     assert_eq!(engine.selected_text(key, &doc), Some(doc.text.as_str()));
 
     // PageUp / PageDown + ScrollState persistence.
     engine.navigate(key, &doc, NavMove::DocStart { extend: false });
-    engine.navigate(key, &doc, NavMove::PageDown { extend: false, viewport_lines: 2 });
+    engine.navigate(
+        key,
+        &doc,
+        NavMove::PageDown {
+            extend: false,
+            viewport_lines: 2,
+        },
+    );
     assert_eq!(engine.cursor_line_col(key, &doc).line, 2);
-    engine.navigate(key, &doc, NavMove::PageUp { extend: false, viewport_lines: 2 });
+    engine.navigate(
+        key,
+        &doc,
+        NavMove::PageUp {
+            extend: false,
+            viewport_lines: 2,
+        },
+    );
     assert_eq!(engine.cursor_line_col(key, &doc).line, 0);
     engine.set_scroll(
         key,

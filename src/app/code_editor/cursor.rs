@@ -281,9 +281,7 @@ fn step_char_right(text: &str, index: &LineIndex, byte_offset: usize) -> usize {
         return text.len();
     }
     let line = index.line_at_byte(pos);
-    let line_end = index
-        .line_range(text, line)
-        .map_or(text.len(), |r| r.end);
+    let line_end = index.line_range(text, line).map_or(text.len(), |r| r.end);
     if pos >= line_end {
         if line + 1 < index.line_count() {
             return index

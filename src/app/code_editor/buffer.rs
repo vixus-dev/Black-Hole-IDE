@@ -65,10 +65,7 @@ pub(crate) fn next_char_boundary(text: &str, idx: usize) -> usize {
     if pos >= text.len() {
         return text.len();
     }
-    pos + text[pos..]
-        .chars()
-        .next()
-        .map_or(0, char::len_utf8)
+    pos + text[pos..].chars().next().map_or(0, char::len_utf8)
 }
 
 fn fast_char_count(s: &str) -> usize {
@@ -136,8 +133,7 @@ pub(crate) struct LineIndex {
 impl LineIndex {
     /// Constrói o índice completo a partir de `text` e da `revision` atual do documento.
     pub(crate) fn build(text: &str, revision: u64) -> Self {
-        let (line_starts, line_char_lens, max_line_chars) =
-            scan_segment(text, 0, text.len(), true);
+        let (line_starts, line_char_lens, max_line_chars) = scan_segment(text, 0, text.len(), true);
         Self {
             line_starts,
             line_char_lens,
@@ -187,9 +183,8 @@ impl LineIndex {
 
         let (new_starts, new_lens, seg_max) =
             scan_segment(new_text, scan_start, scan_end, is_eof_tail);
-        let removed_had_max = self.line_char_lens[start_line..=old_end_line]
-            .iter()
-            .any(|&len| len == self.max_line_chars);
+        let removed_had_max =
+            self.line_char_lens[start_line..=old_end_line].contains(&self.max_line_chars);
 
         for start in &mut self.line_starts[(old_end_line + 1)..] {
             *start = (*start as isize + delta) as usize;
@@ -223,7 +218,9 @@ impl LineIndex {
 
     /// Retorna o índice da linha 0-based contendo `byte_offset`.
     pub(crate) fn line_at_byte(&self, byte_offset: usize) -> usize {
-        let idx = self.line_starts.partition_point(|&start| start <= byte_offset);
+        let idx = self
+            .line_starts
+            .partition_point(|&start| start <= byte_offset);
         idx.saturating_sub(1)
     }
 
@@ -257,8 +254,7 @@ impl LineIndex {
 
     /// Fatia de texto da `line` sem `\r` nem `\n`.
     pub(crate) fn line_str<'a>(&self, text: &'a str, line: usize) -> &'a str {
-        self.line_range(text, line)
-            .map_or("", |range| &text[range])
+        self.line_range(text, line).map_or("", |range| &text[range])
     }
 
     /// Converte um byte offset (clampado com segurança para fronteira UTF-8) em `LineCol`.

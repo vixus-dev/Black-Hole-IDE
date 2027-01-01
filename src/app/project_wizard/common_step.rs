@@ -144,7 +144,10 @@ fn render_extras_panel(
             if let Some(ws_name) = wizard.active_workspace_name.clone() {
                 let mut in_ws = wizard.create_in_workspace_dir;
                 if ui
-                    .checkbox(&mut in_ws, format!("Criar na pasta do workspace ({ws_name})"))
+                    .checkbox(
+                        &mut in_ws,
+                        format!("Criar na pasta do workspace ({ws_name})"),
+                    )
                     .changed()
                 {
                     wizard.set_create_in_workspace_dir(in_ws);

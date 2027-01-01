@@ -88,8 +88,7 @@ pub(super) fn handle_pointer(
     let now_secs = ui.input(|i| i.time);
     let shift = ui.input(|i| i.modifiers.shift);
     let primary_pressed = response.hovered() && ui.input(|i| i.pointer.primary_pressed());
-    let is_dragging =
-        ui.is_being_dragged(widget_id) || response.dragged_by(PointerButton::Primary);
+    let is_dragging = ui.is_being_dragged(widget_id) || response.dragged_by(PointerButton::Primary);
 
     if primary_pressed && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
         response.request_focus();
@@ -552,10 +551,7 @@ fn pointer_pos_to_byte(
         .line_col_to_byte(&doc.text, LineCol::new(line_idx, col))
 }
 
-fn extend_granular_selection(
-    anchor: CursorSelection,
-    unit_range: Range<usize>,
-) -> CursorSelection {
+fn extend_granular_selection(anchor: CursorSelection, unit_range: Range<usize>) -> CursorSelection {
     let anchor_start = anchor.start();
     let anchor_end = anchor.end();
     if unit_range.start < anchor_start {

@@ -16,7 +16,8 @@ impl BlackHoleApp {
             &mut self.explorer.expanded_nodes,
         );
 
-        if let Some(dir_key) = find_matching_dir_key_in_projects(&self.explorer.projects, target_path)
+        if let Some(dir_key) =
+            find_matching_dir_key_in_projects(&self.explorer.projects, target_path)
         {
             self.explorer.expanded_nodes.insert(dir_key);
             revealed = true;
@@ -132,8 +133,9 @@ impl BlackHoleApp {
         let target_key = resolve_target_key(target_path);
         if let Some(project_root) = find_containing_project(&self.explorer.projects, &target_key)
             .or_else(|| {
-                canonical_fallback_key(target_path, &target_key)
-                    .and_then(|canon_key| find_containing_project(&self.explorer.projects, &canon_key))
+                canonical_fallback_key(target_path, &target_key).and_then(|canon_key| {
+                    find_containing_project(&self.explorer.projects, &canon_key)
+                })
             })
         {
             let root_key = normalized_path_key(&project_root.path);
@@ -181,10 +183,7 @@ fn canonical_fallback_key(target_path: &Path, initial_key: &str) -> Option<Strin
     (canonical_key != initial_key).then_some(canonical_key)
 }
 
-fn find_containing_project<'a>(
-    projects: &'a [FileNode],
-    target_key: &str,
-) -> Option<&'a FileNode> {
+fn find_containing_project<'a>(projects: &'a [FileNode], target_key: &str) -> Option<&'a FileNode> {
     let mut best: Option<(usize, &'a FileNode)> = None;
     for root in projects {
         let root_key = normalized_path_key(&root.path);

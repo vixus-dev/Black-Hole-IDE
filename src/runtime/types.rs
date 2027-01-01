@@ -40,7 +40,11 @@ impl JdkInfo {
     }
 
     pub fn combo_label(&self) -> String {
-        format!("{} · Java {}", self.vendor_label(), self.display_major_code())
+        format!(
+            "{} · Java {}",
+            self.vendor_label(),
+            self.display_major_code()
+        )
     }
 
     pub fn runtime_short_label(&self) -> String {

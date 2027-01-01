@@ -17,8 +17,7 @@ use crate::{
     theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, TEXT},
 };
 use eframe::egui::{
-    self, Align, Align2, FontId, Galley, Pos2, Rect, Sense, Stroke, Vec2,
-    output::IMEOutput,
+    self, Align, Align2, FontId, Galley, Pos2, Rect, Sense, Stroke, Vec2, output::IMEOutput,
     text::CCursor,
 };
 use std::sync::Arc;
@@ -84,9 +83,7 @@ pub(in crate::app) fn render_virtualized_editor(
         && target_id == doc_id
     {
         let lc = LineCol::from_one_based(jump_line, jump_col);
-        let byte_offset = engine
-            .ensure_doc_index(doc)
-            .line_col_to_byte(&doc.text, lc);
+        let byte_offset = engine.ensure_doc_index(doc).line_col_to_byte(&doc.text, lc);
         engine.set_cursor(view_key, doc, CursorSelection::collapsed(byte_offset));
         let resolved_lc = engine.cursor_line_col(view_key, doc);
         jump_target = Some(resolved_lc);
@@ -474,12 +471,15 @@ fn paint_line_selection(
     if sel_start >= full_range.end {
         return;
     }
-    if sel_end <= line_range.start && !(sel_start == line_range.start && sel_end > line_range.start) {
+    if sel_end <= line_range.start && !(sel_start == line_range.start && sel_end > line_range.start)
+    {
         return;
     }
 
     let line_str = &doc.text[line_range.clone()];
-    let rel_start = sel_start.saturating_sub(line_range.start).min(line_str.len());
+    let rel_start = sel_start
+        .saturating_sub(line_range.start)
+        .min(line_str.len());
     let rel_end = sel_end.saturating_sub(line_range.start).min(line_str.len());
     let start_col = line_str[..rel_start].chars().count();
     let end_col = start_col + line_str[rel_start..rel_end].chars().count();
