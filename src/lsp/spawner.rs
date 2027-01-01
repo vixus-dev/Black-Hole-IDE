@@ -3,7 +3,7 @@
 use super::jdtls_config::JdtlsLaunchSpec;
 #[cfg(windows)]
 use crate::runtime::ProcessJob;
-use crate::runtime::configure_child_command;
+use crate::runtime::{configure_child_command, kill_process_tree_fallback};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -34,18 +34,47 @@ struct SystemProcessHandle {
 
 impl LspProcessHandle for SystemProcessHandle {
     fn terminate(&self) {
+        let pid = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(Child::id));
+
+        #[cfg(windows)]
+        let mut job_terminated = false;
         #[cfg(windows)]
         if let Ok(mut job_guard) = self.job.lock()
             && let Some(job) = job_guard.take()
         {
-            let _ = job.terminate();
+            job_terminated = job.terminate();
         }
+
+        #[cfg(windows)]
+        if !job_terminated
+            && let Some(pid) = pid
+            && pid != 0
+        {
+            kill_process_tree_fallback(pid);
+        }
+        #[cfg(not(windows))]
+        if let Some(pid) = pid
+            && pid != 0
+        {
+            kill_process_tree_fallback(pid);
+        }
+
         if let Ok(mut child_guard) = self.child.lock()
             && let Some(mut child) = child_guard.take()
         {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+impl Drop for SystemProcessHandle {
+    fn drop(&mut self) {
+        self.terminate();
     }
 }
 
@@ -57,7 +86,8 @@ impl LspSpawner for SystemJdtlsSpawner {
     fn spawn(&self, spec: &JdtlsLaunchSpec) -> Result<SpawnedLspProcess, String> {
         let mut cmd = Command::new(&spec.java_bin);
         configure_child_command(&mut cmd);
-        cmd.args(&spec.args)
+        cmd.env("JAVA_HOME", &spec.java_home)
+            .args(&spec.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

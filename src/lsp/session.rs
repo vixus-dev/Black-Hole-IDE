@@ -1,25 +1,29 @@
-//! Estado de sessão ativa e despacho de mensagens recebidas do servidor Eclipse JDT LS.
+//! Estado de sessão ativa, handshake LSP e sincronização de documentos/workspace.
 
-use super::jdtls_config::{LspWorkspaceConfig, WorkspaceLspSettingsSnapshot};
-use super::protocol::{
-    ClientCapabilities, ClientInfo, CompletionClientCapabilities, CompletionItem,
-    CompletionItemClientCapabilities, CompletionList, CompletionResolveSupport, CompletionResponse,
-    ConfigurationParams, Diagnostic, DidOpenTextDocumentParams, InitializeParams, JsonRpcError,
-    LanguageStatusParams, ProgressParams, PublishDiagnosticsClientCapabilities,
-    PublishDiagnosticsParams, SynchronizationClientCapabilities, TextDocumentClientCapabilities,
-    TextDocumentItem, WindowClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
+use super::jdtls_config::{
+    LspWorkspaceConfig, WorkspaceLspSettingsSnapshot, normalize_uri_key, same_path_ci,
 };
+use super::protocol::{
+    ClientInfo, CompletionItem, CompletionList, CompletionResponse, Diagnostic,
+    DidChangeConfigurationParams, DidChangeWorkspaceFoldersParams, DidOpenTextDocumentParams,
+    InitializeParams, InitializeResult, JsonRpcError, TextDocumentItem, WorkspaceFolder,
+    WorkspaceFoldersChangeEvent,
+};
+use super::session_events::{build_client_capabilities, spawn_reap_process};
 use super::spawner::{LspProcessHandle, LspSpawner};
-use super::transport::{LspTransport, TransportIncomingEvent};
-use super::utf16::file_uri_to_path;
-use crate::runtime::WakeCallback;
+use super::transport::LspTransport;
+use crate::runtime::{WakeCallback, jvm_safe_path};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
+
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
+const EXIT_GRACE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const EXIT_GRACE_MAX_WAIT: Duration = Duration::from_millis(150);
 
 /// Estado operacional visível do servidor Eclipse JDT LS na HUD.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +91,22 @@ pub struct LspOpenDocument {
     pub text: String,
 }
 
+pub(super) struct SessionSyncState {
+    pub(super) initialized: bool,
+    pub(super) synced_uris: HashSet<String>,
+    pub(super) pending_snapshot: Option<WorkspaceLspSettingsSnapshot>,
+}
+
+impl SessionSyncState {
+    pub(super) fn new() -> Self {
+        Self {
+            initialized: false,
+            synced_uris: HashSet::new(),
+            pending_snapshot: None,
+        }
+    }
+}
+
 pub(super) struct ActiveSession {
     pub(super) generation: u64,
     pub(super) workspace_id: String,
@@ -94,15 +114,37 @@ pub(super) struct ActiveSession {
     pub(super) server_jdk_home: PathBuf,
     pub(super) max_heap_mb: u32,
     pub(super) initialized: AtomicBool,
+    pub(super) terminated: AtomicBool,
     pub(super) transport: LspTransport,
     pub(super) process: Box<dyn LspProcessHandle>,
     pub(super) settings_snapshot: Arc<Mutex<WorkspaceLspSettingsSnapshot>>,
-    pub(super) synced_uris: Mutex<HashSet<String>>,
+    pub(super) sync_state: Mutex<SessionSyncState>,
+    pub(super) server_capabilities: Mutex<Option<InitializeResult>>,
+    pub(super) in_flight_requests: Mutex<HashMap<u64, i64>>,
+    pub(super) stderr_tail: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl ActiveSession {
+    pub(super) fn is_compatible_with(&self, config: &LspWorkspaceConfig) -> bool {
+        self.workspace_id == config.workspace_id
+            && same_path_ci(
+                &jvm_safe_path(&self.jdtls_home),
+                &jvm_safe_path(&config.jdtls.home),
+            )
+            && same_path_ci(
+                &jvm_safe_path(&self.server_jdk_home),
+                &jvm_safe_path(&config.server_jdk.home),
+            )
+            && self.max_heap_mb == config.effective_max_heap_mb()
+            && !self.transport.is_closed()
+    }
 }
 
 pub(super) struct CoordinatorInner {
     pub(super) current_generation: u64,
     pub(super) status: LspServerStatus,
+    pub(super) service_ready: bool,
+    pub(super) active_progress_tokens: HashSet<String>,
     pub(super) last_config: Option<LspWorkspaceConfig>,
     pub(super) session: Option<Arc<ActiveSession>>,
     pub(super) open_docs: HashMap<String, LspOpenDocument>,
@@ -112,6 +154,7 @@ pub(super) struct CoordinatorShared {
     pub(super) spawner: Arc<dyn LspSpawner>,
     pub(super) waker: Option<WakeCallback>,
     pub(super) event_tx: mpsc::Sender<LspEvent>,
+    pub(super) async_op_seq: AtomicU64,
     pub(super) inner: Mutex<CoordinatorInner>,
 }
 
@@ -132,7 +175,12 @@ impl CoordinatorShared {
             let Ok(mut guard) = self.inner.lock() else {
                 return;
             };
-            if guard.current_generation != generation || guard.status == new_status {
+            let blocked_recovery = matches!(guard.status, LspServerStatus::Unavailable { .. })
+                && !matches!(new_status, LspServerStatus::Unavailable { .. });
+            if guard.current_generation != generation
+                || guard.status == new_status
+                || blocked_recovery
+            {
                 false
             } else {
                 guard.status = new_status.clone();
@@ -148,12 +196,46 @@ impl CoordinatorShared {
     }
 }
 
+/// Encerra a sessão LSP seguindo o handshake `shutdown` (timeout 1.5s) -> `exit`
+/// e garantindo `process.terminate()` ANTES de `close_writer()`/`shutdown()` para evitar deadlock.
 pub(super) fn terminate_session(session: &ActiveSession) {
-    if !session.transport.is_closed() {
-        let _ = session.transport.send_notification("exit", None);
+    if session.terminated.swap(true, Ordering::SeqCst) {
+        return;
     }
-    session.transport.close_writer();
+
+    let mut shutdown_acked = false;
+    if !session.transport.is_closed() {
+        let (tx, rx) = mpsc::channel::<()>();
+        if session
+            .transport
+            .send_request_async(
+                "shutdown",
+                None,
+                Box::new(move |_| {
+                    let _ = tx.send(());
+                }),
+            )
+            .is_ok()
+        {
+            shutdown_acked = rx.recv_timeout(SHUTDOWN_TIMEOUT).is_ok();
+        }
+
+        if !session.transport.is_closed() {
+            let _ = session.transport.send_notification("exit", None);
+        }
+
+        // Quando o servidor respondeu ao `shutdown`, concede breve janela para drenar `exit`.
+        if shutdown_acked {
+            let deadline = Instant::now() + EXIT_GRACE_MAX_WAIT;
+            while !session.transport.is_closed() && Instant::now() < deadline {
+                thread::sleep(EXIT_GRACE_POLL_INTERVAL);
+            }
+        }
+    }
+
+    // Termina o processo ANTES de fechar/juntar o writer/reader para desbloquear pipes cheios.
     session.process.terminate();
+    session.transport.close_writer();
     session.transport.shutdown();
 }
 
@@ -185,63 +267,111 @@ pub(super) fn send_initialize_request(
         "initialize",
         Some(params_val),
         Box::new(move |resp| match resp {
-            Ok(_) => {
+            Ok(val) => {
                 let Some(sess) = sess_weak.upgrade() else {
                     return;
                 };
-                if let Err(err) = sess
-                    .transport
-                    .send_notification("initialized", Some(json!({})))
-                {
-                    shared.update_status_for_generation(
-                        generation,
-                        LspServerStatus::Unavailable { reason: err },
-                    );
-                    return;
-                }
-                sess.initialized.store(true, Ordering::SeqCst);
-                shared.update_status_for_generation(
-                    generation,
-                    LspServerStatus::Indexing {
-                        message: Some("Importando e indexando projetos Java...".to_owned()),
-                        percentage: None,
-                    },
-                );
-                flush_open_docs_to_session(&sess, &shared);
+                on_initialize_succeeded(&sess, generation, val, &shared);
             }
             Err(err) => {
+                let sess_to_reap = shared.inner.lock().ok().and_then(|mut guard| {
+                    if guard.current_generation == generation {
+                        guard.session.take()
+                    } else {
+                        None
+                    }
+                });
                 shared.update_status_for_generation(
                     generation,
                     LspServerStatus::Unavailable {
                         reason: format!("Falha ao inicializar Eclipse JDT LS: {}", err.message),
                     },
                 );
+                if let Some(sess) = sess_to_reap
+                    && !sess.terminated.swap(true, Ordering::SeqCst)
+                {
+                    spawn_reap_process(sess);
+                }
             }
         }),
     )?;
     Ok(())
 }
 
-pub(super) fn flush_open_docs_to_session(session: &ActiveSession, shared: &CoordinatorShared) {
-    let docs: Vec<LspOpenDocument> = {
-        let Ok(guard) = shared.inner.lock() else {
+fn on_initialize_succeeded(
+    sess: &Arc<ActiveSession>,
+    generation: u64,
+    val: Value,
+    shared: &CoordinatorShared,
+) {
+    let init_result = serde_json::from_value::<InitializeResult>(val).unwrap_or_default();
+    if let Ok(mut caps) = sess.server_capabilities.lock() {
+        *caps = Some(init_result);
+    }
+
+    if let Err(err) = sess
+        .transport
+        .send_notification("initialized", Some(json!({})))
+    {
+        shared
+            .update_status_for_generation(generation, LspServerStatus::Unavailable { reason: err });
+        return;
+    }
+
+    let status_to_emit = {
+        let Ok(mut guard) = shared.inner.lock() else {
             return;
         };
-        if guard.current_generation != session.generation {
+        if guard.current_generation != generation
+            || matches!(guard.status, LspServerStatus::Unavailable { .. })
+        {
             return;
         }
-        guard.open_docs.values().cloned().collect()
+        let Ok(mut sync_state) = sess.sync_state.lock() else {
+            return;
+        };
+
+        // Serializa a transição `initialized = true` junto com `didOpen` e `pending_snapshot`
+        // para impedir que `didChange`/`didSave`/`didClose` cheguem antes de `didOpen`.
+        sync_state.initialized = true;
+        sess.initialized.store(true, Ordering::SeqCst);
+
+        let docs: Vec<LspOpenDocument> = guard.open_docs.values().cloned().collect();
+        for doc in &docs {
+            let _ = send_did_open_locked(sess, &mut sync_state, doc);
+        }
+
+        if let Some(pending_snap) = sync_state.pending_snapshot.take() {
+            let _ = apply_incremental_workspace_update_locked(sess, pending_snap);
+        }
+
+        let next_status = if guard.service_ready && guard.active_progress_tokens.is_empty() {
+            LspServerStatus::Ready
+        } else {
+            LspServerStatus::Indexing {
+                message: Some("Importando e indexando projetos Java...".to_owned()),
+                percentage: None,
+            }
+        };
+        if guard.status != next_status {
+            guard.status = next_status.clone();
+            Some(next_status)
+        } else {
+            None
+        }
     };
 
-    for doc in docs {
-        let _ = send_did_open(session, &doc);
+    if let Some(status) = status_to_emit {
+        shared.emit(LspEvent::StatusChanged { generation, status });
     }
 }
 
-pub(super) fn send_did_open(session: &ActiveSession, doc: &LspOpenDocument) -> Result<(), String> {
-    if let Ok(mut synced) = session.synced_uris.lock()
-        && !synced.insert(doc.uri.clone())
-    {
+pub(super) fn send_did_open_locked(
+    session: &ActiveSession,
+    sync_state: &mut SessionSyncState,
+    doc: &LspOpenDocument,
+) -> Result<(), String> {
+    if !sync_state.synced_uris.insert(doc.uri.clone()) {
         return Ok(());
     }
     let params = DidOpenTextDocumentParams {
@@ -252,200 +382,62 @@ pub(super) fn send_did_open(session: &ActiveSession, doc: &LspOpenDocument) -> R
             text: doc.text.clone(),
         },
     };
-    let val =
-        serde_json::to_value(params).map_err(|err| format!("Erro ao serializar didOpen: {err}"))?;
-    session
+    let val = match serde_json::to_value(params) {
+        Ok(v) => v,
+        Err(err) => {
+            sync_state.synced_uris.remove(&doc.uri);
+            return Err(format!("Erro ao serializar didOpen: {err}"));
+        }
+    };
+    if let Err(err) = session
         .transport
         .send_notification("textDocument/didOpen", Some(val))
-}
-
-pub(super) fn handle_transport_event(
-    event: TransportIncomingEvent,
-    generation: u64,
-    shared: &CoordinatorShared,
-    snapshot: &Mutex<WorkspaceLspSettingsSnapshot>,
-    session_holder: &Mutex<Option<Arc<ActiveSession>>>,
-) {
-    match event {
-        TransportIncomingEvent::ServerRequest { id, method, params } => {
-            let result = handle_server_request(&method, params, snapshot);
-            if let Ok(guard) = session_holder.lock()
-                && let Some(sess) = guard.as_ref()
-            {
-                let _ = sess.transport.send_response(id, result);
-            }
-        }
-        TransportIncomingEvent::Notification { method, params } => {
-            handle_server_notification(&method, params, generation, shared);
-        }
-        TransportIncomingEvent::Closed { reason } => {
-            let msg = reason.unwrap_or_else(|| {
-                "Conexão com o servidor Eclipse JDT LS foi encerrada inesperadamente.".to_owned()
-            });
-            shared.update_status_for_generation(
-                generation,
-                LspServerStatus::Unavailable { reason: msg },
-            );
-        }
+    {
+        sync_state.synced_uris.remove(&doc.uri);
+        return Err(err);
     }
+    Ok(())
 }
 
-fn handle_server_request(
-    method: &str,
-    params: Option<Value>,
-    snapshot: &Mutex<WorkspaceLspSettingsSnapshot>,
-) -> Result<Value, JsonRpcError> {
-    match method {
-        "workspace/configuration" => {
-            let cfg_params: ConfigurationParams = params
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|err| JsonRpcError {
-                    code: -32602,
-                    message: format!("Parâmetros inválidos em workspace/configuration: {err}"),
-                    data: None,
-                })?
-                .unwrap_or(ConfigurationParams { items: Vec::new() });
-            let guard = snapshot.lock().map_err(|_| JsonRpcError {
-                code: -32603,
-                message: "Snapshot de configuração indisponível.".to_owned(),
-                data: None,
-            })?;
-            let results: Vec<Value> = cfg_params
-                .items
-                .iter()
-                .map(|item| {
-                    guard.resolve_configuration_item(
-                        item.scope_uri.as_deref(),
-                        item.section.as_deref(),
-                    )
-                })
-                .collect();
-            Ok(Value::Array(results))
+pub(super) fn apply_incremental_workspace_update_locked(
+    session: &ActiveSession,
+    new_snapshot: WorkspaceLspSettingsSnapshot,
+) -> Result<(), String> {
+    let (added, removed) = {
+        let mut snap_guard = session
+            .settings_snapshot
+            .lock()
+            .map_err(|_| "Snapshot de configuração LSP corrompido.".to_owned())?;
+        let diff = diff_workspace_folders(
+            &snap_guard.workspace_folders,
+            &new_snapshot.workspace_folders,
+        );
+        *snap_guard = new_snapshot.clone();
+        diff
+    };
+
+    if !session.transport.is_closed() {
+        if !added.is_empty() || !removed.is_empty() {
+            let folders_params = DidChangeWorkspaceFoldersParams {
+                event: WorkspaceFoldersChangeEvent { added, removed },
+            };
+            let val = serde_json::to_value(folders_params)
+                .map_err(|err| format!("Erro ao serializar didChangeWorkspaceFolders: {err}"))?;
+            session
+                .transport
+                .send_notification("workspace/didChangeWorkspaceFolders", Some(val))?;
         }
-        "workspace/workspaceFolders" => {
-            let guard = snapshot.lock().map_err(|_| JsonRpcError {
-                code: -32603,
-                message: "Snapshot de configuração indisponível.".to_owned(),
-                data: None,
-            })?;
-            serde_json::to_value(&guard.workspace_folders).map_err(|err| JsonRpcError {
-                code: -32603,
-                message: err.to_string(),
-                data: None,
-            })
-        }
-        "client/registerCapability" | "window/workDoneProgress/create" => Ok(Value::Null),
-        _ => Err(JsonRpcError {
-            code: -32601,
-            message: format!("Método não implementado pelo cliente LSP: {method}"),
-            data: None,
-        }),
+
+        let cfg_params = DidChangeConfigurationParams {
+            settings: new_snapshot.global_settings,
+        };
+        let cfg_val = serde_json::to_value(cfg_params)
+            .map_err(|err| format!("Erro ao serializar didChangeConfiguration: {err}"))?;
+        session
+            .transport
+            .send_notification("workspace/didChangeConfiguration", Some(cfg_val))?;
     }
-}
-
-fn handle_server_notification(
-    method: &str,
-    params: Option<Value>,
-    generation: u64,
-    shared: &CoordinatorShared,
-) {
-    match method {
-        "textDocument/publishDiagnostics" => {
-            if let Some(val) = params
-                && let Ok(parsed) = serde_json::from_value::<PublishDiagnosticsParams>(val)
-            {
-                let path = file_uri_to_path(&parsed.uri);
-                shared.emit(LspEvent::DiagnosticsPublished {
-                    uri: parsed.uri,
-                    path,
-                    version: parsed.version,
-                    diagnostics: parsed.diagnostics,
-                });
-            }
-        }
-        "language/status" => {
-            if let Some(val) = params
-                && let Ok(status_msg) = serde_json::from_value::<LanguageStatusParams>(val)
-            {
-                let next_status = match status_msg.status_type.as_str() {
-                    "Started" | "ServiceReady" => LspServerStatus::Ready,
-                    "Starting" => LspServerStatus::Indexing {
-                        message: non_empty_string(&status_msg.message),
-                        percentage: None,
-                    },
-                    "Error" => LspServerStatus::Unavailable {
-                        reason: if status_msg.message.trim().is_empty() {
-                            "Erro interno relatado pelo Eclipse JDT LS.".to_owned()
-                        } else {
-                            status_msg.message
-                        },
-                    },
-                    _ => return,
-                };
-                shared.update_status_for_generation(generation, next_status);
-            }
-        }
-        "$/progress" => {
-            if let Some(val) = params
-                && let Ok(prog) = serde_json::from_value::<ProgressParams>(val)
-                && let Some(kind) = prog.value.get("kind").and_then(Value::as_str)
-            {
-                let message = prog
-                    .value
-                    .get("message")
-                    .or_else(|| prog.value.get("title"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                let percentage = prog
-                    .value
-                    .get("percentage")
-                    .and_then(Value::as_u64)
-                    .map(|p| p.min(100) as u32);
-                match kind {
-                    "begin" | "report" => {
-                        shared.update_status_for_generation(
-                            generation,
-                            LspServerStatus::Indexing {
-                                message,
-                                percentage,
-                            },
-                        );
-                    }
-                    "end" => {
-                        shared.update_status_for_generation(generation, LspServerStatus::Ready);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn spawn_stderr_drain(
-    stderr: Box<dyn Read + Send>,
-    shared: Arc<CoordinatorShared>,
-    generation: u64,
-) {
-    let _ = thread::Builder::new()
-        .name("black-hole-lsp-stderr".to_owned())
-        .spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                let active_gen = shared
-                    .inner
-                    .lock()
-                    .map(|g| g.current_generation)
-                    .unwrap_or(0);
-                if active_gen != generation {
-                    break;
-                }
-                if !line.trim().is_empty() {
-                    shared.emit(LspEvent::ServerLog { message: line });
-                }
-            }
-        });
+    Ok(())
 }
 
 pub(super) fn parse_completion_response(
@@ -464,60 +456,24 @@ pub(super) fn diff_workspace_folders(
     old_folders: &[WorkspaceFolder],
     new_folders: &[WorkspaceFolder],
 ) -> (Vec<WorkspaceFolder>, Vec<WorkspaceFolder>) {
+    let old_keys: HashSet<String> = old_folders
+        .iter()
+        .map(|f| normalize_uri_key(&f.uri))
+        .collect();
+    let new_keys: HashSet<String> = new_folders
+        .iter()
+        .map(|f| normalize_uri_key(&f.uri))
+        .collect();
+
     let added = new_folders
         .iter()
-        .filter(|new_f| !old_folders.iter().any(|old_f| old_f.uri == new_f.uri))
+        .filter(|new_f| !old_keys.contains(&normalize_uri_key(&new_f.uri)))
         .cloned()
         .collect();
     let removed = old_folders
         .iter()
-        .filter(|old_f| !new_folders.iter().any(|new_f| new_f.uri == old_f.uri))
+        .filter(|old_f| !new_keys.contains(&normalize_uri_key(&old_f.uri)))
         .cloned()
         .collect();
     (added, removed)
-}
-
-fn build_client_capabilities() -> ClientCapabilities {
-    ClientCapabilities {
-        workspace: Some(WorkspaceClientCapabilities {
-            workspace_folders: Some(true),
-            configuration: Some(true),
-        }),
-        text_document: Some(TextDocumentClientCapabilities {
-            synchronization: Some(SynchronizationClientCapabilities {
-                did_save: Some(true),
-            }),
-            completion: Some(CompletionClientCapabilities {
-                completion_item: Some(CompletionItemClientCapabilities {
-                    snippet_support: Some(true),
-                    deprecated_support: Some(true),
-                    documentation_format: Some(vec!["markdown".to_owned(), "plaintext".to_owned()]),
-                    label_details_support: Some(true),
-                    resolve_support: Some(CompletionResolveSupport {
-                        properties: vec![
-                            "documentation".to_owned(),
-                            "detail".to_owned(),
-                            "additionalTextEdits".to_owned(),
-                        ],
-                    }),
-                }),
-            }),
-            publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
-                related_information: Some(true),
-                version_support: Some(true),
-            }),
-        }),
-        window: Some(WindowClientCapabilities {
-            work_done_progress: Some(true),
-        }),
-    }
-}
-
-fn non_empty_string(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_owned())
-    }
 }

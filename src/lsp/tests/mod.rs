@@ -5,11 +5,12 @@ use crate::projects::{
 };
 use crate::runtime::{JdkInfo, WakeCallback};
 use crate::tools::{JdtlsInstallSource, JdtlsInstallation};
+use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -119,14 +120,10 @@ impl Read for MemoryPipeReader {
                 .wait(guard)
                 .map_err(|_| io::Error::other("pipe condvar"))?;
         }
-        if guard.bytes.is_empty() {
-            return Ok(0);
-        }
         let mut count = 0usize;
-        while count < out.len() {
-            let Some(b) = guard.bytes.pop_front() else {
-                break;
-            };
+        while count < out.len()
+            && let Some(b) = guard.bytes.pop_front()
+        {
             out[count] = b;
             count += 1;
         }
@@ -188,6 +185,8 @@ pub(super) fn fake_jdk(root: &Path, name: &str, major: u16) -> JdkInfo {
     } else {
         format!("{major}.0.1")
     };
+    let release = format!("JAVA_VERSION=\"{version}\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
+    fs::write(home.join("release"), release).unwrap();
     JdkInfo {
         home,
         version,
@@ -260,4 +259,342 @@ pub(super) fn make_workspace_config(
 
 pub(super) fn jar_entry(kind: ClasspathEntryKind, path: PathBuf) -> ClasspathEntry {
     ClasspathEntry::new(kind, path)
+}
+
+#[derive(Clone)]
+pub(super) struct MockServerOptions {
+    pub(super) auto_ready_on_initialized: bool,
+    pub(super) crash_on_completion: bool,
+    pub(super) hold_completion: bool,
+    pub(super) hold_initialize: Option<Arc<(Mutex<bool>, Condvar)>>,
+    pub(super) with_stderr: bool,
+}
+
+impl Default for MockServerOptions {
+    fn default() -> Self {
+        Self {
+            auto_ready_on_initialized: true,
+            crash_on_completion: false,
+            hold_completion: false,
+            hold_initialize: None,
+            with_stderr: false,
+        }
+    }
+}
+
+pub(super) struct MockInstanceHandle {
+    pub(super) stdout_tx: Arc<Mutex<Option<MemoryPipeWriter>>>,
+    pub(super) stderr_tx: Option<Arc<Mutex<Option<MemoryPipeWriter>>>>,
+}
+
+impl MockInstanceHandle {
+    pub(super) fn send_json(&self, value: &Value) {
+        let payload = serde_json::to_vec(value).unwrap();
+        let frame = encode_lsp_frame(&payload);
+        if let Ok(mut guard) = self.stdout_tx.lock()
+            && let Some(writer) = guard.as_mut()
+        {
+            let _ = writer.write_all(&frame);
+            let _ = writer.flush();
+        }
+    }
+
+    pub(super) fn write_stderr_bytes(&self, data: &[u8]) {
+        if let Some(stderr_tx) = &self.stderr_tx
+            && let Ok(mut guard) = stderr_tx.lock()
+            && let Some(writer) = guard.as_mut()
+        {
+            let _ = writer.write_all(data);
+            let _ = writer.flush();
+        }
+    }
+
+    pub(super) fn close_stdout(&self) {
+        if let Ok(mut guard) = self.stdout_tx.lock() {
+            *guard = None;
+        }
+    }
+
+    pub(super) fn close_stderr(&self) {
+        if let Some(stderr_tx) = &self.stderr_tx
+            && let Ok(mut guard) = stderr_tx.lock()
+        {
+            *guard = None;
+        }
+    }
+}
+
+struct MockProcessHandle {
+    terminated: Arc<AtomicBool>,
+    stdout_tx: Arc<Mutex<Option<MemoryPipeWriter>>>,
+}
+
+impl LspProcessHandle for MockProcessHandle {
+    fn terminate(&self) {
+        self.terminated.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.stdout_tx.lock() {
+            *guard = None;
+        }
+    }
+}
+
+pub(super) type RecordedNotification = (usize, String, Option<Value>);
+pub(super) type RecordedResponse = (JsonRpcId, Option<Value>, Option<JsonRpcError>);
+
+pub(super) struct MockJdtlsSpawner {
+    options: Arc<Mutex<MockServerOptions>>,
+    pub(super) spawn_count: Arc<AtomicUsize>,
+    pub(super) recorded_by_instance: Arc<Mutex<Vec<Vec<String>>>>,
+    pub(super) recorded_notifications: Arc<Mutex<Vec<RecordedNotification>>>,
+    pub(super) recorded_responses: Arc<Mutex<Vec<RecordedResponse>>>,
+    pub(super) instances: Arc<Mutex<Vec<Arc<MockInstanceHandle>>>>,
+}
+
+impl MockJdtlsSpawner {
+    pub(super) fn new(options: MockServerOptions) -> Self {
+        Self {
+            options: Arc::new(Mutex::new(options)),
+            spawn_count: Arc::new(AtomicUsize::new(0)),
+            recorded_by_instance: Arc::new(Mutex::new(Vec::new())),
+            recorded_notifications: Arc::new(Mutex::new(Vec::new())),
+            recorded_responses: Arc::new(Mutex::new(Vec::new())),
+            instances: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub(super) fn update_options(&self, f: impl FnOnce(&mut MockServerOptions)) {
+        if let Ok(mut guard) = self.options.lock() {
+            f(&mut guard);
+        }
+    }
+
+    pub(super) fn methods_for(&self, instance_idx: usize) -> Vec<String> {
+        self.recorded_by_instance
+            .lock()
+            .unwrap()
+            .get(instance_idx)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn instance(&self, idx: usize) -> Option<Arc<MockInstanceHandle>> {
+        self.instances.lock().unwrap().get(idx).cloned()
+    }
+}
+
+impl LspSpawner for MockJdtlsSpawner {
+    fn spawn(&self, _spec: &JdtlsLaunchSpec) -> Result<SpawnedLspProcess, String> {
+        let spawn_idx = self.spawn_count.fetch_add(1, Ordering::SeqCst);
+        let opts = self.options.lock().unwrap().clone();
+        let (stdin_writer, mut server_reader) = memory_pipe();
+        let (server_writer, stdout_reader) = memory_pipe();
+        let stdout_tx = Arc::new(Mutex::new(Some(server_writer)));
+
+        let (stderr_opt, stderr_tx_opt) = if opts.with_stderr {
+            let (err_w, err_r) = memory_pipe();
+            (
+                Some(Box::new(err_r) as Box<dyn Read + Send>),
+                Some(Arc::new(Mutex::new(Some(err_w)))),
+            )
+        } else {
+            (None, None)
+        };
+
+        let terminated = Arc::new(AtomicBool::new(false));
+        let inst_handle = Arc::new(MockInstanceHandle {
+            stdout_tx: Arc::clone(&stdout_tx),
+            stderr_tx: stderr_tx_opt,
+        });
+        {
+            let mut rec = self.recorded_by_instance.lock().unwrap();
+            while rec.len() <= spawn_idx {
+                rec.push(Vec::new());
+            }
+        }
+        self.instances
+            .lock()
+            .unwrap()
+            .push(Arc::clone(&inst_handle));
+
+        let terminated_flag = Arc::clone(&terminated);
+        let recorded = Arc::clone(&self.recorded_by_instance);
+        let recorded_notifs = Arc::clone(&self.recorded_notifications);
+        let recorded_resps = Arc::clone(&self.recorded_responses);
+        let write_out = Arc::clone(&stdout_tx);
+
+        let send_frame = move |val: &Value| -> bool {
+            let frame = encode_lsp_frame(&serde_json::to_vec(val).unwrap());
+            write_out
+                .lock()
+                .ok()
+                .and_then(|mut g| {
+                    g.as_mut()
+                        .map(|w| w.write_all(&frame).is_ok() && w.flush().is_ok())
+                })
+                .unwrap_or(false)
+        };
+
+        let stdout_drop = Arc::clone(&stdout_tx);
+        let _ = thread::Builder::new()
+            .name(format!("mock-jdtls-{spawn_idx}"))
+            .spawn(move || {
+                let mut reader = BufReader::new(&mut server_reader);
+                while !terminated_flag.load(Ordering::SeqCst) {
+                    let Ok(Some(bytes)) = read_lsp_frame(&mut reader) else {
+                        break;
+                    };
+                    let Ok(msg) = parse_incoming_jsonrpc(&bytes) else {
+                        break;
+                    };
+                    match msg {
+                        IncomingJsonRpc::Request { id, method, params } => {
+                            recorded.lock().unwrap()[spawn_idx].push(method.clone());
+                            match method.as_str() {
+                                "initialize" => {
+                                    if let Some(gate) = &opts.hold_initialize {
+                                        let (lock, cv) = &**gate;
+                                        let mut released = lock.lock().unwrap();
+                                        while !*released && !terminated_flag.load(Ordering::SeqCst)
+                                        {
+                                            released = cv.wait(released).unwrap();
+                                        }
+                                        if terminated_flag.load(Ordering::SeqCst) {
+                                            break;
+                                        }
+                                    }
+                                    let resp = json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": { "capabilities": { "completionProvider": { "resolveProvider": true } } }
+                                    });
+                                    if !send_frame(&resp) {
+                                        break;
+                                    }
+                                }
+                                "shutdown" => {
+                                    let resp = json!({ "jsonrpc": "2.0", "id": id, "result": null });
+                                    let _ = send_frame(&resp);
+                                }
+                                "textDocument/completion" => {
+                                    if opts.crash_on_completion {
+                                        break;
+                                    }
+                                    if opts.hold_completion {
+                                        continue;
+                                    }
+                                    let resp = json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": {
+                                            "isIncomplete": false,
+                                            "items": [{
+                                                "label": "println",
+                                                "kind": 2,
+                                                "insertText": "println($1)",
+                                                "insertTextFormat": 2,
+                                                "data": { "id": 42 }
+                                            }]
+                                        }
+                                    });
+                                    let _ = send_frame(&resp);
+                                }
+                                "completionItem/resolve" => {
+                                    let mut item = params.unwrap_or(json!({}));
+                                    if let Some(obj) = item.as_object_mut() {
+                                        obj.insert(
+                                            "detail".to_owned(),
+                                            json!("void java.io.PrintStream.println(String x)"),
+                                        );
+                                        obj.insert(
+                                            "documentation".to_owned(),
+                                            json!({ "kind": "markdown", "value": "Prints a String." }),
+                                        );
+                                    }
+                                    let resp = json!({ "jsonrpc": "2.0", "id": id, "result": item });
+                                    let _ = send_frame(&resp);
+                                }
+                                _ => {}
+                            }
+                        }
+                        IncomingJsonRpc::Notification { method, params } => {
+                            recorded.lock().unwrap()[spawn_idx].push(method.clone());
+                            recorded_notifs
+                                .lock()
+                                .unwrap()
+                                .push((spawn_idx, method.clone(), params.clone()));
+                            if method == "initialized" {
+                                let cfg_req = json!({
+                                    "jsonrpc": "2.0",
+                                    "id": 500,
+                                    "method": "workspace/configuration",
+                                    "params": {
+                                        "items": [{ "section": "java.import.generatesMetadataFilesAtProjectRoot" }]
+                                    }
+                                });
+                                let _ = send_frame(&cfg_req);
+                                if opts.auto_ready_on_initialized {
+                                    let _ = send_frame(&json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "language/status",
+                                        "params": { "type": "Starting", "message": "Importando projetos" }
+                                    }));
+                                    let _ = send_frame(&json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "language/status",
+                                        "params": { "type": "Started", "message": "Ready" }
+                                    }));
+                                }
+                            } else if method == "textDocument/didOpen" {
+                                if let Some(uri) = params
+                                    .as_ref()
+                                    .and_then(|p| p.get("textDocument"))
+                                    .and_then(|d| d.get("uri"))
+                                    .and_then(|u| u.as_str())
+                                {
+                                    let _ = send_frame(&json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "textDocument/publishDiagnostics",
+                                        "params": {
+                                            "uri": uri,
+                                            "version": 1,
+                                            "diagnostics": [{
+                                                "range": {
+                                                    "start": { "line": 0, "character": 0 },
+                                                    "end": { "line": 0, "character": 5 }
+                                                },
+                                                "severity": 1,
+                                                "source": "Java",
+                                                "message": "Syntax error"
+                                            }]
+                                        }
+                                    }));
+                                }
+                            } else if method == "exit" {
+                                break;
+                            }
+                        }
+                        IncomingJsonRpc::Response { id, result, error } => {
+                            if id == JsonRpcId::Int(500) {
+                                assert_eq!(result, Some(json!([false])));
+                            }
+                            recorded_resps.lock().unwrap().push((id, result, error));
+                        }
+                        IncomingJsonRpc::ProtocolError { .. } => {}
+                    }
+                }
+                if let Ok(mut guard) = stdout_drop.lock() {
+                    *guard = None;
+                }
+            });
+
+        Ok(SpawnedLspProcess {
+            stdout: Box::new(stdout_reader),
+            stdin: Box::new(stdin_writer),
+            stderr: stderr_opt,
+            handle: Box::new(MockProcessHandle {
+                terminated,
+                stdout_tx,
+            }),
+        })
+    }
 }

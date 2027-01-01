@@ -3,15 +3,23 @@
 //! Mantém fronteira estrita de domínio/infraestrutura (sem dependência de `eframe`/`egui` ou `crate::app`).
 
 #[allow(dead_code)]
+mod async_worker;
+#[allow(dead_code)]
 mod coordinator;
 #[allow(dead_code)]
 mod jdtls_classpath;
 #[allow(dead_code)]
 mod jdtls_config;
 #[allow(dead_code)]
+mod jdtls_paths;
+#[allow(dead_code)]
+mod lifecycle;
+#[allow(dead_code)]
 mod protocol;
 #[allow(dead_code)]
 mod session;
+#[allow(dead_code)]
+mod session_events;
 #[allow(dead_code)]
 mod spawner;
 #[allow(dead_code)]

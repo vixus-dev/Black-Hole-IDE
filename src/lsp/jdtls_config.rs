@@ -1,17 +1,19 @@
-//! Configuração isolada do Eclipse JDT LS para workspaces multi-root (data dir, runtimes e comando).
+//! Configuração isolada do Eclipse JDT LS para workspaces multi-root (runtimes, settings e comando).
 
 use super::jdtls_classpath::{
-    ProjectLspInput, ResolvedProjectLspProfile, is_link_or_reparse, resolve_project_lsp_profile,
+    ProjectLspInput, ResolvedProjectLspProfile, resolve_project_lsp_profile,
 };
+pub use super::jdtls_paths::{
+    default_jdtls_data_root, ensure_isolated_jdtls_data_dir, workspace_hash_hex,
+};
+pub(super) use super::jdtls_paths::{normalize_uri_key, same_path_ci};
 use super::protocol::WorkspaceFolder;
 use crate::projects::ProjectKind;
-use crate::runtime::{JdkInfo, jvm_safe_path};
+use crate::runtime::{JdkInfo, jvm_safe_path, validate_jdk_home};
 use crate::tools::{JdtlsInstallation, JdtlsJdkSelection, select_jdtls_jdk_from_discovery};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Limite padrão de heap da JVM para o servidor Eclipse JDT LS (1 GiB).
@@ -74,8 +76,10 @@ pub struct JdtlsRuntimeEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JdtlsLaunchSpec {
     pub java_bin: PathBuf,
+    pub java_home: PathBuf,
     pub args: Vec<String>,
     pub data_dir: PathBuf,
+    pub workspace_config_dir: PathBuf,
 }
 
 /// Snapshot imutável das configurações LSP por workspace e por `scopeUri` de projeto.
@@ -128,105 +132,25 @@ impl WorkspaceLspSettingsSnapshot {
 
     fn build_java_section_for_project(&self, project: Option<&ResolvedProjectLspProfile>) -> Value {
         let mut java_obj = base_java_settings_map(&self.runtimes);
-        if let Some(proj) = project
-            && proj.kind == ProjectKind::Java
+        if let Some(proj) = project {
+            if proj.kind == ProjectKind::Java {
+                java_obj.insert(
+                    "project".to_owned(),
+                    json!({
+                        "sourcePaths": proj.source_paths,
+                        "referencedLibraries": proj.referenced_libraries,
+                    }),
+                );
+            }
+        } else if let Some(global_project) = self
+            .global_settings
+            .get("java")
+            .and_then(|j| j.get("project"))
         {
-            java_obj.insert(
-                "project".to_owned(),
-                json!({
-                    "sourcePaths": proj.source_paths,
-                    "referencedLibraries": proj.referenced_libraries,
-                }),
-            );
+            java_obj.insert("project".to_owned(), global_project.clone());
         }
         Value::Object(java_obj)
     }
-}
-
-/// Retorna a pasta raiz padrão para os caches de dados isolados do JDT LS.
-pub fn default_jdtls_data_root() -> PathBuf {
-    resolve_jdtls_data_root_from_env(
-        std::env::var_os("LOCALAPPDATA"),
-        std::env::var_os("XDG_DATA_HOME"),
-        std::env::var_os("HOME"),
-        std::env::temp_dir(),
-        cfg!(windows),
-    )
-}
-
-pub(super) fn resolve_jdtls_data_root_from_env(
-    local_app_data: Option<OsString>,
-    xdg_data_home: Option<OsString>,
-    home: Option<OsString>,
-    temp_dir: PathBuf,
-    is_windows: bool,
-) -> PathBuf {
-    if is_windows {
-        if let Some(local) = non_empty_os_path(local_app_data) {
-            return local.join("BlackHoleIDE").join("jdtls-data");
-        }
-    } else {
-        if let Some(xdg) = non_empty_os_path(xdg_data_home) {
-            return xdg.join("BlackHoleIDE").join("jdtls-data");
-        }
-        if let Some(home_dir) = non_empty_os_path(home) {
-            return home_dir
-                .join(".local")
-                .join("share")
-                .join("BlackHoleIDE")
-                .join("jdtls-data");
-        }
-    }
-    temp_dir.join("BlackHoleIDE").join("jdtls-data")
-}
-
-/// Calcula um hash determinístico (128 bits em hex) para isolar o data dir do workspace.
-pub fn workspace_hash_hex(workspace_key: &str) -> String {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x9e37_79b9_7f4a_7c15;
-    for &b in workspace_key.as_bytes() {
-        h1 ^= u64::from(b);
-        h1 = h1.wrapping_mul(0x0100_0000_01b3);
-        h2 ^= u64::from(b).wrapping_add(0x51);
-        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{h1:016x}{h2:016x}")
-}
-
-/// Garante o diretório isolado `<data_root>/<workspace-hash>`, rejeitando links simbólicos/junções.
-pub fn ensure_isolated_jdtls_data_dir(
-    data_root: &Path,
-    workspace_key: &str,
-) -> Result<PathBuf, String> {
-    if workspace_key.trim().is_empty() {
-        return Err("Identificador de workspace vazio para diretório de dados JDT LS.".to_owned());
-    }
-    let hash = workspace_hash_hex(workspace_key);
-    let data_dir = data_root.join(hash);
-
-    if let Ok(meta) = fs::symlink_metadata(&data_dir) {
-        if is_link_or_reparse(&meta) {
-            return Err(format!(
-                "Diretório de dados do JDT LS é um link simbólico ou junção e foi rejeitado: {}",
-                data_dir.display()
-            ));
-        }
-        if !meta.is_dir() {
-            return Err(format!(
-                "Caminho de dados do JDT LS não é uma pasta válida: {}",
-                data_dir.display()
-            ));
-        }
-    } else {
-        fs::create_dir_all(&data_dir).map_err(|err| {
-            format!(
-                "Não foi possível criar diretório isolado de dados do JDT LS em {}: {err}",
-                data_dir.display()
-            )
-        })?;
-    }
-
-    Ok(jvm_safe_path(&data_dir))
 }
 
 /// Constrói a especificação de linha de comando para iniciar o Eclipse JDT LS com JDK 21+.
@@ -242,14 +166,24 @@ pub fn build_jdtls_launch_spec(
         max_heap_mb
     };
     let safe_launcher = jvm_safe_path(&install.launcher_jar);
-    let safe_config = jvm_safe_path(&install.config_dir);
+    let safe_shared_config = jvm_safe_path(&install.config_dir);
+    let shared_config_posix = safe_shared_config.to_string_lossy().replace('\\', "/");
     let safe_data = jvm_safe_path(data_dir);
+    let safe_workspace_config = safe_data.join("config");
+    let safe_java_home = jvm_safe_path(&server_jdk.home);
 
     let args = vec![
         "-Declipse.application=org.eclipse.jdt.ls.core.id1".to_owned(),
         "-Dosgi.bundles.defaultStartLevel=4".to_owned(),
         "-Declipse.product=org.eclipse.jdt.ls.core.product".to_owned(),
-        "-Dlog.level=ALL".to_owned(),
+        "-Dosgi.checkConfiguration=true".to_owned(),
+        format!("-Dosgi.sharedConfiguration.area={shared_config_posix}"),
+        "-Dosgi.sharedConfiguration.area.readOnly=true".to_owned(),
+        "-Dosgi.configuration.cascaded=true".to_owned(),
+        "-Dfile.encoding=UTF-8".to_owned(),
+        "-Dstdout.encoding=UTF-8".to_owned(),
+        "-Dstderr.encoding=UTF-8".to_owned(),
+        "-Dlog.level=INFO".to_owned(),
         format!("-Xmx{heap_mb}m"),
         "--add-modules=ALL-SYSTEM".to_owned(),
         "--add-opens".to_owned(),
@@ -259,15 +193,17 @@ pub fn build_jdtls_launch_spec(
         "-jar".to_owned(),
         safe_launcher.to_string_lossy().into_owned(),
         "-configuration".to_owned(),
-        safe_config.to_string_lossy().into_owned(),
+        safe_workspace_config.to_string_lossy().into_owned(),
         "-data".to_owned(),
         safe_data.to_string_lossy().into_owned(),
     ];
 
     JdtlsLaunchSpec {
         java_bin: jvm_safe_path(&server_jdk.java_bin),
+        java_home: safe_java_home,
         args,
         data_dir: safe_data,
+        workspace_config_dir: safe_workspace_config,
     }
 }
 
@@ -280,21 +216,35 @@ pub fn jdtls_execution_environment(major: u16) -> String {
     }
 }
 
-/// Constrói a lista deduplicada de runtimes `java.configuration.runtimes` para Java `1.8`–`26`.
+/// Constrói a lista deduplicada de runtimes `java.configuration.runtimes` para Java `1.8`–`26`,
+/// priorizando `preferred_home` quando houver múltiplos JDKs com o mesmo `ExecutionEnvironment`.
 pub fn build_jdtls_runtimes(
     available_jdks: &[JdkInfo],
     preferred_home: Option<&Path>,
 ) -> Vec<JdtlsRuntimeEntry> {
+    let preferred_clean = preferred_home.map(jvm_safe_path);
     let mut by_env: HashMap<String, &JdkInfo> = HashMap::new();
+
     for jdk in available_jdks {
         if !(8..=26).contains(&jdk.major_version) {
             continue;
         }
         let env_name = jdtls_execution_environment(jdk.major_version);
-        by_env.entry(env_name).or_insert(jdk);
+        let jdk_is_preferred = preferred_clean
+            .as_ref()
+            .is_some_and(|pref| same_path_ci(pref, &jvm_safe_path(&jdk.home)));
+
+        match by_env.get(&env_name) {
+            None => {
+                by_env.insert(env_name, jdk);
+            }
+            Some(_) if jdk_is_preferred => {
+                by_env.insert(env_name, jdk);
+            }
+            Some(_) => {}
+        }
     }
 
-    let preferred_clean = preferred_home.map(jvm_safe_path);
     let mut entries: Vec<(u16, JdtlsRuntimeEntry)> = by_env
         .into_iter()
         .map(|(name, jdk)| {
@@ -338,6 +288,15 @@ pub fn build_workspace_lsp_snapshot(
     }) {
         runtimes_pool.push(config.server_jdk.clone());
     }
+    if let Some(ws_jdk_home) = config.workspace_jdk_home.as_deref() {
+        push_valid_jdk_home_if_missing(&mut runtimes_pool, ws_jdk_home);
+    }
+    for project in &config.projects {
+        if let Some(proj_jdk_home) = project.jdk_home.as_deref() {
+            push_valid_jdk_home_if_missing(&mut runtimes_pool, proj_jdk_home);
+        }
+    }
+
     let preferred_home = config
         .workspace_jdk_home
         .as_deref()
@@ -346,6 +305,7 @@ pub fn build_workspace_lsp_snapshot(
 
     let mut workspace_folders = Vec::new();
     let mut project_profiles = HashMap::new();
+    let mut ordered_java_keys = Vec::new();
     let mut seen_uris = HashSet::new();
 
     for project in &config.projects {
@@ -362,22 +322,34 @@ pub fn build_workspace_lsp_snapshot(
             uri: profile.folder_uri.clone(),
             name: profile.name.clone(),
         });
+        if profile.kind == ProjectKind::Java {
+            ordered_java_keys.push(uri_key.clone());
+        }
         project_profiles.insert(uri_key, profile);
     }
 
     let mut global_java = base_java_settings_map(&runtimes);
-    // Se houver apenas um projeto Java simples no workspace, também expõe no global `java.project`.
-    let java_profiles: Vec<&ResolvedProjectLspProfile> = project_profiles
-        .values()
-        .filter(|p| p.kind == ProjectKind::Java)
+    let java_profiles: Vec<&ResolvedProjectLspProfile> = ordered_java_keys
+        .iter()
+        .filter_map(|key| project_profiles.get(key))
         .collect();
-    if java_profiles.len() == 1 && project_profiles.len() == 1 {
+
+    if java_profiles.len() == 1 {
         let only = java_profiles[0];
         global_java.insert(
             "project".to_owned(),
             json!({
                 "sourcePaths": only.source_paths,
                 "referencedLibraries": only.referenced_libraries,
+            }),
+        );
+    } else if java_profiles.len() >= 2 {
+        let (merged_sources, merged_libs) = merge_java_project_settings(&java_profiles);
+        global_java.insert(
+            "project".to_owned(),
+            json!({
+                "sourcePaths": merged_sources,
+                "referencedLibraries": merged_libs,
             }),
         );
     }
@@ -388,6 +360,66 @@ pub fn build_workspace_lsp_snapshot(
         global_settings: json!({ "java": global_java }),
         project_profiles,
     })
+}
+
+fn push_valid_jdk_home_if_missing(pool: &mut Vec<JdkInfo>, home: &Path) {
+    let safe_home = jvm_safe_path(home);
+    if pool
+        .iter()
+        .any(|j| same_path_ci(&jvm_safe_path(&j.home), &safe_home))
+    {
+        return;
+    }
+    if let Ok(valid) = validate_jdk_home(&safe_home) {
+        let valid_safe = jvm_safe_path(&valid.home);
+        if !pool
+            .iter()
+            .any(|j| same_path_ci(&jvm_safe_path(&j.home), &valid_safe))
+        {
+            pool.push(valid);
+        }
+    }
+}
+
+fn merge_java_project_settings(
+    profiles: &[&ResolvedProjectLspProfile],
+) -> (Vec<String>, Vec<String>) {
+    let mut source_paths = Vec::new();
+    let mut seen_sources = HashSet::new();
+    let mut referenced_libraries = Vec::new();
+    let mut seen_libs = HashSet::new();
+
+    for profile in profiles {
+        push_sanitized_unique(&profile.source_paths, &mut source_paths, &mut seen_sources);
+        push_sanitized_unique(
+            &profile.referenced_libraries,
+            &mut referenced_libraries,
+            &mut seen_libs,
+        );
+    }
+
+    (source_paths, referenced_libraries)
+}
+
+fn push_sanitized_unique(items: &[String], out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || trimmed.contains('\r')
+            || trimmed.contains('\n')
+        {
+            continue;
+        }
+        let key = if cfg!(windows) {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_owned()
+        };
+        if seen.insert(key) {
+            out.push(trimmed.to_owned());
+        }
+    }
 }
 
 fn base_java_settings_map(runtimes: &[JdtlsRuntimeEntry]) -> Map<String, Value> {
@@ -417,32 +449,4 @@ fn lookup_dotted_json(root: &Value, subpath: &str) -> Option<Value> {
         cursor = cursor.get(part)?;
     }
     Some(cursor.clone())
-}
-
-fn normalize_uri_key(uri: &str) -> String {
-    let trimmed = uri.trim().trim_end_matches('/');
-    if cfg!(windows) {
-        trimmed.to_ascii_lowercase()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-fn same_path_ci(a: &Path, b: &Path) -> bool {
-    if cfg!(windows) {
-        a.to_string_lossy()
-            .eq_ignore_ascii_case(&b.to_string_lossy())
-    } else {
-        a == b
-    }
-}
-
-fn non_empty_os_path(value: Option<OsString>) -> Option<PathBuf> {
-    let os = value?;
-    let trimmed = os.to_string_lossy().trim().to_owned();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(trimmed))
-    }
 }

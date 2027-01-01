@@ -137,7 +137,7 @@ pub(crate) mod win_job {
     }
 }
 
-fn kill_process_tree_fallback(pid: u32) {
+pub(crate) fn kill_process_tree_fallback(pid: u32) {
     #[cfg(windows)]
     {
         let sysroot_taskkill = std::env::var_os("SystemRoot")

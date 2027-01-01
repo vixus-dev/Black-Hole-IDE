@@ -10,6 +10,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+const MAX_CLASS_SCAN_DEPTH: usize = 12;
+
 /// Descrição de entrada de um projeto montado no workspace para configuração LSP.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectLspInput {
@@ -65,21 +67,23 @@ pub fn resolve_project_lsp_profile(
 }
 
 /// Detecta `sourcePaths` para Java simples seguindo a convenção do `runtime`:
-/// `src/main/java` (+ `src/test/java` se existir), senão `src/`, senão `.`.
+/// `src/main/java` e/ou `src/test/java` quando presentes (sem symlinks/junções), senão `src/`, senão `.`.
 pub fn detect_simple_java_source_paths(project_root: &Path) -> Vec<String> {
     let mut paths = Vec::new();
-    let main_java = project_root.join("src").join("main").join("java");
-    let test_java = project_root.join("src").join("test").join("java");
+    let has_main = is_safe_subdir(project_root, &["src", "main", "java"]);
+    let has_test = is_safe_subdir(project_root, &["src", "test", "java"]);
 
-    if main_java.is_dir() {
-        paths.push("src/main/java".to_owned());
-        if test_java.is_dir() {
+    if has_main || has_test {
+        if has_main {
+            paths.push("src/main/java".to_owned());
+        }
+        if has_test {
             paths.push("src/test/java".to_owned());
         }
         return paths;
     }
 
-    if project_root.join("src").is_dir() {
+    if is_safe_subdir(project_root, &["src"]) {
         paths.push("src".to_owned());
         return paths;
     }
@@ -101,35 +105,16 @@ pub fn collect_simple_java_referenced_libraries(
 
     if let Some(meta) = metadata {
         for entry in &meta.classpath {
-            if let Some(resolved) = resolve_classpath_entry_safe(project_root, entry) {
-                push_lib_if_new(&mut out, &mut seen, &resolved);
-            }
+            collect_classpath_entry_safe(project_root, entry, &mut out, &mut seen);
         }
     }
 
-    let lib_dir = project_root.join("lib");
-    if let Ok(meta) = fs::symlink_metadata(&lib_dir)
-        && meta.is_dir()
-        && !is_link_or_reparse(&meta)
-        && let Ok(entries) = fs::read_dir(&lib_dir)
-    {
-        let mut jars = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if is_valid_jar_file(&path) {
-                jars.push(jvm_safe_path(&path));
-            }
-        }
-        jars.sort();
-        for jar in jars {
-            push_lib_if_new(&mut out, &mut seen, &jar);
-        }
-    }
+    collect_project_lib_dir_jars(project_root, &mut out, &mut seen);
 
     if include_workspace_libs_fallback {
         for lib in workspace_libs {
-            if is_valid_jar_file(lib) {
-                push_lib_if_new(&mut out, &mut seen, &jvm_safe_path(lib));
+            if let Some(safe) = sanitize_jar_file(lib) {
+                push_lib_if_new(&mut out, &mut seen, &safe);
             }
         }
     }
@@ -137,27 +122,31 @@ pub fn collect_simple_java_referenced_libraries(
     out
 }
 
-fn resolve_classpath_entry_safe(project_root: &Path, entry: &ClasspathEntry) -> Option<PathBuf> {
+fn collect_classpath_entry_safe(
+    project_root: &Path,
+    entry: &ClasspathEntry,
+    out: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
     let raw = entry.path.to_string_lossy();
-    if raw.trim().is_empty() || raw.contains('\0') {
-        return None;
+    if raw.trim().is_empty() || contains_control_chars(&raw) {
+        return;
     }
+
     let candidate = match entry.kind {
         ClasspathEntryKind::CopyToLib => {
-            if entry.path.is_absolute()
-                || entry.path.components().any(|c| {
-                    matches!(
-                        c,
-                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
-                    )
-                })
+            if !is_strict_relative_path(&entry.path)
+                || has_symlink_component_under(project_root, &entry.path)
             {
-                return None;
+                return;
             }
             project_root.join(&entry.path)
         }
         ClasspathEntryKind::Reference | ClasspathEntryKind::WorkspaceLib => {
             if entry.path.is_relative() {
+                if has_symlink_component_under(project_root, &entry.path) {
+                    return;
+                }
                 project_root.join(&entry.path)
             } else {
                 entry.path.clone()
@@ -165,41 +154,208 @@ fn resolve_classpath_entry_safe(project_root: &Path, entry: &ClasspathEntry) -> 
         }
     };
 
-    let meta = fs::symlink_metadata(&candidate).ok()?;
+    let Ok(meta) = fs::symlink_metadata(&candidate) else {
+        return;
+    };
     if is_link_or_reparse(&meta) {
-        return None;
+        return;
     }
-    let canonical = fs::canonicalize(&candidate).ok()?;
-    let canon_meta = fs::symlink_metadata(&canonical).ok()?;
+    let Ok(canonical) = fs::canonicalize(&candidate) else {
+        return;
+    };
+    let Ok(canon_meta) = fs::symlink_metadata(&canonical) else {
+        return;
+    };
     if is_link_or_reparse(&canon_meta) {
-        return None;
+        return;
     }
-    if canon_meta.is_file() {
-        let has_jar_ext = canonical
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("jar"));
-        if !has_jar_ext {
-            return None;
+
+    let safe = jvm_safe_path(&canonical);
+    let safe_str = safe.to_string_lossy();
+    if contains_control_chars(&safe_str) {
+        return;
+    }
+
+    if entry.kind == ClasspathEntryKind::CopyToLib {
+        let Ok(canon_root) = fs::canonicalize(project_root) else {
+            return;
+        };
+        let safe_root = jvm_safe_path(&canon_root);
+        if !safe.starts_with(&safe_root) {
+            return;
         }
-    } else if !canon_meta.is_dir() {
-        return None;
     }
-    Some(jvm_safe_path(&canonical))
+
+    if canon_meta.is_file() {
+        if has_jar_extension(&safe) {
+            push_lib_if_new(out, seen, &safe);
+        }
+    } else if canon_meta.is_dir() {
+        let mut jars = Vec::new();
+        collect_direct_jars_sorted(&safe, &mut jars);
+        if dir_contains_class_file_safe(&safe, 0) {
+            push_lib_if_new(out, seen, &safe);
+        }
+        for jar in jars {
+            push_lib_if_new(out, seen, &jar);
+        }
+    }
 }
 
-fn is_valid_jar_file(path: &Path) -> bool {
-    let has_jar_ext = path
-        .extension()
+fn collect_project_lib_dir_jars(
+    project_root: &Path,
+    out: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
+    let lib_dir = project_root.join("lib");
+    let Ok(meta) = fs::symlink_metadata(&lib_dir) else {
+        return;
+    };
+    if !meta.is_dir() || is_link_or_reparse(&meta) {
+        return;
+    }
+    let Ok(canonical) = fs::canonicalize(&lib_dir) else {
+        return;
+    };
+    let Ok(canon_meta) = fs::symlink_metadata(&canonical) else {
+        return;
+    };
+    if !canon_meta.is_dir() || is_link_or_reparse(&canon_meta) {
+        return;
+    }
+
+    let mut jars = Vec::new();
+    collect_direct_jars_sorted(&jvm_safe_path(&canonical), &mut jars);
+    for jar in jars {
+        push_lib_if_new(out, seen, &jar);
+    }
+}
+
+fn collect_direct_jars_sorted(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut jars = Vec::new();
+    for entry in entries.flatten() {
+        if let Some(safe) = sanitize_jar_file(&entry.path()) {
+            jars.push(safe);
+        }
+    }
+    jars.sort();
+    out.extend(jars);
+}
+
+fn sanitize_jar_file(path: &Path) -> Option<PathBuf> {
+    let raw = path.to_string_lossy();
+    if raw.is_empty() || contains_control_chars(&raw) {
+        return None;
+    }
+    if !has_jar_extension(path) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || is_link_or_reparse(&meta) {
+        return None;
+    }
+    let canonical = fs::canonicalize(path).ok()?;
+    let canon_meta = fs::symlink_metadata(&canonical).ok()?;
+    if !canon_meta.is_file() || is_link_or_reparse(&canon_meta) {
+        return None;
+    }
+    let safe = jvm_safe_path(&canonical);
+    let safe_str = safe.to_string_lossy();
+    if contains_control_chars(&safe_str) {
+        return None;
+    }
+    Some(safe)
+}
+
+fn is_safe_subdir(project_root: &Path, segments: &[&str]) -> bool {
+    let mut cursor = project_root.to_path_buf();
+    for seg in segments {
+        cursor.push(seg);
+        let Ok(meta) = fs::symlink_metadata(&cursor) else {
+            return false;
+        };
+        if !meta.is_dir() || is_link_or_reparse(&meta) {
+            return false;
+        }
+    }
+    true
+}
+
+fn has_jar_extension(path: &Path) -> bool {
+    path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("jar"));
-    if !has_jar_ext {
+        .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
+}
+
+fn contains_control_chars(raw: &str) -> bool {
+    raw.contains('\0') || raw.contains('\r') || raw.contains('\n')
+}
+
+fn is_strict_relative_path(path: &Path) -> bool {
+    if path.is_absolute() || path.has_root() {
         return false;
     }
-    let Ok(meta) = fs::symlink_metadata(path) else {
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => return false,
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+        }
+    }
+    has_normal
+}
+
+fn has_symlink_component_under(base: &Path, rel: &Path) -> bool {
+    let mut cursor = base.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::CurDir => continue,
+            Component::Normal(seg) => {
+                cursor.push(seg);
+                if let Ok(meta) = fs::symlink_metadata(&cursor)
+                    && is_link_or_reparse(&meta)
+                {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+fn dir_contains_class_file_safe(dir: &Path, depth: usize) -> bool {
+    if depth > MAX_CLASS_SCAN_DEPTH {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
-    meta.is_file() && !is_link_or_reparse(&meta)
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link_or_reparse(&meta) {
+            continue;
+        }
+        if meta.is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("class"))
+        {
+            return true;
+        }
+        if meta.is_dir() && dir_contains_class_file_safe(&path, depth + 1) {
+            return true;
+        }
+    }
+    false
 }
 
 fn push_lib_if_new(out: &mut Vec<String>, seen: &mut HashSet<String>, path: &Path) {
@@ -211,8 +367,22 @@ fn push_lib_if_new(out: &mut Vec<String>, seen: &mut HashSet<String>, path: &Pat
         display.clone()
     };
     if seen.insert(key) {
-        out.push(display);
+        out.push(escape_glob_literal_path(&display));
     }
+}
+
+fn escape_glob_literal_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        match ch {
+            '[' | ']' | '{' | '}' | '*' | '?' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 pub(super) fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
