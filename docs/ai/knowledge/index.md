@@ -1,5 +1,17 @@
 # Conhecimento do projeto
 
+## Cliente LSP e ciclo de vida do Eclipse JDT LS (`issue-core-014` / GitHub #48) — 2026-12-31
+
+- **Entrega na branch `feat/issue-48-lsp-jdtls-client` (`v0.7.14`, 2/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-core-014-01`.
+- **Decisões arquiteturais consolidadas:**
+  - Adicionados `serde = "=1.0.229"` (`derive`) e `serde_json = "=1.0.154"` ao `Cargo.toml`/`Cargo.lock` (crates já travadas no `Cargo.lock`, atualização offline).
+  - Módulo `src/lsp/` (`mod, protocol, transport, utf16, jdtls_classpath, jdtls_config, spawner, session, coordinator` + `tests/{mod, utf16_and_uri, protocol_and_transport, jdtls_config, coordinator_lifecycle}.rs`) puro e sem dependência de `eframe`/`egui` ou `crate::app`.
+  - Processo único multi-root por workspace vinculado ao `ProcessJob` Win32 (`src/runtime/process_job.rs` exposto como `pub(crate)` via `src/runtime/mod.rs`), com `-Xmx1024m` padrão configurável e sem spawn quando não há projetos em disco (`orbit-demo` ou workspace vazio).
+  - Isolamento em `%LOCALAPPDATA%\BlackHoleIDE\jdtls-data\<workspace-hash>` (Unix: `$XDG_DATA_HOME`/`$HOME/.local/share/BlackHoleIDE/jdtls-data/<workspace-hash>`) rejeitando symlinks/junções e fixando `java.import.generatesMetadataFilesAtProjectRoot: false`.
+  - Maven via `pom.xml` nativo; Java simples via `workspace/configuration` por `scopeUri` (`sourcePaths`: `src/main/java` [+ `src/test/java`], `src/`, `.`; `referencedLibraries`: `lib/*.jar` + entradas `CopyToLib`/`Reference`/`WorkspaceLib` de `.black-hole/project.dat` com fallback opcional para `workspace_libs`; `java.configuration.runtimes` mapeando `JavaSE-1.8`–`JavaSE-26`).
+  - `LspCoordinator` recebe `(JdtlsInstallation, JdkInfo)` de `src/tools/` e aceita transição externa para `Instalando`, além de `Inicializando`, `Indexando`, `Pronto` e `Indisponível` com `WakeCallback`, `didOpen`/`didChange`/`didSave`/`didClose`, `completion`, `completionItem/resolve`, `publishDiagnostics` e `restart()`.
+- **Validação (gate único pré-MR Jacquin `APROVADO`):** `check-modularity.ps1` (`Diff` 17/17 `OK`, `WARN=0`, `VIOLATION=0`; `WorkingTree` `Total=200`, `VIOLATION=0`), `rustfmt --edition 2024 --check` em `src/lsp/` (`exit 0`), `cargo-local.ps1 test --locked lsp::` (`10 passed, 0 failed`) e `0` warnings/erros em `src/lsp/**`, `src/runtime/{mod,process_job}.rs` e `src/main.rs` no `clippy`.
+
 ## Gerenciador de Ferramentas (`src/tools/`) e provisionamento do Eclipse JDT LS (`issue-core-013` / GitHub #47) — 2026-12-31
 
 - **Entrega na branch `feat/issue-47-tools-jdtls-manager` (`v0.7.13`, 1/7 do `epico-004`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-core-013-01`.

@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.8.2",
+        date: "2026-12-31",
+        title: "Cliente LSP e ciclo de vida do Eclipse JDT LS (src/lsp/)",
+        summary: "Novo módulo de domínio src/lsp/ desacoplado de UI implementando cliente JSON-RPC 2.0 sobre stdin/stdout e gerenciador do ciclo de vida do Eclipse JDT LS (2/7 do epico-004), com suporte multi-root para Maven e Java simples, cache isolado e conversão exata UTF-8 <-> UTF-16.",
+        banner_teaser: "Cliente LSP JSON-RPC 2.0 e ciclo de vida do Eclipse JDT LS em src/lsp/ (#48)",
+        sections: &[ChangelogSection {
+            title: "Core, LSP e Integração Java (#48)",
+            items: &[
+                "Criado módulo src/lsp/ (mod, protocol, transport, utf16, jdtls_classpath, jdtls_config, spawner, session, coordinator e tests/) com serde/serde_json e sem dependências de eframe/egui ou crate::app.",
+                "Framing Content-Length JSON-RPC 2.0 assíncrono em threads dedicadas de leitura/escrita com despacho de requisições, respostas, notificações e chamadas servidor->cliente (workspace/configuration).",
+                "Ciclo de vida único multi-root por workspace vinculado a Win32 Job Object, cache isolado em %LOCALAPPDATA%\\BlackHoleIDE\\jdtls-data\\<workspace-hash>, suporte a Maven e Java simples (sourcePaths, referencedLibraries e runtimes 1.8–26) sem gerar .project/.classpath/.settings/ nos projetos.",
+                "Sincronização de documentos (didOpen/didChange/didSave/didClose), completion/resolve, publishDiagnostics, conversão exata UTF-8 <-> UTF-16 (ASCII, CRLF/LF, PT-BR e emojis 4-bytes) e recuperação limpa após queda ou reinício manual.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.7.13",
         date: "2026-12-31",
         title: "Gerenciador extensível de ferramentas (src/tools/) e provisionamento do Eclipse JDT LS",
