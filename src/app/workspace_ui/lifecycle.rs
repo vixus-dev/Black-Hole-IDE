@@ -12,6 +12,10 @@ impl BlackHoleApp {
         if let Ok(prefs) = self.workspace.store.load_preferences() {
             self.ui.preferences = prefs;
         }
+        self.lsp.apply_tool_preferences(
+            self.ui.preferences.jdtls_manual_path.clone(),
+            self.ui.preferences.jdtls_server_jdk_home.clone(),
+        );
         self.workspace.refresh_clusters();
         self.refresh_workspace_summaries();
         match self.workspace.store.load_last_workspace() {

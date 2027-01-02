@@ -240,6 +240,8 @@ impl BlackHoleApp {
                 let icon = match tab {
                     SettingsTab::General => Icon::Settings,
                     SettingsTab::Editor => Icon::Code,
+                    SettingsTab::Assistant => Icon::SymbolKeyword,
+                    SettingsTab::Templates => Icon::TemplatePrefix,
                     SettingsTab::Themes => Icon::LayoutGrid,
                     SettingsTab::Shortcuts => Icon::SymbolMethod,
                 };

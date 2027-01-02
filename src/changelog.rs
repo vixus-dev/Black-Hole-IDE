@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.8.7",
+        date: "2027-01-02",
+        title: "Abas Assistente e Templates em Configurações (Ctrl+,) e Conclusão do epico-004",
+        summary: "Fechamento do epico-004 (7/7) com as novas abas Assistente e Templates nas Configurações (Ctrl+,): gerenciamento e persistência de caminhos manuais do Eclipse JDT LS e JDK 21+, editor CRUD completo de templates Prefix/Postfix com popover \"Inserir variável...\" e preview ao vivo, aplicação imediata sem reiniciar a IDE, refatoração modular de src/app/lsp_bridge/ e consolidação do README.md para v0.8.7.",
+        banner_teaser: "Abas Assistente e Templates em Configurações (Ctrl+,), preview ao vivo e conclusão do epico-004 (#53)",
+        sections: &[ChangelogSection {
+            title: "Configurações, Assistente, Templates e Consolidação (#53)",
+            items: &[
+                "Nova aba Assistente (src/app/settings_ui/assistant.rs) com status/progresso do Eclipse JDT LS, ações Instalar/Verificar e Reiniciar, caminho manual do JDT LS e JDK 21+, ativação, confirmação e ordenação/filtros persistidos em IdePreferences (preferences.dat).",
+                "Nova aba Templates (src/app/settings_ui/templates.rs e templates_preview.rs) com busca, filtros (Todos, Prefix, Postfix e Personalizados), toggle ativo/inativo, CRUD completo, restauração individual ou do catálogo, popover \"Inserir variável...\" e preview ao vivo.",
+                "Aplicação imediata via apply_settings_draft sem reiniciar a IDE para caminhos manuais, parâmetros do Code Assistant e catálogo de templates, além da refatoração modular de src/app/lsp_bridge/ (mod.rs, tooling.rs e tests.rs).",
+                "Consolidação final do epico-004 (#47–#53) no README.md atualizada para v0.8.7 e validada pelas suítes settings_assistant.rs e settings_templates.rs.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.8.6",
         date: "2027-01-02",
         title: "Diagnósticos em Tempo Real (Editor e Aba Problemas) e Feedback de Ferramentas na HUD",

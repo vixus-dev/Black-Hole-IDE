@@ -34,13 +34,19 @@ impl<'a> VisibleDiagnostics<'a> {
         line_count: usize,
     ) -> Self {
         if diagnostics.is_empty() || line_count == 0 {
-            return Self { first_visible: 0, by_line: Vec::new() };
+            return Self {
+                first_visible: 0,
+                by_line: Vec::new(),
+            };
         }
         let max_line = line_count - 1;
         let first_visible = (*visible_lines.start()).min(max_line);
         let last_visible = (*visible_lines.end()).min(max_line);
         if first_visible > last_visible {
-            return Self { first_visible: 0, by_line: Vec::new() };
+            return Self {
+                first_visible: 0,
+                by_line: Vec::new(),
+            };
         }
 
         let mut by_line = vec![Vec::new(); last_visible - first_visible + 1];
@@ -64,7 +70,10 @@ impl<'a> VisibleDiagnostics<'a> {
                 line_diags.sort_by_key(|d| std::cmp::Reverse(severity_style(d.severity_kind()).2));
             }
         }
-        Self { first_visible, by_line }
+        Self {
+            first_visible,
+            by_line,
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -93,7 +102,11 @@ pub(super) fn severity_color(severity: DiagnosticSeverity) -> Color32 {
 }
 
 pub(super) fn format_diagnostic_source_code(diag: &Diagnostic) -> Option<String> {
-    let source = diag.source.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let source = diag
+        .source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let code = diag.code.as_ref().and_then(|c| match c {
         DiagnosticCode::Int(n) => Some(n.to_string()),
         DiagnosticCode::Str(s) => {
@@ -137,7 +150,10 @@ pub(super) fn line_diagnostic_col_span(
 
     let line_chars = line_str.chars().count();
     if start.line as usize > max_line {
-        return Some(LineColSpan { start_col: line_chars, end_col: line_chars });
+        return Some(LineColSpan {
+            start_col: line_chars,
+            end_col: line_chars,
+        });
     }
     let col_at = |pos: LspPosition| -> usize {
         if (pos.line as usize) > max_line {
@@ -148,18 +164,30 @@ pub(super) fn line_diagnostic_col_span(
     };
     if start_line == end_line {
         let start_col = col_at(start);
-        return Some(LineColSpan { start_col, end_col: col_at(end).max(start_col) });
+        return Some(LineColSpan {
+            start_col,
+            end_col: col_at(end).max(start_col),
+        });
     }
     if line_idx == start_line {
-        Some(LineColSpan { start_col: col_at(start), end_col: line_chars })
+        Some(LineColSpan {
+            start_col: col_at(start),
+            end_col: line_chars,
+        })
     } else if line_idx == end_line {
         if (end.line as usize) == end_line && end.character == 0 {
             return None;
         }
         let end_col = col_at(end);
-        (end_col > 0).then_some(LineColSpan { start_col: 0, end_col })
+        (end_col > 0).then_some(LineColSpan {
+            start_col: 0,
+            end_col,
+        })
     } else {
-        Some(LineColSpan { start_col: 0, end_col: line_chars })
+        Some(LineColSpan {
+            start_col: 0,
+            end_col: line_chars,
+        })
     }
 }
 
@@ -190,8 +218,8 @@ pub(super) fn paint_line_diagnostics<'a>(
     let line_str = line_index.line_str(&doc.text, line_idx);
     let line_count = line_index.line_count().max(1);
     let preedit_chars = preedit.map_or(0, |p| p.text.chars().count());
-    let check_hover =
-        hover_pos.is_some_and(|p| p.y >= y && p.y <= y + row_height && code_viewport_rect.contains(p));
+    let check_hover = hover_pos
+        .is_some_and(|p| p.y >= y && p.y <= y + row_height && code_viewport_rect.contains(p));
     let min_width = mono_char_w.max(6.0);
     let base_y = y + row_height - 2.0;
 
@@ -199,7 +227,13 @@ pub(super) fn paint_line_diagnostics<'a>(
         let Some(span) = line_diagnostic_col_span(line_str, line_idx, line_count, diag) else {
             continue;
         };
-        let shift = |col: usize| if preedit_chars > 0 && col >= cursor_col { col + preedit_chars } else { col };
+        let shift = |col: usize| {
+            if preedit_chars > 0 && col >= cursor_col {
+                col + preedit_chars
+            } else {
+                col
+            }
+        };
         let start_col = shift(span.start_col);
         let end_col = shift(span.end_col);
 
@@ -211,7 +245,14 @@ pub(super) fn paint_line_diagnostics<'a>(
             raw_x1
         };
 
-        paint_squiggle(painter, x0, x1, base_y, severity_color(diag.severity_kind()), code_viewport_rect);
+        paint_squiggle(
+            painter,
+            x0,
+            x1,
+            base_y,
+            severity_color(diag.severity_kind()),
+            code_viewport_rect,
+        );
 
         if check_hover
             && let Some(pos) = hover_pos
@@ -237,7 +278,11 @@ fn squiggle_wave_points(
         let rel = (x - anchor_x).max(0.0);
         let seg = (rel / half_wave).floor() as usize;
         let t = (rel - seg as f32 * half_wave) / half_wave;
-        let y0 = if seg.is_multiple_of(2) { amplitude } else { -amplitude };
+        let y0 = if seg.is_multiple_of(2) {
+            amplitude
+        } else {
+            -amplitude
+        };
         base_y + y0 * (1.0 - 2.0 * t)
     };
 
@@ -247,7 +292,11 @@ fn squiggle_wave_points(
     for k in first_k..=last_k {
         let vx = anchor_x + k as f32 * half_wave;
         if vx > draw_x0 && vx < draw_x1 {
-            let y_off = if k.is_multiple_of(2) { amplitude } else { -amplitude };
+            let y_off = if k.is_multiple_of(2) {
+                amplitude
+            } else {
+                -amplitude
+            };
             points.push(Pos2::new(vx, base_y + y_off));
         }
     }
@@ -255,10 +304,24 @@ fn squiggle_wave_points(
     points
 }
 
-fn paint_squiggle(painter: &egui::Painter, x0: f32, x1: f32, base_y: f32, color: Color32, clip_rect: Rect) {
+fn paint_squiggle(
+    painter: &egui::Painter,
+    x0: f32,
+    x1: f32,
+    base_y: f32,
+    color: Color32,
+    clip_rect: Rect,
+) {
     let draw_x0 = x0.max(clip_rect.left() - SQUIGGLE_HALF_WAVE * 2.0);
     let draw_x1 = x1.min(clip_rect.right() + SQUIGGLE_HALF_WAVE * 2.0);
-    let points = squiggle_wave_points(x0, draw_x0, draw_x1, base_y, SQUIGGLE_HALF_WAVE, SQUIGGLE_AMPLITUDE);
+    let points = squiggle_wave_points(
+        x0,
+        draw_x0,
+        draw_x1,
+        base_y,
+        SQUIGGLE_HALF_WAVE,
+        SQUIGGLE_AMPLITUDE,
+    );
     if points.len() >= 2 {
         painter.add(Shape::line(points, Stroke::new(1.25, color)));
     }
@@ -285,7 +348,10 @@ pub(super) fn render_diagnostic_tooltip(
     let screen_rect = ui.ctx().content_rect();
     let max_w = 420.0_f32.min((screen_rect.width() - 16.0).max(160.0));
     let est_h = (shown as f32 * 44.0 + if extra > 0 { 22.0 } else { 0.0 } + 18.0).min(280.0);
-    let x = (pos.x + 12.0).clamp(screen_rect.left() + 8.0, (screen_rect.right() - max_w - 8.0).max(screen_rect.left() + 8.0));
+    let x = (pos.x + 12.0).clamp(
+        screen_rect.left() + 8.0,
+        (screen_rect.right() - max_w - 8.0).max(screen_rect.left() + 8.0),
+    );
     let y = if pos.y + 18.0 + est_h <= screen_rect.bottom() - 8.0 {
         pos.y + 18.0
     } else {
@@ -303,7 +369,12 @@ pub(super) fn render_diagnostic_tooltip(
                 .stroke(Stroke::new(1.0, BORDER))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(10, 8))
-                .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(140) })
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 6],
+                    blur: 16,
+                    spread: 0,
+                    color: Color32::from_black_alpha(140),
+                })
                 .show(ui, |ui| {
                     ui.set_max_width(max_w);
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -326,10 +397,17 @@ pub(super) fn render_diagnostic_tooltip(
                                 ui.label(RichText::new(meta).color(SECONDARY).size(11.5));
                             }
                         });
-                        ui.add(egui::Label::new(RichText::new(&diag.message).color(TEXT).size(12.5)).wrap());
+                        ui.add(
+                            egui::Label::new(RichText::new(&diag.message).color(TEXT).size(12.5))
+                                .wrap(),
+                        );
                     }
                     if extra > 0 {
-                        ui.label(RichText::new(format!("+{extra} diagnóstico(s) adicional(is)")).color(SECONDARY).size(11.0));
+                        ui.label(
+                            RichText::new(format!("+{extra} diagnóstico(s) adicional(is)"))
+                                .color(SECONDARY)
+                                .size(11.0),
+                        );
                     }
                 });
         });
@@ -343,7 +421,16 @@ mod tests {
 
     fn make_diag(sl: u32, sc: u32, el: u32, ec: u32, sev: Option<u32>, msg: &str) -> Diagnostic {
         Diagnostic {
-            range: LspRange { start: LspPosition { line: sl, character: sc }, end: LspPosition { line: el, character: ec } },
+            range: LspRange {
+                start: LspPosition {
+                    line: sl,
+                    character: sc,
+                },
+                end: LspPosition {
+                    line: el,
+                    character: ec,
+                },
+            },
             severity: sev,
             message: msg.to_owned(),
             ..Default::default()
@@ -373,26 +460,53 @@ mod tests {
         assert_eq!(severity_color(DiagnosticSeverity::Warning), WARNING);
         assert_eq!(severity_color(DiagnosticSeverity::Information), ACCENT);
         assert_eq!(severity_color(DiagnosticSeverity::Hint), SECONDARY);
-        assert_ne!(severity_color(DiagnosticSeverity::Error), severity_color(DiagnosticSeverity::Warning));
-        assert_ne!(severity_color(DiagnosticSeverity::Warning), severity_color(DiagnosticSeverity::Information));
+        assert_ne!(
+            severity_color(DiagnosticSeverity::Error),
+            severity_color(DiagnosticSeverity::Warning)
+        );
+        assert_ne!(
+            severity_color(DiagnosticSeverity::Warning),
+            severity_color(DiagnosticSeverity::Information)
+        );
 
         let mut d = make_diag(0, 0, 0, 1, Some(1), "erro");
         d.source = Some("Java".to_owned());
         d.code = Some(DiagnosticCode::Int(536871));
-        assert_eq!(format_diagnostic_source_code(&d).as_deref(), Some("Java (536871)"));
+        assert_eq!(
+            format_diagnostic_source_code(&d).as_deref(),
+            Some("Java (536871)")
+        );
         d.code = Some(DiagnosticCode::Str("UnusedImport".to_owned()));
-        assert_eq!(format_diagnostic_source_code(&d).as_deref(), Some("Java (UnusedImport)"));
+        assert_eq!(
+            format_diagnostic_source_code(&d).as_deref(),
+            Some("Java (UnusedImport)")
+        );
         d.source = None;
-        assert_eq!(format_diagnostic_source_code(&d).as_deref(), Some("UnusedImport"));
+        assert_eq!(
+            format_diagnostic_source_code(&d).as_deref(),
+            Some("UnusedImport")
+        );
     }
 
     #[test]
     fn utf16_columns_and_zero_width_eof_ranges_map_safely() {
         let line = "    String s = \"🚀\"; int x = 1;";
         let diag = make_diag(0, 19, 0, 22, Some(1), "token apos emoji");
-        assert_eq!(line_diagnostic_col_span(line, 0, 3, &diag), Some(LineColSpan { start_col: 18, end_col: 21 }));
+        assert_eq!(
+            line_diagnostic_col_span(line, 0, 3, &diag),
+            Some(LineColSpan {
+                start_col: 18,
+                end_col: 21
+            })
+        );
         let eof_diag = make_diag(10, 0, 10, 0, Some(2), "fim de arquivo");
-        assert_eq!(line_diagnostic_col_span("}", 2, 3, &eof_diag), Some(LineColSpan { start_col: 1, end_col: 1 }));
+        assert_eq!(
+            line_diagnostic_col_span("}", 2, 3, &eof_diag),
+            Some(LineColSpan {
+                start_col: 1,
+                end_col: 1
+            })
+        );
     }
 
     fn any_shape(shapes: &[egui::epaint::ClippedShape], pred: &dyn Fn(&Shape) -> bool) -> bool {
@@ -402,7 +516,11 @@ mod tests {
         shapes.iter().any(|cs| rec(&cs.shape, pred))
     }
 
-    fn run_paint_pass(diags: &[Diagnostic], hover_offset_chars: f32, suppress: bool) -> (usize, bool, bool) {
+    fn run_paint_pass(
+        diags: &[Diagnostic],
+        hover_offset_chars: f32,
+        suppress: bool,
+    ) -> (usize, bool, bool) {
         let doc = Document::sample(1, "Demo.java", "int a = 1;\nint b = 2;\n".to_owned());
         let line_index = LineIndex::build(&doc.text, doc.revision);
         let visible = VisibleDiagnostics::collect(diags, 0..=1, line_index.line_count());
@@ -412,23 +530,53 @@ mod tests {
         let mut hit_count = 0usize;
         let mut out = egui::FullOutput::default();
         for _ in 0..2 {
-            out = ctx.run_ui(egui::RawInput { screen_rect: screen, ..Default::default() }, |ui| {
-                let font = egui::FontId::monospace(15.0);
-                let galley = ui.fonts_mut(|f| f.layout_no_wrap("int a = 1;".to_owned(), font.clone(), TEXT));
-                let char_w = ui.fonts_mut(|f| f.glyph_width(&font, ' '));
-                let hit_pos = Pos2::new(60.0 + char_w * hover_offset_chars, 16.0);
-                let mut hovered = Vec::new();
-                paint_line_diagnostics(
-                    ui.painter(), &visible, &doc, &line_index, 0, &galley, 60.0, 8.0, 20.0, char_w,
-                    viewport, 0, None, Some(hit_pos), &mut hovered,
-                );
-                hit_count = hovered.len();
-                render_diagnostic_tooltip(ui, EditorViewKey::new(1, doc.id), Some(hit_pos), &mut hovered, suppress);
-            });
+            out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: screen,
+                    ..Default::default()
+                },
+                |ui| {
+                    let font = egui::FontId::monospace(15.0);
+                    let galley = ui.fonts_mut(|f| {
+                        f.layout_no_wrap("int a = 1;".to_owned(), font.clone(), TEXT)
+                    });
+                    let char_w = ui.fonts_mut(|f| f.glyph_width(&font, ' '));
+                    let hit_pos = Pos2::new(60.0 + char_w * hover_offset_chars, 16.0);
+                    let mut hovered = Vec::new();
+                    paint_line_diagnostics(
+                        ui.painter(),
+                        &visible,
+                        &doc,
+                        &line_index,
+                        0,
+                        &galley,
+                        60.0,
+                        8.0,
+                        20.0,
+                        char_w,
+                        viewport,
+                        0,
+                        None,
+                        Some(hit_pos),
+                        &mut hovered,
+                    );
+                    hit_count = hovered.len();
+                    render_diagnostic_tooltip(
+                        ui,
+                        EditorViewKey::new(1, doc.id),
+                        Some(hit_pos),
+                        &mut hovered,
+                        suppress,
+                    );
+                },
+            );
             out.textures_delta.clear();
         }
         let has_path = any_shape(&out.shapes, &|s| matches!(s, Shape::Path(_)));
-        let has_tip = any_shape(&out.shapes, &|s| matches!(s, Shape::Text(t) if t.galley.text().contains("Variável não usada")));
+        let has_tip = any_shape(
+            &out.shapes,
+            &|s| matches!(s, Shape::Text(t) if t.galley.text().contains("Variável não usada")),
+        );
         (hit_count, has_path, has_tip)
     }
 

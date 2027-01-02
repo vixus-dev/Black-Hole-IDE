@@ -534,6 +534,8 @@ pub struct IdePreferences {
     pub shortcuts: ShortcutMap,
     pub last_seen_changelog_version: Option<String>,
     pub default_projects_dir: Option<PathBuf>,
+    pub jdtls_manual_path: Option<PathBuf>,
+    pub jdtls_server_jdk_home: Option<PathBuf>,
     // Configurações gerais adicionais (comportamento da IDE)
     pub restore_last_workspace: bool,
     pub confirm_before_exit: bool,
@@ -580,6 +582,8 @@ impl Default for IdePreferences {
             shortcuts: ShortcutMap::default(),
             last_seen_changelog_version: None,
             default_projects_dir: None,
+            jdtls_manual_path: None,
+            jdtls_server_jdk_home: None,
             restore_last_workspace: true,
             confirm_before_exit: true,
             auto_check_updates: true,
@@ -679,5 +683,12 @@ mod tests {
         map.reset_one(ShortcutAction::Run);
         assert_eq!(map.conflict_for(ShortcutAction::Run), None);
         assert!(map.is_default(ShortcutAction::Run));
+    }
+
+    #[test]
+    fn default_preferences_leave_jdtls_paths_unset() {
+        let prefs = IdePreferences::default();
+        assert_eq!(prefs.jdtls_manual_path, None);
+        assert_eq!(prefs.jdtls_server_jdk_home, None);
     }
 }

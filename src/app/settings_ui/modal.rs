@@ -1,7 +1,9 @@
 use super::super::BlackHoleApp;
 use super::super::state::{SettingsDraft, SettingsTab};
+use super::assistant::{self, AssistantTabActions};
 use super::changelog::{ChangelogBannerAction, draw_changelog_banner};
 use super::general_appearance::{settings_tab_editor, settings_tab_themes};
+use super::templates;
 use crate::{
     changelog::APP_VERSION,
     theme::{
@@ -56,9 +58,10 @@ impl BlackHoleApp {
         let mut action_cancel = false;
         let mut pick_jdk_folder = false;
         let mut pick_projects_dir = false;
+        let mut assistant_actions = AssistantTabActions::default();
 
         let unseen_changelog = self.has_unseen_changelog();
-        let is_dirty = draft != live_snapshot;
+        let is_dirty = draft.has_unsaved_changes(&live_snapshot);
         let saved_recently = self
             .ui
             .settings_saved_feedback
@@ -295,6 +298,21 @@ impl BlackHoleApp {
                                 SettingsTab::Editor => {
                                     settings_tab_editor(ui, &mut draft);
                                 }
+                                SettingsTab::Assistant => {
+                                    assistant::settings_tab_assistant(
+                                        ui,
+                                        &self.lsp,
+                                        &mut draft,
+                                        &mut assistant_actions,
+                                    );
+                                }
+                                SettingsTab::Templates => {
+                                    templates::settings_tab_templates(
+                                        ui,
+                                        &mut draft.template_catalog,
+                                        &mut draft.templates_editor,
+                                    );
+                                }
                                 SettingsTab::Themes => {
                                     settings_tab_themes(ui, &mut draft);
                                 }
@@ -411,6 +429,51 @@ impl BlackHoleApp {
             }
         }
 
+        if assistant_actions.pick_jdtls_folder {
+            let mut dialog = rfd::FileDialog::new().set_title("Selecionar pasta do Eclipse JDT LS");
+            let cur = draft.jdtls_manual_path_input.trim();
+            if !cur.is_empty() {
+                let cur_path = std::path::PathBuf::from(cur);
+                if cur_path.is_dir() {
+                    dialog = dialog.set_directory(&cur_path);
+                }
+            }
+            if let Some(folder) = dialog.pick_folder() {
+                draft.jdtls_manual_path_input = folder.display().to_string();
+            }
+        }
+
+        if assistant_actions.pick_jdtls_jdk_folder {
+            let mut dialog =
+                rfd::FileDialog::new().set_title("Selecionar pasta raiz do JDK 21+ (JDT LS)");
+            let cur = draft.jdtls_server_jdk_input.trim();
+            if !cur.is_empty() {
+                let cur_path = std::path::PathBuf::from(cur);
+                if cur_path.is_dir() {
+                    dialog = dialog.set_directory(&cur_path);
+                }
+            }
+            if let Some(folder) = dialog.pick_folder() {
+                draft.jdtls_server_jdk_input = folder.display().to_string();
+            }
+        }
+
+        if assistant_actions.install_or_verify || assistant_actions.restart {
+            let manual_jdtls = trimmed_path_opt(&draft.jdtls_manual_path_input);
+            let manual_jdk = trimmed_path_opt(&draft.jdtls_server_jdk_input);
+            self.lsp.apply_tool_preferences(manual_jdtls, manual_jdk);
+        }
+        if assistant_actions.install_or_verify {
+            self.lsp.install_or_verify_jdtls();
+        } else if assistant_actions.restart {
+            self.lsp.restart_server();
+        }
+        if assistant_actions.cancel_install {
+            self.lsp.cancel_tool_install();
+        } else if assistant_actions.retry_install {
+            self.lsp.retry_tool_install();
+        }
+
         if open_changelog {
             self.open_changelog_modal();
         } else if dismiss_changelog {
@@ -427,4 +490,9 @@ impl BlackHoleApp {
             self.ui.settings_draft = Some(draft);
         }
     }
+}
+
+fn trimmed_path_opt(raw: &str) -> Option<std::path::PathBuf> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| std::path::PathBuf::from(trimmed))
 }

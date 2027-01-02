@@ -37,6 +37,8 @@ mod project_wizard;
 mod project_wizard_hud;
 mod runtime;
 mod settings;
+mod settings_assistant;
+mod settings_templates;
 mod split_screen;
 mod workspace;
 mod workspace_dialogs;
