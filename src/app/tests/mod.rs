@@ -24,6 +24,7 @@ mod explorer_layout;
 mod explorer_ops;
 mod explorer_reveal;
 mod explorer_tree;
+mod linked_edit;
 mod markdown;
 mod maven_wizard_presets;
 mod media_checkerboard;

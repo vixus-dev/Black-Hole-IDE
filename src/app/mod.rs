@@ -96,6 +96,15 @@ impl BlackHoleApp {
             capture: CaptureState::default(),
             notify,
         };
+        #[cfg(not(test))]
+        let catalog = crate::templates::TemplateStore::default_global()
+            .load_catalog()
+            .unwrap_or_else(|_| crate::templates::TemplateCatalog::from_defaults());
+        #[cfg(test)]
+        let catalog = crate::templates::TemplateStore::new(app.workspace.store.root())
+            .load_catalog()
+            .unwrap_or_else(|_| crate::templates::TemplateCatalog::from_defaults());
+        app.editor.code_editor.set_template_catalog(catalog);
         app.restore_last_workspace_on_startup();
         app
     }
@@ -116,6 +125,18 @@ impl BlackHoleApp {
         let sanitized = crate::documents::sanitize_message_paths(&message, &self.explorer.projects);
         self.ui.notification = Some(("A operação não foi concluída".into(), true));
         self.ui.error = Some(sanitized);
+    }
+
+    pub(super) fn focused_editor_has_linked_edit(&self) -> bool {
+        let pane_id = self.editor.layout.focused_editor;
+        let Some(doc_id) = self.editor.layout.editor_pane(pane_id).map(|p| p.active) else {
+            return false;
+        };
+        doc_id != 0
+            && self
+                .editor
+                .code_editor
+                .has_linked_edit(code_editor::cursor::EditorViewKey::new(pane_id, doc_id))
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -167,7 +188,16 @@ impl BlackHoleApp {
                 self.request_delete_from_disk(None);
             }
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+        let linked_edit_owns_escape = self.focused_editor_has_linked_edit()
+            && !self.ui.palette_open
+            && !self.ui.settings_open
+            && self.explorer.context_menu.is_none()
+            && self.explorer.pending_delete.is_none()
+            && !self.workspace.dropdown_open
+            && !self.workspace.manager_open;
+        if !linked_edit_owns_escape
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
             self.ui.palette_open = false;
             self.close_settings();
             self.editor.layout.clear_drag();

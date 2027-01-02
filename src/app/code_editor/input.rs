@@ -5,6 +5,7 @@ use super::{
     buffer::{LineCol, next_char_boundary, prev_char_boundary},
     cursor::{CursorSelection, EditorViewKey, NavMove, word_range_at},
     highlight::CodeEditorHighlightCache,
+    linked_edit::LinkedKeyAction,
 };
 use crate::documents::Document;
 use eframe::egui::{self, Event, EventFilter, ImeEvent, Key, PointerButton, Pos2, Rect, Vec2};
@@ -45,6 +46,7 @@ pub(super) struct CodeEditorWidgetState {
     pub(super) max_width_font_bits: u32,
     pub(super) max_observed_width: f32,
     pub(super) scroll_seeded: bool,
+    pub(super) linked_edit_popup_rect: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,12 +56,12 @@ pub(super) struct EditorInputOutcome {
     pub(super) interacted: bool,
 }
 
-pub(super) fn editor_event_filter() -> EventFilter {
+pub(super) fn editor_event_filter(linked_edit_active: bool) -> EventFilter {
     EventFilter {
         tab: true,
         horizontal_arrows: true,
         vertical_arrows: true,
-        escape: false,
+        escape: linked_edit_active,
     }
 }
 
@@ -87,8 +89,16 @@ pub(super) fn handle_pointer(
     let mut outcome = EditorInputOutcome::default();
     let now_secs = ui.input(|i| i.time);
     let shift = ui.input(|i| i.modifiers.shift);
-    let primary_pressed = response.hovered() && ui.input(|i| i.pointer.primary_pressed());
-    let is_dragging = ui.is_being_dragged(widget_id) || response.dragged_by(PointerButton::Primary);
+    let popup_hit = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| {
+        engine.linked_edit_has_open_dropdown(view_key)
+            && widget_state
+                .linked_edit_popup_rect
+                .is_some_and(|rect| rect.contains(pos))
+    });
+    let primary_pressed =
+        !popup_hit && response.hovered() && ui.input(|i| i.pointer.primary_pressed());
+    let is_dragging = !popup_hit
+        && (ui.is_being_dragged(widget_id) || response.dragged_by(PointerButton::Primary));
 
     if primary_pressed && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
         response.request_focus();
@@ -206,6 +216,7 @@ pub(super) fn handle_keyboard_and_ime(
     widget_state: &mut CodeEditorWidgetState,
     font_size: f32,
     viewport_lines: usize,
+    expand_prefix_with_tab: bool,
 ) -> EditorInputOutcome {
     let mut outcome = EditorInputOutcome::default();
     if !ui.memory(|mem| mem.has_focus(widget_id)) {
@@ -213,7 +224,7 @@ pub(super) fn handle_keyboard_and_ime(
         return outcome;
     }
 
-    let filter = editor_event_filter();
+    let filter = editor_event_filter(engine.has_linked_edit(view_key));
     ui.memory_mut(|mem| mem.set_focus_lock_filter(widget_id, filter));
 
     let owns_ime = ui.memory(|mem| mem.owns_ime_events(widget_id));
@@ -290,6 +301,7 @@ pub(super) fn handle_keyboard_and_ime(
                     engine,
                     widget_state,
                     viewport_lines,
+                    expand_prefix_with_tab,
                     now,
                     &mut outcome,
                 );
@@ -297,6 +309,9 @@ pub(super) fn handle_keyboard_and_ime(
             _ => {}
         }
     }
+
+    let updated_filter = editor_event_filter(engine.has_linked_edit(view_key));
+    ui.memory_mut(|mem| mem.set_focus_lock_filter(widget_id, updated_filter));
 
     if outcome.text_changed
         && let Some(edited_line) = engine.take_last_edit_line(doc)
@@ -374,6 +389,7 @@ fn apply_key_press(
     engine: &mut CodeEditorEngine,
     widget_state: &mut CodeEditorWidgetState,
     viewport_lines: usize,
+    expand_prefix_with_tab: bool,
     now: Instant,
     outcome: &mut EditorInputOutcome,
 ) {
@@ -429,6 +445,26 @@ fn apply_key_press(
         return;
     }
 
+    let linked_action = match (key, shift) {
+        (Key::ArrowUp, false) => Some(LinkedKeyAction::DropdownUp),
+        (Key::ArrowDown, false) => Some(LinkedKeyAction::DropdownDown),
+        (Key::Escape, false) => Some(LinkedKeyAction::Escape),
+        (Key::Enter, false) => Some(LinkedKeyAction::Enter),
+        (Key::Tab, false) => Some(LinkedKeyAction::Tab),
+        (Key::Tab, true) => Some(LinkedKeyAction::ShiftTab),
+        _ => None,
+    };
+    if let Some(action) = linked_action {
+        let res = engine.handle_linked_key_action(view_key, doc, action, now);
+        if res.handled {
+            widget_state.ime_preedit = None;
+            outcome.text_changed |= res.text_changed;
+            outcome.cursor_moved |= res.cursor_moved;
+            outcome.interacted = true;
+            return;
+        }
+    }
+
     let mov = match key {
         Key::ArrowLeft => Some(NavMove::Left { extend: shift }),
         Key::ArrowRight => Some(NavMove::Right { extend: shift }),
@@ -474,6 +510,9 @@ fn apply_key_press(
             widget_state.ime_preedit = None;
             if shift {
                 engine.unindent(view_key, doc, now)
+            } else if engine.try_expand_prefix_with_tab(view_key, doc, expand_prefix_with_tab, now)
+            {
+                true
             } else {
                 engine.indent(view_key, doc, now)
             }

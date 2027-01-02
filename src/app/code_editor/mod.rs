@@ -8,17 +8,22 @@ pub(crate) mod highlight;
 pub(crate) mod highlight_worker;
 pub(crate) mod history;
 pub(crate) mod input;
+pub(crate) mod linked_edit;
+mod linked_edit_session;
+pub(crate) mod linked_edit_ui;
 pub(crate) mod metrics;
 pub(crate) mod render;
 
 use crate::documents::Document;
+use crate::templates::TemplateCatalog;
 use buffer::{LineCol, LineIndex, next_char_boundary, prev_char_boundary};
 use cursor::{
-    CursorSelection, EditorViewKey, NavMove, PaneEditorViewState, ScrollState,
-    adjust_block_selection, adjust_selection_for_edit, apply_navigation, leading_indent_bytes,
-    word_left_boundary, word_range_at, word_right_boundary,
+    CursorSelection, EditorViewKey, NavMove, PaneEditorViewState, ScrollState, apply_navigation,
+    build_indent_replacement, build_unindent_replacement, word_left_boundary, word_range_at,
+    word_right_boundary,
 };
-use history::{DocumentHistory, EditEntry, UndoRedoOutcome};
+use history::{AppliedDelta, DocumentHistory, EditEntry, UndoRedoOutcome};
+use linked_edit::{LinkedDeleteKind, LinkedEditSession};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
@@ -32,6 +37,8 @@ pub(crate) struct CodeEditorEngine {
     line_indices: HashMap<u64, LineIndex>,
     histories: HashMap<u64, DocumentHistory>,
     views: HashMap<EditorViewKey, PaneEditorViewState>,
+    linked_sessions: HashMap<EditorViewKey, LinkedEditSession>,
+    template_catalog: TemplateCatalog,
     indent_width: usize,
     last_edit: Option<(u64, usize)>,
 }
@@ -48,9 +55,19 @@ impl CodeEditorEngine {
             line_indices: HashMap::new(),
             histories: HashMap::new(),
             views: HashMap::new(),
+            linked_sessions: HashMap::new(),
+            template_catalog: TemplateCatalog::from_defaults(),
             indent_width: DEFAULT_INDENT_WIDTH,
             last_edit: None,
         }
+    }
+
+    pub(crate) fn template_catalog(&self) -> &TemplateCatalog {
+        &self.template_catalog
+    }
+
+    pub(crate) fn set_template_catalog(&mut self, catalog: TemplateCatalog) {
+        self.template_catalog = catalog;
     }
 
     /// Garante sincronização inclusive quando `doc.text` foi alterado externamente sem incrementar `revision`.
@@ -102,6 +119,7 @@ impl CodeEditorEngine {
         view.selection = selection;
         view.selection.clamp(&doc.text);
         view.preferred_col = None;
+        self.linked_edit_on_cursor_moved(key, doc);
     }
 
     pub(crate) fn cursor_line_col(&mut self, key: EditorViewKey, doc: &Document) -> LineCol {
@@ -116,6 +134,7 @@ impl CodeEditorEngine {
         let index = self.line_indices.get(&doc.id).expect("line index synced");
         let view = self.views.entry(key).or_default();
         apply_navigation(view, &doc.text, index, mov);
+        self.linked_edit_on_cursor_moved(key, doc);
     }
 
     pub(crate) fn select_all(&mut self, key: EditorViewKey, doc: &Document) {
@@ -123,6 +142,7 @@ impl CodeEditorEngine {
         let view = self.view_mut(key, doc);
         view.selection = CursorSelection::new(0, doc.text.len());
         view.preferred_col = None;
+        self.linked_edit_on_cursor_moved(key, doc);
     }
 
     pub(crate) fn select_word_at(
@@ -136,6 +156,7 @@ impl CodeEditorEngine {
         let view = self.view_mut(key, doc);
         view.selection = CursorSelection::new(range.start, range.end);
         view.preferred_col = None;
+        self.linked_edit_on_cursor_moved(key, doc);
     }
 
     pub(crate) fn select_line_at(
@@ -153,6 +174,7 @@ impl CodeEditorEngine {
         let view = self.view_mut(key, doc);
         view.selection = CursorSelection::new(range.start, range.end);
         view.preferred_col = None;
+        self.linked_edit_on_cursor_moved(key, doc);
     }
 
     pub(crate) fn selected_text<'a>(
@@ -185,6 +207,9 @@ impl CodeEditorEngine {
     ) -> bool {
         if !doc.is_text() {
             return false;
+        }
+        if self.has_linked_edit(key) {
+            return self.linked_edit_replace_selection(key, doc, replacement, now);
         }
         let cursor_before = self.view_mut(key, doc).selection;
         let range = cursor_before.range();
@@ -225,51 +250,11 @@ impl CodeEditorEngine {
         doc: &mut Document,
         now: Instant,
     ) -> bool {
-        if !doc.is_text() {
-            return false;
-        }
-        let cursor_before = self.view_mut(key, doc).selection;
-        let range = if !cursor_before.is_empty() {
-            cursor_before.range()
-        } else if cursor_before.head == 0 {
-            return false;
-        } else {
-            let mut prev = prev_char_boundary(&doc.text, cursor_before.head);
-            if doc.text.as_bytes()[prev..cursor_before.head] == *b"\n"
-                && prev > 0
-                && doc.text.as_bytes()[prev - 1] == b'\r'
-            {
-                prev -= 1;
-            }
-            prev..cursor_before.head
-        };
-        let cursor_after = CursorSelection::collapsed(range.start);
-        self.apply_tracked_edit(key, doc, range, "", cursor_before, cursor_after, false, now);
-        true
+        self.delete_with_kind(key, doc, LinkedDeleteKind::CharBack, now)
     }
 
     pub(crate) fn delete(&mut self, key: EditorViewKey, doc: &mut Document, now: Instant) -> bool {
-        if !doc.is_text() {
-            return false;
-        }
-        let cursor_before = self.view_mut(key, doc).selection;
-        let range = if !cursor_before.is_empty() {
-            cursor_before.range()
-        } else if cursor_before.head >= doc.text.len() {
-            return false;
-        } else {
-            let mut next = next_char_boundary(&doc.text, cursor_before.head);
-            if doc.text.as_bytes()[cursor_before.head..next] == *b"\r"
-                && next < doc.text.len()
-                && doc.text.as_bytes()[next] == b'\n'
-            {
-                next += 1;
-            }
-            cursor_before.head..next
-        };
-        let cursor_after = CursorSelection::collapsed(range.start);
-        self.apply_tracked_edit(key, doc, range, "", cursor_before, cursor_after, false, now);
-        true
+        self.delete_with_kind(key, doc, LinkedDeleteKind::CharForward, now)
     }
 
     pub(crate) fn delete_word_backward(
@@ -278,22 +263,7 @@ impl CodeEditorEngine {
         doc: &mut Document,
         now: Instant,
     ) -> bool {
-        if !doc.is_text() {
-            return false;
-        }
-        let cursor_before = self.view_mut(key, doc).selection;
-        let range = if !cursor_before.is_empty() {
-            cursor_before.range()
-        } else {
-            let start = word_left_boundary(&doc.text, cursor_before.head);
-            if start == cursor_before.head {
-                return false;
-            }
-            start..cursor_before.head
-        };
-        let cursor_after = CursorSelection::collapsed(range.start);
-        self.apply_tracked_edit(key, doc, range, "", cursor_before, cursor_after, false, now);
-        true
+        self.delete_with_kind(key, doc, LinkedDeleteKind::WordBack, now)
     }
 
     pub(crate) fn delete_word_forward(
@@ -302,18 +272,69 @@ impl CodeEditorEngine {
         doc: &mut Document,
         now: Instant,
     ) -> bool {
+        self.delete_with_kind(key, doc, LinkedDeleteKind::WordForward, now)
+    }
+
+    fn delete_with_kind(
+        &mut self,
+        key: EditorViewKey,
+        doc: &mut Document,
+        kind: LinkedDeleteKind,
+        now: Instant,
+    ) -> bool {
         if !doc.is_text() {
             return false;
+        }
+        if self.has_linked_edit(key) {
+            return self.linked_edit_delete_kind(key, doc, kind, now);
         }
         let cursor_before = self.view_mut(key, doc).selection;
         let range = if !cursor_before.is_empty() {
             cursor_before.range()
         } else {
-            let end = word_right_boundary(&doc.text, cursor_before.head);
-            if end == cursor_before.head {
-                return false;
+            let head = cursor_before.head;
+            match kind {
+                LinkedDeleteKind::CharBack => {
+                    if head == 0 {
+                        return false;
+                    }
+                    let mut prev = prev_char_boundary(&doc.text, head);
+                    if doc.text.as_bytes()[prev..head] == *b"\n"
+                        && prev > 0
+                        && doc.text.as_bytes()[prev - 1] == b'\r'
+                    {
+                        prev -= 1;
+                    }
+                    prev..head
+                }
+                LinkedDeleteKind::CharForward => {
+                    if head >= doc.text.len() {
+                        return false;
+                    }
+                    let mut next = next_char_boundary(&doc.text, head);
+                    if doc.text.as_bytes()[head..next] == *b"\r"
+                        && next < doc.text.len()
+                        && doc.text.as_bytes()[next] == b'\n'
+                    {
+                        next += 1;
+                    }
+                    head..next
+                }
+                LinkedDeleteKind::WordBack => {
+                    let start = word_left_boundary(&doc.text, head);
+                    if start == head {
+                        return false;
+                    }
+                    start..head
+                }
+                LinkedDeleteKind::WordForward => {
+                    let end = word_right_boundary(&doc.text, head);
+                    if end == head {
+                        return false;
+                    }
+                    head..end
+                }
             }
-            cursor_before.head..end
         };
         let cursor_after = CursorSelection::collapsed(range.start);
         self.apply_tracked_edit(key, doc, range, "", cursor_before, cursor_after, false, now);
@@ -338,28 +359,12 @@ impl CodeEditorEngine {
             return self.replace_selection(key, doc, &indent_str, false, now);
         }
 
-        let original_block = &doc.text[block_start..block_end];
-        let mut replacement = String::with_capacity(
-            original_block.len() + (end_line - start_line + 1) * self.indent_width,
-        );
-        let mut first_line_added = 0usize;
-        let mut total_added = 0usize;
-        for (idx, segment) in original_block.split('\n').enumerate() {
-            if idx > 0 {
-                replacement.push('\n');
-            }
-            replacement.push_str(&indent_str);
-            replacement.push_str(segment);
-            if idx == 0 {
-                first_line_added = self.indent_width;
-            }
-            total_added += self.indent_width;
-        }
-        let cursor_after = adjust_block_selection(
-            cursor_before,
+        let (replacement, cursor_after) = build_indent_replacement(
+            &doc.text[block_start..block_end],
+            self.indent_width,
+            end_line - start_line + 1,
             block_start,
-            first_line_added as isize,
-            total_added as isize,
+            cursor_before,
         );
         self.apply_tracked_edit(
             key,
@@ -386,33 +391,14 @@ impl CodeEditorEngine {
         let cursor_before = self.view_mut(key, doc).selection;
         let (_, _, block_start, block_end) = self.selected_line_block(doc, cursor_before);
 
-        let original_block = &doc.text[block_start..block_end];
-        let mut replacement = String::with_capacity(original_block.len());
-        let mut first_removed = 0usize;
-        let mut total_removed = 0usize;
-
-        for (idx, segment) in original_block.split('\n').enumerate() {
-            if idx > 0 {
-                replacement.push('\n');
-            }
-            let removed = leading_indent_bytes(segment, self.indent_width);
-            if idx == 0 {
-                first_removed = removed;
-            }
-            total_removed += removed;
-            replacement.push_str(&segment[removed..]);
-        }
-
-        if total_removed == 0 {
-            return false;
-        }
-
-        let cursor_after = adjust_block_selection(
-            cursor_before,
+        let Some((replacement, cursor_after)) = build_unindent_replacement(
+            &doc.text[block_start..block_end],
+            self.indent_width,
             block_start,
-            -(first_removed as isize),
-            -(total_removed as isize),
-        );
+            cursor_before,
+        ) else {
+            return false;
+        };
         self.apply_tracked_edit(
             key,
             doc,
@@ -427,10 +413,12 @@ impl CodeEditorEngine {
     }
 
     pub(crate) fn undo(&mut self, key: EditorViewKey, doc: &mut Document) -> bool {
+        self.end_linked_edit_preserving_cursor(key, doc.id, None);
         self.apply_history_op(key, doc, DocumentHistory::undo)
     }
 
     pub(crate) fn redo(&mut self, key: EditorViewKey, doc: &mut Document) -> bool {
+        self.end_linked_edit_preserving_cursor(key, doc.id, None);
         self.apply_history_op(key, doc, DocumentHistory::redo)
     }
 
@@ -463,6 +451,7 @@ impl CodeEditorEngine {
         self.line_indices.remove(&doc_id);
         self.histories.remove(&doc_id);
         self.views.retain(|key, _| key.doc_id != doc_id);
+        self.linked_sessions.retain(|key, _| key.doc_id != doc_id);
         if self.last_edit.is_some_and(|(id, _)| id == doc_id) {
             self.last_edit = None;
         }
@@ -470,16 +459,19 @@ impl CodeEditorEngine {
 
     pub(crate) fn evict_pane(&mut self, pane_id: u64) {
         self.views.retain(|key, _| key.pane_id != pane_id);
+        self.linked_sessions.retain(|key, _| key.pane_id != pane_id);
     }
 
     pub(crate) fn evict_view(&mut self, key: EditorViewKey) {
         self.views.remove(&key);
+        self.linked_sessions.remove(&key);
     }
 
     pub(crate) fn clear(&mut self) {
         self.line_indices.clear();
         self.histories.clear();
         self.views.clear();
+        self.linked_sessions.clear();
         self.last_edit = None;
     }
 
@@ -536,15 +528,18 @@ impl CodeEditorEngine {
             index.apply_edit(&doc.text, new_revision, edit_start, old_len, new_len);
         }
 
-        self.histories.entry(doc.id).or_default().record(EditEntry {
-            start: edit_start,
-            deleted_text,
-            inserted_text: replacement.to_owned(),
-            cursor_before,
-            cursor_after,
-            timestamp: now,
-            coalesceable,
-        });
+        self.histories
+            .entry(doc.id)
+            .or_default()
+            .record(EditEntry::single(
+                edit_start,
+                deleted_text,
+                replacement.to_owned(),
+                cursor_before,
+                cursor_after,
+                now,
+                coalesceable,
+            ));
 
         let active_view = self.views.entry(key).or_default();
         active_view.selection = cursor_after;
@@ -557,27 +552,26 @@ impl CodeEditorEngine {
 
     fn finish_undo_redo(&mut self, key: EditorViewKey, doc: &Document, outcome: UndoRedoOutcome) {
         if let Some(index) = self.line_indices.get_mut(&doc.id) {
-            index.apply_edit(
-                &doc.text,
-                outcome.new_revision,
-                outcome.edit_start,
-                outcome.old_len,
-                outcome.new_len,
-            );
+            if outcome.deltas.len() == 1 {
+                let d = outcome.deltas[0];
+                index.apply_edit(
+                    &doc.text,
+                    outcome.new_revision,
+                    d.start,
+                    d.old_len,
+                    d.new_len,
+                );
+            } else {
+                index.sync(&doc.text, outcome.new_revision);
+            }
         }
         let active_view = self.views.entry(key).or_default();
         active_view.selection = outcome.restored_cursor;
         active_view.selection.clamp(&doc.text);
         active_view.preferred_col = None;
 
-        self.last_edit = Some((doc.id, outcome.edit_start));
-        self.sync_sibling_panes(
-            key,
-            doc,
-            outcome.edit_start,
-            outcome.old_len,
-            outcome.new_len,
-        );
+        self.last_edit = Some((doc.id, outcome.min_edit_start));
+        self.sync_sibling_panes_deltas(key, doc, &outcome.deltas);
     }
 
     fn sync_sibling_panes(
@@ -588,9 +582,11 @@ impl CodeEditorEngine {
         old_len: usize,
         new_len: usize,
     ) {
+        self.linked_sessions
+            .retain(|k, _| !(k.doc_id == editing_key.doc_id && *k != editing_key));
         for (other_key, view) in &mut self.views {
             if other_key.doc_id == editing_key.doc_id && *other_key != editing_key {
-                view.selection = adjust_selection_for_edit(
+                view.selection = cursor::adjust_selection_for_edit(
                     view.selection,
                     edit_start,
                     old_len,
@@ -599,6 +595,17 @@ impl CodeEditorEngine {
                 );
                 view.preferred_col = None;
             }
+        }
+    }
+
+    fn sync_sibling_panes_deltas(
+        &mut self,
+        editing_key: EditorViewKey,
+        doc: &Document,
+        deltas: &[AppliedDelta],
+    ) {
+        for delta in deltas {
+            self.sync_sibling_panes(editing_key, doc, delta.start, delta.old_len, delta.new_len);
         }
     }
 }

@@ -1191,6 +1191,7 @@ impl BlackHoleApp {
         font_size: f32,
         precomputed_fingerprint: Option<TextFingerprint>,
     ) -> Option<TextFingerprint> {
+        let expand_prefix_with_tab = self.ui.preferences.expand_prefix_with_tab;
         let result = {
             let editor = &mut self.editor;
             let doc = &mut editor.documents[index];
@@ -1200,6 +1201,7 @@ impl BlackHoleApp {
                     pane_id,
                     pane_rect,
                     font_size,
+                    expand_prefix_with_tab,
                     precomputed_fingerprint,
                     pending_jump: &mut editor.pending_jump,
                     pending_jump_pane: &mut editor.pending_jump_pane,
@@ -1232,6 +1234,17 @@ pub(super) fn pane_tab_bar_height(pane_rect: Rect) -> f32 {
     }
 }
 
+fn pane_tab_and_body_rects(rect: Rect) -> (f32, Rect, Rect) {
+    let bottom = (rect.top() + pane_tab_bar_height(rect)).min(rect.bottom());
+    let tab_bar = Rect::from_min_max(rect.min, Pos2::new(rect.right(), bottom));
+    let body = if bottom < rect.bottom() {
+        Rect::from_min_max(Pos2::new(rect.left(), bottom), rect.max)
+    } else {
+        rect
+    };
+    (bottom, tab_bar, body)
+}
+
 pub(super) fn compute_drop_preview_rect(
     target: super::split::PaneRect,
     zone: DropZone,
@@ -1240,20 +1253,7 @@ pub(super) fn compute_drop_preview_rect(
     if !target.is_editor {
         return drop_preview_rect(target.rect, zone);
     }
-    let tab_bar_bottom =
-        (target.rect.top() + pane_tab_bar_height(target.rect)).min(target.rect.bottom());
-    let tab_bar_rect = Rect::from_min_max(
-        target.rect.min,
-        Pos2::new(target.rect.right(), tab_bar_bottom),
-    );
-    let body_rect = if tab_bar_bottom < target.rect.bottom() {
-        Rect::from_min_max(
-            Pos2::new(target.rect.left(), tab_bar_bottom),
-            target.rect.max,
-        )
-    } else {
-        target.rect
-    };
+    let (tab_bar_bottom, tab_bar_rect, body_rect) = pane_tab_and_body_rects(target.rect);
     if zone == DropZone::Center {
         if pos.y <= tab_bar_bottom {
             tab_bar_rect
@@ -1271,16 +1271,11 @@ pub(super) fn resolve_drag_drop_zone(
     target: super::split::PaneRect,
     pos: Pos2,
 ) -> Option<DropZone> {
-    let tab_bar_bottom =
-        (target.rect.top() + pane_tab_bar_height(target.rect)).min(target.rect.bottom());
-    let in_tab_bar = target.is_editor && pos.y <= tab_bar_bottom;
-    let body_rect = if target.is_editor && tab_bar_bottom < target.rect.bottom() {
-        Rect::from_min_max(
-            Pos2::new(target.rect.left(), tab_bar_bottom),
-            target.rect.max,
-        )
+    let (in_tab_bar, body_rect) = if target.is_editor {
+        let (bottom, _, body) = pane_tab_and_body_rects(target.rect);
+        (pos.y <= bottom, body)
     } else {
-        target.rect
+        (false, target.rect)
     };
 
     match payload {

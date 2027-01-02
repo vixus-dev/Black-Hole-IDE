@@ -430,6 +430,7 @@ pub struct IdePreferences {
     pub show_line_numbers: bool,
     pub highlight_current_line: bool,
     pub auto_close_brackets: bool,
+    pub expand_prefix_with_tab: bool,
     pub trim_trailing_whitespace: bool,
     pub format_on_save: bool,
     // Configurações de aparência adicionais
@@ -459,6 +460,7 @@ impl Default for IdePreferences {
             show_line_numbers: true,
             highlight_current_line: true,
             auto_close_brackets: true,
+            expand_prefix_with_tab: true,
             trim_trailing_whitespace: true,
             format_on_save: false,
             glass_popups: true,
