@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.8.4",
+        date: "2027-01-02",
+        title: "Edição Vinculada (Linked Edit / Tabstops) e expansão de Templates Prefix no Editor",
+        summary: "Integração da Edição Vinculada (Linked Edit) ao editor virtualizado (4/7 do epico-004), com caixas visuais de placeholders, espelhamento em tempo real UTF-8 seguro, marcador ${cursor}, dropdown contextual de variáveis do escopo e expansão direta de templates Prefix via Tab.",
+        banner_teaser: "Edição Vinculada (Linked Edit), dropdown contextual de variáveis e expansão de templates via Tab (#50)",
+        sections: &[ChangelogSection {
+            title: "Editor, Produtividade e Templates (#50)",
+            items: &[
+                "Criados os submódulos src/app/code_editor/{linked_edit_session,linked_edit,linked_edit_ui}.rs sem crescer arquivos congelados no baseline (src/app/editor.rs reduzido para 1.322 linhas).",
+                "Sessão vinculada (LinkedEditSession) com espelhamento em tempo real seguro para UTF-8, navegação Tab/Shift+Tab/Enter/Esc até ${cursor} e histórico Undo/Redo agrupado atomicamente por sessão.",
+                "Renderização virtualizada com caixas sutis nos placeholders, destaque no campo ativo/pares, marcador discreto em ${cursor} e dropdown contextual glassmorphism para sugestões ordenadas por recência.",
+                "Expansão direta de templates Prefix ao pressionar Tab (preferência expand_prefix_with_tab persistida em IdePreferences / preferences.dat).",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.8.3",
         date: "2027-01-02",
         title: "Motor de Templates de Código Prefix/Postfix, catálogo curado e persistência global (src/templates/)",
