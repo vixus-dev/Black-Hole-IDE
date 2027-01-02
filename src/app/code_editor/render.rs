@@ -4,6 +4,7 @@ use super::{
     CodeEditorEngine,
     buffer::LineCol,
     cursor::{CursorSelection, EditorViewKey, ScrollState},
+    diagnostics_ui::{VisibleDiagnostics, paint_line_diagnostics, render_diagnostic_tooltip},
     highlight::CodeEditorHighlightCache,
     highlight_worker::plain_line_job,
     input::{
@@ -49,6 +50,7 @@ pub(in crate::app) struct VirtualEditorRenderParams<'a> {
     pub(in crate::app) metrics_cache: &'a mut EditorMetricsCache,
     pub(in crate::app) code_assist: &'a mut CodeAssistState,
     pub(in crate::app) lsp: &'a LspBridge,
+    pub(in crate::app) diagnostics: &'a [crate::lsp::Diagnostic],
 }
 
 pub(in crate::app) struct VirtualEditorRenderResult {
@@ -76,6 +78,7 @@ pub(in crate::app) fn render_virtualized_editor(
         metrics_cache,
         code_assist,
         lsp,
+        diagnostics,
     } = params;
 
     let doc_id = doc.id;
@@ -158,6 +161,8 @@ pub(in crate::app) fn render_virtualized_editor(
     let mut input_outcome = EditorInputOutcome::default();
     let mut linked_edit_anchor: Option<(Rect, Rect)> = None;
     let mut assist_anchor: Option<(Rect, Rect)> = None;
+    let mut diag_hover_pos: Option<Pos2> = None;
+    let mut hovered_diagnostics: Vec<&crate::lsp::Diagnostic> = Vec::new();
 
     scroll_area.show_viewport(ui, |ui, viewport| {
         let (canvas_rect, _) =
@@ -279,6 +284,13 @@ pub(in crate::app) fn render_virtualized_editor(
         let has_focus = ui.memory(|mem| mem.has_focus(widget_id));
         let selection_fill = ui.style().visuals.selection.bg_fill;
         let mut cursor_screen_rect: Option<Rect> = None;
+        let visible_diagnostics =
+            VisibleDiagnostics::collect(diagnostics, first_visible..=last_visible, line_count);
+        if !visible_diagnostics.is_empty() && response.hovered() {
+            diag_hover_pos = ui
+                .input(|i| i.pointer.hover_pos())
+                .filter(|pos| code_viewport_rect.contains(*pos));
+        }
 
         for line_idx in first_visible..=last_visible {
             let y = canvas_rect.top() + TOP_PAD + line_idx as f32 * row_height;
@@ -336,6 +348,27 @@ pub(in crate::app) fn render_virtualized_editor(
             );
 
             code_painter.galley(Pos2::new(text_origin_x, y), Arc::clone(&galley), TEXT);
+
+            if !visible_diagnostics.is_empty() {
+                let line_index = engine.ensure_doc_index(doc);
+                paint_line_diagnostics(
+                    &code_painter,
+                    &visible_diagnostics,
+                    doc,
+                    line_index,
+                    line_idx,
+                    &galley,
+                    text_origin_x,
+                    y,
+                    row_height,
+                    mono_char_w,
+                    code_viewport_rect,
+                    cursor_lc.col,
+                    preedit_here,
+                    diag_hover_pos,
+                    &mut hovered_diagnostics,
+                );
+            }
 
             if has_focus && line_idx == cursor_lc.line {
                 cursor_screen_rect = Some(paint_active_cursor_and_preedit(
@@ -489,6 +522,23 @@ pub(in crate::app) fn render_virtualized_editor(
     ) {
         input_outcome.text_changed = true;
     }
+
+    let covered_by_popup = diag_hover_pos.is_some_and(|pos| {
+        code_assist.popup.as_ref().is_some_and(|p| {
+            p.view_key == view_key
+                && (p.popup_rect.is_some_and(|r| r.contains(pos))
+                    || p.docs_rect.is_some_and(|r| r.contains(pos)))
+        }) || widget_state
+            .linked_edit_popup_rect
+            .is_some_and(|r| r.contains(pos))
+    });
+    render_diagnostic_tooltip(
+        ui,
+        view_key,
+        diag_hover_pos,
+        &mut hovered_diagnostics,
+        covered_by_popup,
+    );
 
     ui.ctx()
         .data_mut(|d| d.insert_temp(widget_id, widget_state));

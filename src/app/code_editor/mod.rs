@@ -4,6 +4,7 @@
 
 pub(crate) mod buffer;
 pub(crate) mod cursor;
+pub(crate) mod diagnostics_ui;
 pub(crate) mod highlight;
 pub(crate) mod highlight_worker;
 pub(crate) mod history;

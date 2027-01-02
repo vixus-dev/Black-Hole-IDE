@@ -14,6 +14,9 @@ impl BlackHoleApp {
         precomputed_fingerprint: Option<TextFingerprint>,
     ) -> Option<TextFingerprint> {
         let result = {
+            let diagnostics = self
+                .diagnostics
+                .diagnostics_for_document(&self.editor.documents[index]);
             let editor = &mut self.editor;
             let doc = &mut editor.documents[index];
             render_virtualized_editor(
@@ -33,6 +36,7 @@ impl BlackHoleApp {
                     metrics_cache: &mut editor.metrics_cache,
                     code_assist: &mut self.code_assist,
                     lsp: &self.lsp,
+                    diagnostics,
                 },
             )
         };
