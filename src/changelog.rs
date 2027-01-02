@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.8.6",
+        date: "2027-01-02",
+        title: "Diagnósticos em Tempo Real (Editor e Aba Problemas) e Feedback de Ferramentas na HUD",
+        summary: "Integração de diagnósticos LSP ao editor virtualizado e à aba Problemas (6/7 do epico-004), com squiggles O(linhas visíveis), tooltip de erro/aviso, coexistência JDT LS + javac com salto para arquivo/linha/coluna e HUD não bloqueante para instalação/status do Eclipse JDT LS e JDK 21+.",
+        banner_teaser: "Diagnósticos em tempo real no editor e aba Problemas + HUD do Eclipse JDT LS (#52)",
+        sections: &[ChangelogSection {
+            title: "Diagnósticos, Aba Problemas e HUD (#52)",
+            items: &[
+                "Criado repositório reativo src/app/diagnostics.rs (DiagnosticsStore) com substituição atômica por URI, filtro de versões obsoletas e limpeza em restart/troca de workspace/encerramento.",
+                "Sublinhado ondulado (squiggles) virtualizado O(linhas visíveis) em src/app/code_editor/diagnostics_ui.rs com cores por severidade, mapeamento UTF-16 -> UTF-8 (incluindo preedit IME) e tooltip com metadados suprimido sob popups.",
+                "Aba Problemas (src/app/console/problems_ui.rs) unificando seções ao vivo [JDT LS] e [javac] F5 com contadores resumidos e navegação por clique para arquivo, linha e coluna.",
+                "HUD não bloqueante na barra de status (src/app/hud_tools_ui.rs e src/app/lsp_bridge.rs) exibindo progresso de download/extração do JDT LS (Cancelar/Tentar novamente), os 5 estados do servidor LSP com Reiniciar e badge de JDK 21+ ausente abrindo Configurações.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.8.5",
         date: "2027-01-02",
         title: "Code Assistant no Editor (Popup, Javadoc, Filtros, Auto-Import e Postfix)",
