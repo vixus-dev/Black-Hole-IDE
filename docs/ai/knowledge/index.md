@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Diagnósticos em Tempo Real e Feedback de Ferramentas na HUD (`issue-interface-017` / GitHub #52) — 2027-01-02
+
+- **Entrega na branch `feat/issue-52-diagnostics-hud` (`v0.8.6`, 6/7 do `epico-004`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-interface-017-01` e validada no gate único pré-MR (`APROVADO`).
+- **Decisões arquiteturais consolidadas:**
+  - Repositório de domínio `src/app/diagnostics.rs` (`DiagnosticsStore`, sem dependência de `egui`/`eframe`) indexado por URI/caminho normalizado com substituição atômica via `apply_published`, descarte de versões obsoletas e limpeza em restart/troca de workspace/encerramento.
+  - Submódulo virtualizado `src/app/code_editor/diagnostics_ui.rs` (`VisibleDiagnostics::collect`) desenhando squiggles $O(\text{linhas visíveis})$ em `render.rs` com cores por severidade (`ERROR`/`WARNING`/`ACCENT`/`SECONDARY`), conversão UTF-16 → UTF-8 (`utf16_col_to_utf8_char`), deslocamento para IME preedit, clamping em intervalo zero/EOF e tooltip suprimido quando há popup/dropdown ativo (`editor_hook.rs`).
+  - Aba Problemas (`src/app/console/problems_ui.rs`) exibindo seções coexistentes `[JDT LS]` e `[javac]` (F5), contadores resumidos e salto por clique `(file, line, col)` via `navigate_to_problem_location`.
+  - HUD não bloqueante (`src/app/hud_tools_ui.rs`, `src/app/lsp_bridge.rs`, `src/app/chrome_ui.rs`) para `ToolInstallFeedback` (`Cancelar`/`Tentar novamente`), todos os 5 estados de `LspServerStatus` com ação `Reiniciar` e badge `JDK 21+ ausente` abrindo Configurações ao clicar, mantendo edição, templates e execução F5 disponíveis.
+- **Validação (gate único pré-MR `APROVADO`):** `RUSTFLAGS="-D warnings" cargo check --all-targets --locked` (exit 0), `check-modularity.ps1` (`WorkingTree`: `Total=242, VIOLATION=0`; `Diff -BaseRef develop`: `Analisados=12, LEGACY_FROZEN=0, VIOLATION=0`), suítes direcionadas (`app::diagnostics` 4/4, `app::lsp_bridge` 5/5, `app::code_editor` 4/4, `app::hud_tools_ui` 4/4, `app::console::problems_ui` 3/3, `app::tests::diagnostics_hud` 5/5) e `cargo test --locked -- --test-threads=1` (`311 passed, 1 ignored` por symlink e `1 failed` pré-existente no sandbox por `mklink /J` em `reparse_point_junction_is_rejected_for_projects_and_libs`); `cargo fmt --check` e `cargo clippy` indisponíveis no toolchain local `stable-x86_64-pc-windows-gnu`.
+
 ## Code Assistant no Editor (Popup, Javadoc, Filtros, Auto-Import e Postfix) (`issue-interface-016` / GitHub #51) — 2027-01-02
 
 - **Entrega na branch `feat/issue-51-code-assistant` (`v0.8.5`, 5/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-016-01` e validada no gate único pré-MR (`APROVADO`).

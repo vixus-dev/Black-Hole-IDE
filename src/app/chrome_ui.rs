@@ -506,6 +506,7 @@ impl BlackHoleApp {
                     self.ui.problems_open = false;
                 }
             }
+            self.tools_hud_status_ui(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(12.);
                 let active_doc = self

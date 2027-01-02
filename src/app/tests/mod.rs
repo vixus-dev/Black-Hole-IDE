@@ -21,6 +21,7 @@ mod code_editor_engine;
 mod code_editor_highlight;
 mod code_editor_widget;
 mod console;
+mod diagnostics_hud;
 mod editor;
 mod explorer_layout;
 mod explorer_ops;

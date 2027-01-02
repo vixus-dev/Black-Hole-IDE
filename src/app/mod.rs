@@ -2,9 +2,11 @@ mod chrome_ui;
 mod code_assist;
 mod code_editor;
 mod console;
+mod diagnostics;
 mod editor;
 mod execution;
 mod explorer;
+mod hud_tools_ui;
 mod java_project_widgets;
 mod lsp_bridge;
 mod markdown;
@@ -45,6 +47,7 @@ pub struct BlackHoleApp {
     capture: CaptureState,
     lsp: lsp_bridge::LspBridge,
     code_assist: code_assist::CodeAssistState,
+    pub(super) diagnostics: diagnostics::DiagnosticsStore,
     notify: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -101,6 +104,7 @@ impl BlackHoleApp {
             capture: CaptureState::default(),
             lsp,
             code_assist: code_assist::CodeAssistState::default(),
+            diagnostics: diagnostics::DiagnosticsStore::new(),
             notify,
         };
         #[cfg(not(test))]
@@ -189,7 +193,7 @@ impl BlackHoleApp {
 
     pub(super) fn sync_lsp_and_code_assist(&mut self) {
         self.lsp.sync_open_documents(&self.editor.documents);
-        self.lsp.poll(&mut self.code_assist);
+        self.lsp.poll(&mut self.code_assist, &mut self.diagnostics);
         self.code_assist
             .sync_popup_after_lsp_events(&self.lsp, &self.ui.preferences);
     }
@@ -347,6 +351,7 @@ impl eframe::App for BlackHoleApp {
             } else {
                 self.persist_active_workspace_and_flush();
                 self.lsp.shutdown();
+                self.diagnostics.clear_all();
                 self.exec.runtime.shutdown_all();
             }
         }
@@ -451,6 +456,7 @@ impl eframe::App for BlackHoleApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist_active_workspace_and_flush();
         self.lsp.shutdown();
+        self.diagnostics.clear_all();
         self.exec.runtime.shutdown_all();
     }
 }
