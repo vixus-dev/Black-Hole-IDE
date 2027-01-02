@@ -1,12 +1,17 @@
+mod assistant;
 mod changelog;
 mod chrome;
 mod general_appearance;
 mod modal;
 mod shortcuts;
+mod templates;
 
 use super::BlackHoleApp;
 use super::palette::SearchScopeMode;
-use crate::{changelog::APP_VERSION, documents::ProjectTreeFilter, settings::IdePreferences};
+use crate::{
+    changelog::APP_VERSION, documents::ProjectTreeFilter, settings::IdePreferences,
+    templates::TemplateCatalog,
+};
 use eframe::egui;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -16,18 +21,28 @@ pub(in crate::app) enum SettingsTab {
     #[default]
     General,
     Editor,
+    Assistant,
+    Templates,
     Themes,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub(in crate::app) const ALL: [Self; 4] =
-        [Self::General, Self::Editor, Self::Themes, Self::Shortcuts];
+    pub(in crate::app) const ALL: [Self; 6] = [
+        Self::General,
+        Self::Editor,
+        Self::Assistant,
+        Self::Templates,
+        Self::Themes,
+        Self::Shortcuts,
+    ];
 
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
             Self::General => "Geral",
             Self::Editor => "Editor",
+            Self::Assistant => "Assistente",
+            Self::Templates => "Templates",
             Self::Themes => "Temas",
             Self::Shortcuts => "Atalhos",
         }
@@ -44,7 +59,11 @@ pub(in crate::app) struct SettingsDraft {
     pub(in crate::app) auto_save_run: bool,
     pub(in crate::app) jdk_path_input: String,
     pub(in crate::app) default_projects_dir_input: String,
+    pub(in crate::app) jdtls_manual_path_input: String,
+    pub(in crate::app) jdtls_server_jdk_input: String,
     pub(in crate::app) preferences: IdePreferences,
+    pub(in crate::app) template_catalog: TemplateCatalog,
+    pub(in crate::app) templates_editor: templates::TemplatesTabDraft,
 }
 
 /// Estado de gravação de atalho multi-tecla nas Configurações.
@@ -72,8 +91,38 @@ impl SettingsDraft {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
+            jdtls_manual_path_input: app
+                .ui
+                .preferences
+                .jdtls_manual_path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            jdtls_server_jdk_input: app
+                .ui
+                .preferences
+                .jdtls_server_jdk_home
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             preferences: app.ui.preferences.clone(),
+            template_catalog: app.editor.code_editor.template_catalog().clone(),
+            templates_editor: templates::TemplatesTabDraft::default(),
         }
+    }
+
+    pub(in crate::app) fn has_unsaved_changes(&self, live: &Self) -> bool {
+        self.font_size != live.font_size
+            || self.explorer_open != live.explorer_open
+            || self.console_open != live.console_open
+            || self.search_scope_mode != live.search_scope_mode
+            || self.auto_save_run != live.auto_save_run
+            || self.jdk_path_input != live.jdk_path_input
+            || self.default_projects_dir_input != live.default_projects_dir_input
+            || self.jdtls_manual_path_input != live.jdtls_manual_path_input
+            || self.jdtls_server_jdk_input != live.jdtls_server_jdk_input
+            || self.preferences != live.preferences
+            || self.template_catalog != live.template_catalog
     }
 }
 
@@ -102,6 +151,10 @@ impl BlackHoleApp {
         self.ui.shortcut_recorder = ShortcutRecorder::default();
         self.ui.settings_snap_top_preview = false;
         self.ui.settings_saved_feedback = None;
+        self.lsp.apply_tool_preferences(
+            self.ui.preferences.jdtls_manual_path.clone(),
+            self.ui.preferences.jdtls_server_jdk_home.clone(),
+        );
     }
 
     pub(super) fn has_unseen_changelog(&self) -> bool {
@@ -147,12 +200,43 @@ impl BlackHoleApp {
         self.ui.search_scope_mode = draft.search_scope_mode;
         self.ui.auto_save_run = draft.auto_save_run;
         let trimmed_projects_dir = draft.default_projects_dir_input.trim();
+        let trimmed_jdtls_path = draft.jdtls_manual_path_input.trim();
+        let next_jdtls_manual_path =
+            (!trimmed_jdtls_path.is_empty()).then(|| PathBuf::from(trimmed_jdtls_path));
+        let trimmed_jdtls_jdk = draft.jdtls_server_jdk_input.trim();
+        let next_jdtls_server_jdk =
+            (!trimmed_jdtls_jdk.is_empty()).then(|| PathBuf::from(trimmed_jdtls_jdk));
+        let lsp_tool_prefs_changed = self.ui.preferences.jdtls_manual_path
+            != next_jdtls_manual_path
+            || self.ui.preferences.jdtls_server_jdk_home != next_jdtls_server_jdk
+            || self.lsp.manual_jdtls_path() != next_jdtls_manual_path.as_deref()
+            || self.lsp.manual_jdk_home() != next_jdtls_server_jdk.as_deref();
+
         self.ui.preferences = draft.preferences;
         self.ui.preferences.default_projects_dir = if trimmed_projects_dir.is_empty() {
             None
         } else {
             Some(PathBuf::from(trimmed_projects_dir))
         };
+        self.ui.preferences.jdtls_manual_path = next_jdtls_manual_path.clone();
+        self.ui.preferences.jdtls_server_jdk_home = next_jdtls_server_jdk.clone();
+
+        if lsp_tool_prefs_changed {
+            self.lsp
+                .apply_tool_preferences(next_jdtls_manual_path, next_jdtls_server_jdk);
+        }
+
+        if draft.template_catalog != *self.editor.code_editor.template_catalog() {
+            if let Err(error) = self.template_store().save_catalog(&draft.template_catalog) {
+                self.ui.notification = Some((
+                    format!("Não foi possível salvar catálogo de templates: {error}"),
+                    true,
+                ));
+            }
+            self.editor
+                .code_editor
+                .set_template_catalog(draft.template_catalog);
+        }
 
         if tree_filter_changed {
             self.refresh_projects();
@@ -174,7 +258,9 @@ impl BlackHoleApp {
         if close_after {
             self.close_settings();
         } else {
-            self.ui.settings_draft = Some(SettingsDraft::from_app(self));
+            let mut refreshed = SettingsDraft::from_app(self);
+            refreshed.templates_editor = draft.templates_editor;
+            self.ui.settings_draft = Some(refreshed);
             self.ui.settings_saved_feedback = Some(Instant::now());
         }
     }

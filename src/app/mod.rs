@@ -107,17 +107,24 @@ impl BlackHoleApp {
             diagnostics: diagnostics::DiagnosticsStore::new(),
             notify,
         };
-        #[cfg(not(test))]
-        let catalog = crate::templates::TemplateStore::default_global()
-            .load_catalog()
-            .unwrap_or_else(|_| crate::templates::TemplateCatalog::from_defaults());
-        #[cfg(test)]
-        let catalog = crate::templates::TemplateStore::new(app.workspace.store.root())
+        let catalog = app
+            .template_store()
             .load_catalog()
             .unwrap_or_else(|_| crate::templates::TemplateCatalog::from_defaults());
         app.editor.code_editor.set_template_catalog(catalog);
         app.restore_last_workspace_on_startup();
         app
+    }
+
+    pub(super) fn template_store(&self) -> crate::templates::TemplateStore {
+        #[cfg(not(test))]
+        {
+            crate::templates::TemplateStore::default_global()
+        }
+        #[cfg(test)]
+        {
+            crate::templates::TemplateStore::new(self.workspace.store.root())
+        }
     }
 
     #[cfg(test)]

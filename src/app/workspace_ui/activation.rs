@@ -196,7 +196,7 @@ impl BlackHoleApp {
                 && show_sample_demo
                 && manifest.settings.open_files.is_empty()
             {
-                self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+                self.reset_editor_with_samples();
                 self.code_assist.clear();
                 self.editor.layout.ensure_console(self.ui.console_open);
             } else {
@@ -223,7 +223,7 @@ impl BlackHoleApp {
                 .or_else(|| tabs.first().copied())
                 .unwrap_or(0);
             if tabs.is_empty() && show_sample_demo {
-                self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+                self.reset_editor_with_samples();
                 self.code_assist.clear();
                 self.editor.layout.ensure_console(self.ui.console_open);
             } else {
@@ -287,7 +287,7 @@ impl BlackHoleApp {
         self.explorer.selected = None;
         self.explorer.context_menu = None;
         self.explorer.pending_delete = None;
-        self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+        self.reset_editor_with_samples();
         self.code_assist.clear();
         self.exec.diagnostics.clear();
         self.exec.pre_run_modal = None;
@@ -295,6 +295,12 @@ impl BlackHoleApp {
         self.sync_workspace_libs();
         self.refresh_workspace_summaries();
         self.prewarm_active_project_snapshot();
+    }
+
+    fn reset_editor_with_samples(&mut self) {
+        let catalog = self.editor.code_editor.template_catalog().clone();
+        self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+        self.editor.code_editor.set_template_catalog(catalog);
     }
 
     #[cfg_attr(not(test), allow(dead_code))]

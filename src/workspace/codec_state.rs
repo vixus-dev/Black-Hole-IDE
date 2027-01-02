@@ -185,6 +185,18 @@ pub(super) fn serialize_preferences(prefs: &IdePreferences) -> String {
     {
         out.push_str(&format!("default_projects_dir={}\n", escape_value(utf8)));
     }
+    if let Some(jdtls_path) = prefs.jdtls_manual_path.as_deref()
+        && let Ok(utf8) = path_to_utf8(jdtls_path)
+        && !utf8.trim().is_empty()
+    {
+        out.push_str(&format!("jdtls_manual_path={}\n", escape_value(utf8)));
+    }
+    if let Some(jdk_home) = prefs.jdtls_server_jdk_home.as_deref()
+        && let Ok(utf8) = path_to_utf8(jdk_home)
+        && !utf8.trim().is_empty()
+    {
+        out.push_str(&format!("jdtls_server_jdk_home={}\n", escape_value(utf8)));
+    }
     out.push_str(&format!(
         "restore_last_workspace={}\n",
         prefs.restore_last_workspace
@@ -336,6 +348,18 @@ pub(super) fn deserialize_preferences(input: &str) -> Result<IdePreferences, Str
                 let decoded = decode_path_value(value, key)?;
                 if !decoded.to_string_lossy().trim().is_empty() {
                     prefs.default_projects_dir = Some(decoded);
+                }
+            }
+            "jdtls_manual_path" => {
+                let decoded = decode_path_value(value, key)?;
+                if !decoded.to_string_lossy().trim().is_empty() {
+                    prefs.jdtls_manual_path = Some(decoded);
+                }
+            }
+            "jdtls_server_jdk_home" => {
+                let decoded = decode_path_value(value, key)?;
+                if !decoded.to_string_lossy().trim().is_empty() {
+                    prefs.jdtls_server_jdk_home = Some(decoded);
                 }
             }
             "restore_last_workspace" => {

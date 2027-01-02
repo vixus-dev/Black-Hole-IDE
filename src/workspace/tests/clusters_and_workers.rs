@@ -334,6 +334,8 @@ fn preferences_roundtrip_and_missing_file_fallback() {
     let mut prefs = IdePreferences {
         last_seen_changelog_version: Some("0.6.9".to_owned()),
         default_projects_dir: Some(PathBuf::from(r"C:\Projetos\Órbita Java")),
+        jdtls_manual_path: Some(PathBuf::from(r"C:\Ferramentas\Eclipse JDT LS")),
+        jdtls_server_jdk_home: Some(PathBuf::from(r"C:\Java\jdk-21.0.4")),
         tab_size: 2,
         word_wrap: true,
         ui_density: UiDensity::Compact,
@@ -350,6 +352,14 @@ fn preferences_roundtrip_and_missing_file_fallback() {
     assert_eq!(
         reloaded.default_projects_dir.as_deref(),
         Some(std::path::Path::new(r"C:\Projetos\Órbita Java"))
+    );
+    assert_eq!(
+        reloaded.jdtls_manual_path.as_deref(),
+        Some(std::path::Path::new(r"C:\Ferramentas\Eclipse JDT LS"))
+    );
+    assert_eq!(
+        reloaded.jdtls_server_jdk_home.as_deref(),
+        Some(std::path::Path::new(r"C:\Java\jdk-21.0.4"))
     );
 }
 
