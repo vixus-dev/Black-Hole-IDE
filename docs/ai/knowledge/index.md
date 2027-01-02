@@ -1,5 +1,17 @@
 # Conhecimento do projeto
 
+## Abas Assistente e Templates nas Configurações (Ctrl+,) e consolidação v0.8.7 (`issue-interface-018` / GitHub #53) — 2027-01-02
+
+- **Entrega na branch `feat/issue-53-settings-assistant-templates` (`v0.8.7`, 7/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-018-01` e validada no gate único pré-MR Jacquin (`APROVADO`, commit `6878b20`).
+- **Decisões arquiteturais consolidadas:**
+  - Persistência das preferências `jdtls_manual_path` e `jdtls_server_jdk_home` em `src/settings.rs` e `src/workspace/codec_state.rs` (com cobertura em `src/workspace/tests/clusters_and_workers.rs`), propagada para o bootstrap/ativação de workspace (`src/app/workspace_ui/{activation,lifecycle}.rs`).
+  - Fatiamento modular de `src/app/lsp_bridge/` (`mod.rs`, `tooling.rs`, `tests.rs`) expondo `apply_tool_preferences` e `install_or_verify_jdtls` para normalização, validação e reprobing não bloqueante de JDT LS e JDK 21+.
+  - Adição das abas `SettingsTab::Assistant` e `SettingsTab::Templates` em `src/app/settings_ui/` (`assistant.rs`, `templates.rs`, `templates_preview.rs`, `mod.rs`, `chrome.rs`, `modal.rs`) com suítes dedicadas (`src/app/tests/settings_assistant.rs`, `src/app/tests/settings_templates.rs`), mantendo `src/app/state.rs` congelado em `976` linhas e sem I/O ou `Command::new` direto na UI.
+  - Aplicação imediata sem reiniciar a IDE via `apply_settings_draft` + `TemplateStore` (`save_catalog` + `set_template_catalog`), persistindo alterações de preferências/caminhos e catálogo de templates diretamente no estado ativo do editor.
+  - Correção de `rustfmt` e `clippy` herdada da `#52` (`src/app/code_editor/diagnostics_ui.rs`, `src/app/diagnostics.rs`, `src/app/hud_tools_ui.rs`, `src/app/tests/diagnostics_hud.rs`).
+  - Atualização do `README.md` (`89d19b9`) e consolidação de release para `v0.8.7` (junto ao bump de `Cargo.toml`, `Cargo.lock` e `src/changelog.rs`).
+- **Validação real registrada pelo Jacquin (gate único pré-MR `APROVADO`):** `cargo-local.ps1 fmt --check` (exit 0), `cargo-local.ps1 clippy --locked --all-targets '--' -D warnings` (exit 0), `cargo-local.ps1 test --locked '--' --test-threads=1` (`321 passed; 1 failed; 1 ignored` no sandbox por `mklink /J` + `reparse_point_junction_is_rejected_for_projects_and_libs` `1 passed; 0 failed` fora da sandbox -> `322 passed; 0 failed; 1 ignored`), `check-modularity.ps1` (`Diff -BaseRef develop`: `Analisados=22`, `VIOLATION=0`; `WorkingTree`: `Total=249`, `VIOLATION=0`).
+
 ## Diagnósticos em Tempo Real e Feedback de Ferramentas na HUD (`issue-interface-017` / GitHub #52) — 2027-01-02
 
 - **Entrega na branch `feat/issue-52-diagnostics-hud` (`v0.8.6`, 6/7 do `epico-004`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-interface-017-01` e validada no gate único pré-MR (`APROVADO`).
