@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Edição Vinculada (Linked Edit / Tabstops) e expansão Prefix no Editor (`issue-interface-015` / GitHub #50) — 2027-01-02
+
+- **Entrega na branch `feat/issue-50-linked-edit-templates` (`v0.8.4`, 4/7 do `epico-004`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-interface-015-01` via `solaris-worker` e validada no gate único pré-MR por `jacquin-worker` (`APROVADO`).
+- **Decisões arquiteturais consolidadas:**
+  - Submódulos dedicados em `src/app/code_editor/` (`linked_edit_session.rs`, `linked_edit.rs`, `linked_edit_ui.rs`) e suíte isolada `src/app/tests/linked_edit.rs` sem crescer arquivos congelados (`src/app/editor.rs` reduzido de `1327` para `1322` linhas e `scripts/modularity-baseline.json` atualizado).
+  - `LinkedEditSession` com grupos de tabstops ordenados, espelhamento em ordem reversa seguro para fronteiras UTF-8 (PT-BR e emojis 4-bytes), proteção de limites `[occ.start..occ.end]` em `Backspace`/`Delete`, navegação `Tab`/`Shift+Tab`/`Enter`/`Esc` até `${cursor}` (incluindo guarda em `BlackHoleApp::shortcuts` e `editor_event_filter` para não engolir `Esc`) e histórico `Undo`/`Redo` composto (`DocumentHistory` multi-delta em `history.rs`).
+  - Renderização virtualizada com caixas sutis nos placeholders inativos, destaque no campo ativo/pares, marcador discreto em `${cursor}` e dropdown glassmorphism (`egui::Area` `Order::Foreground`) exibindo variáveis compatíveis ordenadas por recência com seleção por mouse ou teclado e filtro por digitação.
+  - Expansão direta de templates Prefix via `Tab` (quando habilitado pela preferência `expand_prefix_with_tab` em `src/settings.rs` / `src/workspace/codec_state.rs`, carregando `TemplateCatalog` em `CodeEditorEngine`).
+- **Validação (gate único pré-MR `APROVADO`):** `cargo-local.ps1 fmt --check`, `cargo-local.ps1 clippy --locked --all-targets '--' -D warnings`, `cargo-local.ps1 test --locked app::tests::linked_edit` (`6 passed, 0 failed`), `cargo-local.ps1 test --locked '--' --test-threads=1` (`276 passed, 1 ignored` por privilégio de symlink e `1 failed` exclusivamente por `mklink /J` bloqueado no sandbox em `reparse_point_junction_is_rejected_for_projects_and_libs`) e `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações).
+
 ## Motor de Templates de Código Prefix/Postfix e persistência global (`issue-core-015` / GitHub #49) — 2027-01-02
 
 - **Entrega na branch `feat/issue-49-templates-engine` (`v0.8.3`, 3/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-core-015-01`.

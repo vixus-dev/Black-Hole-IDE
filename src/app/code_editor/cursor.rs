@@ -468,3 +468,66 @@ pub(super) fn adjust_block_selection(
     };
     CursorSelection::new(shift(before.anchor), shift(before.head))
 }
+
+pub(super) fn build_indent_replacement(
+    original_block: &str,
+    indent_width: usize,
+    line_count: usize,
+    block_start: usize,
+    cursor_before: CursorSelection,
+) -> (String, CursorSelection) {
+    let indent_str = " ".repeat(indent_width);
+    let mut replacement = String::with_capacity(original_block.len() + line_count * indent_width);
+    let mut first_line_added = 0usize;
+    let mut total_added = 0usize;
+    for (idx, segment) in original_block.split('\n').enumerate() {
+        if idx > 0 {
+            replacement.push('\n');
+        }
+        replacement.push_str(&indent_str);
+        replacement.push_str(segment);
+        if idx == 0 {
+            first_line_added = indent_width;
+        }
+        total_added += indent_width;
+    }
+    let cursor_after = adjust_block_selection(
+        cursor_before,
+        block_start,
+        first_line_added as isize,
+        total_added as isize,
+    );
+    (replacement, cursor_after)
+}
+
+pub(super) fn build_unindent_replacement(
+    original_block: &str,
+    indent_width: usize,
+    block_start: usize,
+    cursor_before: CursorSelection,
+) -> Option<(String, CursorSelection)> {
+    let mut replacement = String::with_capacity(original_block.len());
+    let mut first_removed = 0usize;
+    let mut total_removed = 0usize;
+    for (idx, segment) in original_block.split('\n').enumerate() {
+        if idx > 0 {
+            replacement.push('\n');
+        }
+        let removed = leading_indent_bytes(segment, indent_width);
+        if idx == 0 {
+            first_removed = removed;
+        }
+        total_removed += removed;
+        replacement.push_str(&segment[removed..]);
+    }
+    if total_removed == 0 {
+        return None;
+    }
+    let cursor_after = adjust_block_selection(
+        cursor_before,
+        block_start,
+        -(first_removed as isize),
+        -(total_removed as isize),
+    );
+    Some((replacement, cursor_after))
+}

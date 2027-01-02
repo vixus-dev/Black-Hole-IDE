@@ -6,7 +6,7 @@
   "frozen_at_version": "0.6.17",
   "legacy_frozen": {
     "src/runtime/snapshot_cache.rs": 1713,
-    "src/app/editor.rs": 1327,
+    "src/app/editor.rs": 1322,
     "src/documents.rs": 1550,
     "src/runtime/coordinator.rs": 887,
     "src/app/split.rs": 1455,

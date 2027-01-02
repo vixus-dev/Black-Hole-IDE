@@ -10,6 +10,10 @@ use super::{
         CodeEditorWidgetState, EditorInputOutcome, ImePreeditState, PointerHitGeometry,
         handle_keyboard_and_ime, handle_pointer,
     },
+    linked_edit_ui::{
+        compute_dropdown_anchor_if_active, paint_line_linked_edit_if_active,
+        render_linked_edit_dropdown,
+    },
     metrics::{EditorMetricsCache, TextFingerprint},
 };
 use crate::{
@@ -29,6 +33,7 @@ pub(in crate::app) struct VirtualEditorRenderParams<'a> {
     pub(in crate::app) pane_id: u64,
     pub(in crate::app) pane_rect: Rect,
     pub(in crate::app) font_size: f32,
+    pub(in crate::app) expand_prefix_with_tab: bool,
     pub(in crate::app) precomputed_fingerprint: Option<TextFingerprint>,
     pub(in crate::app) pending_jump: &'a mut Option<(u64, usize, usize)>,
     pub(in crate::app) pending_jump_pane: &'a mut Option<u64>,
@@ -53,6 +58,7 @@ pub(in crate::app) fn render_virtualized_editor(
         pane_id,
         pane_rect,
         font_size,
+        expand_prefix_with_tab,
         precomputed_fingerprint,
         pending_jump,
         pending_jump_pane,
@@ -141,6 +147,7 @@ pub(in crate::app) fn render_virtualized_editor(
 
     let mut painted_rows = 0usize;
     let mut input_outcome = EditorInputOutcome::default();
+    let mut linked_edit_anchor: Option<(Rect, Rect)> = None;
 
     scroll_area.show_viewport(ui, |ui, viewport| {
         let (canvas_rect, _) =
@@ -201,7 +208,16 @@ pub(in crate::app) fn render_virtualized_editor(
             &mut widget_state,
             font_size,
             viewport_lines,
+            expand_prefix_with_tab,
         );
+        if jump_target.is_some() || pointer_out.interacted {
+            ui.memory_mut(|mem| {
+                mem.set_focus_lock_filter(
+                    widget_id,
+                    super::input::editor_event_filter(engine.has_linked_edit(view_key)),
+                );
+            });
+        }
 
         input_outcome = EditorInputOutcome {
             text_changed: pointer_out.text_changed || key_out.text_changed,
@@ -274,6 +290,18 @@ pub(in crate::app) fn render_virtualized_editor(
                     selection_fill,
                 );
             }
+
+            paint_line_linked_edit_if_active(
+                &code_painter,
+                view_key,
+                doc,
+                engine,
+                line_idx,
+                &galley,
+                text_origin_x,
+                y,
+                row_height,
+            );
 
             code_painter.galley(Pos2::new(text_origin_x, y), Arc::clone(&galley), TEXT);
 
@@ -359,6 +387,22 @@ pub(in crate::app) fn render_virtualized_editor(
             ui.scroll_to_rect(cur_rect.expand2(Vec2::new(16.0, 4.0)), None);
         }
 
+        linked_edit_anchor = compute_dropdown_anchor_if_active(
+            ui,
+            has_focus,
+            widget_state.linked_edit_popup_rect,
+            view_key,
+            doc,
+            engine,
+            highlight_cache,
+            font_size,
+            canvas_rect.top(),
+            TOP_PAD,
+            row_height,
+            text_origin_x,
+            code_viewport_rect,
+        );
+
         engine.set_scroll(
             view_key,
             doc,
@@ -369,6 +413,18 @@ pub(in crate::app) fn render_virtualized_editor(
             },
         );
     });
+
+    render_linked_edit_dropdown(
+        ui,
+        widget_id,
+        view_key,
+        doc,
+        engine,
+        highlight_cache,
+        &mut widget_state,
+        font_size,
+        linked_edit_anchor,
+    );
 
     ui.ctx()
         .data_mut(|d| d.insert_temp(widget_id, widget_state));

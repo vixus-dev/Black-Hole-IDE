@@ -224,6 +224,10 @@ pub(super) fn serialize_preferences(prefs: &IdePreferences) -> String {
         prefs.auto_close_brackets
     ));
     out.push_str(&format!(
+        "expand_prefix_with_tab={}\n",
+        prefs.expand_prefix_with_tab
+    ));
+    out.push_str(&format!(
         "trim_trailing_whitespace={}\n",
         prefs.trim_trailing_whitespace
     ));
@@ -324,6 +328,9 @@ pub(super) fn deserialize_preferences(input: &str) -> Result<IdePreferences, Str
             }
             "auto_close_brackets" => {
                 prefs.auto_close_brackets = parse_bool(value, key)?;
+            }
+            "expand_prefix_with_tab" => {
+                prefs.expand_prefix_with_tab = parse_bool(value, key)?;
             }
             "trim_trailing_whitespace" => {
                 prefs.trim_trailing_whitespace = parse_bool(value, key)?;
