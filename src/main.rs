@@ -9,6 +9,7 @@ mod lsp;
 mod projects;
 mod runtime;
 mod settings;
+mod templates;
 mod theme;
 mod tools;
 mod workspace;

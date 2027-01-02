@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Motor de Templates de Código Prefix/Postfix e persistência global (`issue-core-015` / GitHub #49) — 2027-01-02
+
+- **Entrega na branch `feat/issue-49-templates-engine` (`v0.8.3`, 3/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-core-015-01`.
+- **Decisões arquiteturais consolidadas:**
+  - Módulo puro `src/templates/` (`mod, model, parser, scope, scope_lexer, scope_java, scope_types, builtins, store, fs_io` + `tests/{mod, builtins_and_store, parser_expansion, scope_and_postfix}.rs`) sem dependências de `eframe`/`egui` ou `crate::app`.
+  - Expansor estilo Eclipse (`parser.rs`) com `${cursor}`, `${expr}`, campos espelhados `${<nome>}`, `${<nome>:localVar}`, `${<nome>:var(Tipo)}`, `${element_type}`, `${iterable_element}`, `$$` literal e preservação de indentação base e line endings (`\n`/`\r\n`), gerando `TemplateExpansion` (`text`, `cursor_offset`, `tabstops: Vec<TabstopGroup>`) para consumo direto do Linked Edit (`#50`).
+  - Analisador de escopo Java (`scope.rs`, `scope_lexer.rs`, `scope_java.rs`, `scope_types.rs`) rastreando declarações, citações (`last_seen_offset`) e fechamento de blocos para priorizar a última variável compatível citada/declarada e extrair gatilhos Postfix (`<expr>.<prefix>`) respeitando chamadas encadeadas, genéricos, strings, colchetes, parênteses e `new ...`, ignorando comentários e strings.
+  - Catálogo curado embutido (`builtins.rs`: 21 Prefix e 13 Postfix) e persistência global atômica em `<default_workspace_root()>/templates/catalog.json` (`store.rs`, `fs_io.rs`) com `schema_version = 1`, `builtin_overrides`, `custom_templates`, rejeição de symlinks/reparse points, restauração individual e total sem tocar pastas de projetos.
+- **Validação (gate único pré-MR `APROVADO`):** `cargo-local.ps1 fmt --check`, `cargo-local.ps1 clippy --locked --all-targets '--' -D warnings`, `cargo-local.ps1 test --locked templates::` (`10 passed, 0 failed`), `check-modularity.ps1` (`Diff` 15/15 `OK`, `WARN=0`, `VIOLATION=0`; `WorkingTree` `Total=218`, `VIOLATION=0`).
+
 ## Auditoria `v0.8.2` e rodada de estabilização/endurecimento pré-`#49`–`#53` — 2027-01-01
 
 - **Contexto:** após a validação de `#47` (`src/tools/`, integrada na `develop` via PR `#54`) e `#48` (`src/lsp/`, `v0.8.2`, branch `feat/issue-48-lsp-jdtls-client`), foi conduzida uma auditoria integral pré-`#49`–`#53` para eliminar regressões acumuladas de build e endurecer segurança, concorrência e protocolo antes da integração com a UI.
