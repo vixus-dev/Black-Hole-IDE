@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 mod clusters;
+mod code_assist;
+mod code_assist_lsp;
 mod code_editor_engine;
 mod code_editor_highlight;
 mod code_editor_widget;

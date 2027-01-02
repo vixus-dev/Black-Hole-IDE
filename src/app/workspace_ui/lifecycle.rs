@@ -146,7 +146,7 @@ impl BlackHoleApp {
         self.sync_project_jdk_homes();
     }
 
-    pub(in crate::app) fn sync_project_jdk_homes(&self) {
+    pub(in crate::app) fn sync_project_jdk_homes(&mut self) {
         let entries = self
             .workspace
             .active
@@ -160,6 +160,21 @@ impl BlackHoleApp {
             })
             .unwrap_or_default();
         self.exec.runtime.set_project_jdk_homes(entries);
+        self.sync_lsp_workspace();
+    }
+
+    pub(in crate::app) fn sync_lsp_workspace(&mut self) {
+        if let Some(manifest) = self.workspace.active.as_ref() {
+            self.lsp.configure_workspace(
+                manifest.id.clone(),
+                &manifest.projects,
+                manifest.settings.jdk_home.clone(),
+                self.workspace.libs.clone(),
+            );
+        } else {
+            self.lsp
+                .configure_workspace("temp".to_owned(), &[], None, Vec::new());
+        }
     }
 
     pub(in crate::app) fn persist_preferences(&mut self) {

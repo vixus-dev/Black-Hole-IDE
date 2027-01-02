@@ -17,7 +17,12 @@ use super::{
     metrics::{EditorMetricsCache, TextFingerprint},
 };
 use crate::{
+    app::{
+        code_assist::{CodeAssistState, compute_assist_anchor, render_code_assist_popup},
+        lsp_bridge::LspBridge,
+    },
     documents::Document,
+    settings::IdePreferences,
     theme::{ACCENT, BORDER, EDITOR, MUTED, RAISED, TEXT},
 };
 use eframe::egui::{
@@ -33,7 +38,7 @@ pub(in crate::app) struct VirtualEditorRenderParams<'a> {
     pub(in crate::app) pane_id: u64,
     pub(in crate::app) pane_rect: Rect,
     pub(in crate::app) font_size: f32,
-    pub(in crate::app) expand_prefix_with_tab: bool,
+    pub(in crate::app) preferences: &'a IdePreferences,
     pub(in crate::app) precomputed_fingerprint: Option<TextFingerprint>,
     pub(in crate::app) pending_jump: &'a mut Option<(u64, usize, usize)>,
     pub(in crate::app) pending_jump_pane: &'a mut Option<u64>,
@@ -42,6 +47,8 @@ pub(in crate::app) struct VirtualEditorRenderParams<'a> {
     pub(in crate::app) engine: &'a mut CodeEditorEngine,
     pub(in crate::app) highlight_cache: &'a mut CodeEditorHighlightCache,
     pub(in crate::app) metrics_cache: &'a mut EditorMetricsCache,
+    pub(in crate::app) code_assist: &'a mut CodeAssistState,
+    pub(in crate::app) lsp: &'a LspBridge,
 }
 
 pub(in crate::app) struct VirtualEditorRenderResult {
@@ -58,7 +65,7 @@ pub(in crate::app) fn render_virtualized_editor(
         pane_id,
         pane_rect,
         font_size,
-        expand_prefix_with_tab,
+        preferences,
         precomputed_fingerprint,
         pending_jump,
         pending_jump_pane,
@@ -67,6 +74,8 @@ pub(in crate::app) fn render_virtualized_editor(
         engine,
         highlight_cache,
         metrics_cache,
+        code_assist,
+        lsp,
     } = params;
 
     let doc_id = doc.id;
@@ -148,6 +157,7 @@ pub(in crate::app) fn render_virtualized_editor(
     let mut painted_rows = 0usize;
     let mut input_outcome = EditorInputOutcome::default();
     let mut linked_edit_anchor: Option<(Rect, Rect)> = None;
+    let mut assist_anchor: Option<(Rect, Rect)> = None;
 
     scroll_area.show_viewport(ui, |ui, viewport| {
         let (canvas_rect, _) =
@@ -188,6 +198,8 @@ pub(in crate::app) fn render_virtualized_editor(
             engine,
             highlight_cache,
             &mut widget_state,
+            code_assist,
+            lsp,
             font_size,
             PointerHitGeometry {
                 canvas_top: canvas_rect.top(),
@@ -206,15 +218,35 @@ pub(in crate::app) fn render_virtualized_editor(
             engine,
             highlight_cache,
             &mut widget_state,
+            code_assist,
+            lsp,
+            preferences,
             font_size,
             viewport_lines,
-            expand_prefix_with_tab,
         );
-        if jump_target.is_some() || pointer_out.interacted {
+        if let Some(wait) = code_assist.poll_pending_trigger(
+            view_key,
+            doc,
+            engine,
+            lsp,
+            preferences,
+            ui.input(|i| i.time),
+        ) {
+            ui.ctx().request_repaint_after(wait);
+        }
+        if jump_target.is_some()
+            || pointer_out.interacted
+            || code_assist
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.view_key == view_key && p.just_opened)
+        {
             ui.memory_mut(|mem| {
                 mem.set_focus_lock_filter(
                     widget_id,
-                    super::input::editor_event_filter(engine.has_linked_edit(view_key)),
+                    super::input::editor_event_filter(
+                        engine.has_linked_edit(view_key) || code_assist.has_open_popup(view_key),
+                    ),
                 );
             });
         }
@@ -403,6 +435,22 @@ pub(in crate::app) fn render_virtualized_editor(
             code_viewport_rect,
         );
 
+        assist_anchor = compute_assist_anchor(
+            ui,
+            has_focus,
+            code_assist,
+            view_key,
+            doc,
+            engine,
+            highlight_cache,
+            font_size,
+            canvas_rect.top(),
+            TOP_PAD,
+            row_height,
+            text_origin_x,
+            code_viewport_rect,
+        );
+
         engine.set_scroll(
             view_key,
             doc,
@@ -425,6 +473,22 @@ pub(in crate::app) fn render_virtualized_editor(
         font_size,
         linked_edit_anchor,
     );
+
+    if render_code_assist_popup(
+        ui,
+        widget_id,
+        view_key,
+        doc,
+        engine,
+        highlight_cache,
+        code_assist,
+        lsp,
+        preferences,
+        font_size,
+        assist_anchor,
+    ) {
+        input_outcome.text_changed = true;
+    }
 
     ui.ctx()
         .data_mut(|d| d.insert_temp(widget_id, widget_state));

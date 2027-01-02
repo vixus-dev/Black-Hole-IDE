@@ -99,6 +99,7 @@ pub enum ShortcutAction {
     SaveAs,
     OpenFile,
     OpenPalette,
+    CodeAssist,
     ToggleExplorer,
     ToggleConsole,
     SplitHorizontal,
@@ -108,12 +109,13 @@ pub enum ShortcutAction {
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Run,
         Self::Save,
         Self::SaveAs,
         Self::OpenFile,
         Self::OpenPalette,
+        Self::CodeAssist,
         Self::ToggleExplorer,
         Self::ToggleConsole,
         Self::SplitHorizontal,
@@ -129,6 +131,7 @@ impl ShortcutAction {
             Self::SaveAs => "save_as",
             Self::OpenFile => "open_file",
             Self::OpenPalette => "open_palette",
+            Self::CodeAssist => "code_assist",
             Self::ToggleExplorer => "toggle_explorer",
             Self::ToggleConsole => "toggle_console",
             Self::SplitHorizontal => "split_horizontal",
@@ -149,6 +152,7 @@ impl ShortcutAction {
             Self::SaveAs => "Salvar como",
             Self::OpenFile => "Abrir arquivo",
             Self::OpenPalette => "Busca rápida (Paleta)",
+            Self::CodeAssist => "Code Assistant",
             Self::ToggleExplorer => "Alternar Explorador",
             Self::ToggleConsole => "Alternar Console",
             Self::SplitHorizontal => "Dividir editor horizontalmente",
@@ -165,6 +169,7 @@ impl ShortcutAction {
             Self::SaveAs => "Salva o documento atual escolhendo um novo destino",
             Self::OpenFile => "Abre o seletor de arquivos do sistema",
             Self::OpenPalette => "Abre a busca rápida de arquivos, classes e símbolos",
+            Self::CodeAssist => "Abre o popup de sugestões, Javadoc e templates no cursor",
             Self::ToggleExplorer => "Mostra ou recolhe o painel lateral do Explorador",
             Self::ToggleConsole => "Mostra ou recolhe o painel inferior de Terminal e Problemas",
             Self::SplitHorizontal => "Divide o painel focado lado a lado",
@@ -181,6 +186,7 @@ impl ShortcutAction {
             Self::SaveAs => ShortcutBinding::new(true, true, false, Key::S),
             Self::OpenFile => ShortcutBinding::new(true, false, false, Key::O),
             Self::OpenPalette => ShortcutBinding::new(true, false, false, Key::P),
+            Self::CodeAssist => ShortcutBinding::new(true, false, false, Key::Space),
             Self::ToggleExplorer => ShortcutBinding::new(true, false, false, Key::B),
             Self::ToggleConsole => ShortcutBinding::new(true, false, false, Key::J),
             Self::SplitHorizontal => ShortcutBinding::new(true, false, false, Key::Backslash),
@@ -407,6 +413,120 @@ impl ShortcutMap {
     }
 }
 
+/// Tecla aceita para confirmar uma proposta no popup do Code Assistant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AssistConfirmKey {
+    Tab,
+    Enter,
+    #[default]
+    TabOrEnter,
+}
+
+impl AssistConfirmKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Enter => "enter",
+            Self::TabOrEnter => "tab_or_enter",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim() {
+            "tab" => Self::Tab,
+            "enter" => Self::Enter,
+            _ => Self::TabOrEnter,
+        }
+    }
+
+    pub fn accepts_tab(self) -> bool {
+        matches!(self, Self::Tab | Self::TabOrEnter)
+    }
+
+    pub fn accepts_enter(self) -> bool {
+        matches!(self, Self::Enter | Self::TabOrEnter)
+    }
+}
+
+/// Modo de inserção padrão ao confirmar proposta no Code Assistant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AssistInsertMode {
+    #[default]
+    Insert,
+    Overwrite,
+}
+
+impl AssistInsertMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Insert => "insert",
+            Self::Overwrite => "overwrite",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim() {
+            "overwrite" => Self::Overwrite,
+            _ => Self::Insert,
+        }
+    }
+
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::Insert => Self::Overwrite,
+            Self::Overwrite => Self::Insert,
+        }
+    }
+}
+
+/// Estratégia de preenchimento automático dos argumentos de método ao confirmar proposta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AssistMethodArgMode {
+    #[default]
+    ParameterNames,
+    BestGuess,
+}
+
+impl AssistMethodArgMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ParameterNames => "parameter_names",
+            Self::BestGuess => "best_guess",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim() {
+            "best_guess" => Self::BestGuess,
+            _ => Self::ParameterNames,
+        }
+    }
+}
+
+/// Critério de ordenação das propostas no popup do Code Assistant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AssistSortOrder {
+    #[default]
+    Relevance,
+    Alphabetical,
+}
+
+impl AssistSortOrder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Alphabetical => "alphabetical",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim() {
+            "alphabetical" => Self::Alphabetical,
+            _ => Self::Relevance,
+        }
+    }
+}
+
 /// Preferências globais da IDE persistidas entre sessões e workspaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdePreferences {
@@ -437,6 +557,20 @@ pub struct IdePreferences {
     pub glass_popups: bool,
     pub accent_glow: bool,
     pub ui_density: UiDensity,
+    // Configurações do Code Assistant
+    pub assist_auto_activate: bool,
+    pub assist_auto_activate_delay_ms: u32,
+    pub assist_trigger_chars: String,
+    pub assist_confirm_key: AssistConfirmKey,
+    pub assist_insert_mode: AssistInsertMode,
+    pub assist_auto_import: bool,
+    pub assist_fill_method_args: bool,
+    pub assist_method_arg_mode: AssistMethodArgMode,
+    pub assist_sort_order: AssistSortOrder,
+    pub assist_match_camel_case: bool,
+    pub assist_match_subword: bool,
+    pub assist_hide_deprecated: bool,
+    pub assist_hide_not_visible: bool,
 }
 
 impl Default for IdePreferences {
@@ -466,6 +600,19 @@ impl Default for IdePreferences {
             glass_popups: true,
             accent_glow: true,
             ui_density: UiDensity::Standard,
+            assist_auto_activate: true,
+            assist_auto_activate_delay_ms: 120,
+            assist_trigger_chars: ".".to_owned(),
+            assist_confirm_key: AssistConfirmKey::TabOrEnter,
+            assist_insert_mode: AssistInsertMode::Insert,
+            assist_auto_import: true,
+            assist_fill_method_args: true,
+            assist_method_arg_mode: AssistMethodArgMode::ParameterNames,
+            assist_sort_order: AssistSortOrder::Relevance,
+            assist_match_camel_case: true,
+            assist_match_subword: true,
+            assist_hide_deprecated: false,
+            assist_hide_not_visible: true,
         }
     }
 }

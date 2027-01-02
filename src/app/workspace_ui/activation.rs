@@ -51,6 +51,7 @@ impl BlackHoleApp {
         self.explorer.projects = loaded;
         self.explorer.invalidate_tree_cache();
         self.ui.palette.invalidate();
+        self.sync_lsp_workspace();
 
         if projects_to_scan.is_empty() {
             self.cancel_pending_tree_scan();
@@ -146,6 +147,7 @@ impl BlackHoleApp {
         self.editor.metrics_cache.clear();
         self.editor.code_editor.clear();
         self.editor.highlight_cache.clear();
+        self.code_assist.clear();
         self.editor.media.clear_panes();
         self.editor.tabs.clear();
         self.editor.active = 0;
@@ -195,6 +197,7 @@ impl BlackHoleApp {
                 && manifest.settings.open_files.is_empty()
             {
                 self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+                self.code_assist.clear();
                 self.editor.layout.ensure_console(self.ui.console_open);
             } else {
                 self.editor.layout = layout;
@@ -221,6 +224,7 @@ impl BlackHoleApp {
                 .unwrap_or(0);
             if tabs.is_empty() && show_sample_demo {
                 self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+                self.code_assist.clear();
                 self.editor.layout.ensure_console(self.ui.console_open);
             } else {
                 self.editor
@@ -284,6 +288,7 @@ impl BlackHoleApp {
         self.explorer.context_menu = None;
         self.explorer.pending_delete = None;
         self.editor = EditorState::new_with_samples(Arc::clone(&self.notify));
+        self.code_assist.clear();
         self.exec.diagnostics.clear();
         self.exec.pre_run_modal = None;
         self.ui.palette.invalidate();

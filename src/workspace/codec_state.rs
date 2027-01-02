@@ -1,7 +1,10 @@
 use super::SCHEMA_VERSION;
 use super::fs_utils::validate_workspace_id;
 use super::models::WorkspaceGlobalState;
-use crate::settings::{IdePreferences, ShortcutAction, ShortcutBinding, ThemeId, UiDensity};
+use crate::settings::{
+    AssistConfirmKey, AssistInsertMode, AssistMethodArgMode, AssistSortOrder, IdePreferences,
+    ShortcutAction, ShortcutBinding, ThemeId, UiDensity,
+};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -235,6 +238,58 @@ pub(super) fn serialize_preferences(prefs: &IdePreferences) -> String {
     out.push_str(&format!("glass_popups={}\n", prefs.glass_popups));
     out.push_str(&format!("accent_glow={}\n", prefs.accent_glow));
     out.push_str(&format!("ui_density={}\n", prefs.ui_density.as_str()));
+    out.push_str(&format!(
+        "assist_auto_activate={}\n",
+        prefs.assist_auto_activate
+    ));
+    out.push_str(&format!(
+        "assist_auto_activate_delay_ms={}\n",
+        prefs.assist_auto_activate_delay_ms
+    ));
+    out.push_str(&format!(
+        "assist_trigger_chars={}\n",
+        escape_value(&prefs.assist_trigger_chars)
+    ));
+    out.push_str(&format!(
+        "assist_confirm_key={}\n",
+        prefs.assist_confirm_key.as_str()
+    ));
+    out.push_str(&format!(
+        "assist_insert_mode={}\n",
+        prefs.assist_insert_mode.as_str()
+    ));
+    out.push_str(&format!(
+        "assist_auto_import={}\n",
+        prefs.assist_auto_import
+    ));
+    out.push_str(&format!(
+        "assist_fill_method_args={}\n",
+        prefs.assist_fill_method_args
+    ));
+    out.push_str(&format!(
+        "assist_method_arg_mode={}\n",
+        prefs.assist_method_arg_mode.as_str()
+    ));
+    out.push_str(&format!(
+        "assist_sort_order={}\n",
+        prefs.assist_sort_order.as_str()
+    ));
+    out.push_str(&format!(
+        "assist_match_camel_case={}\n",
+        prefs.assist_match_camel_case
+    ));
+    out.push_str(&format!(
+        "assist_match_subword={}\n",
+        prefs.assist_match_subword
+    ));
+    out.push_str(&format!(
+        "assist_hide_deprecated={}\n",
+        prefs.assist_hide_deprecated
+    ));
+    out.push_str(&format!(
+        "assist_hide_not_visible={}\n",
+        prefs.assist_hide_not_visible
+    ));
     for action in ShortcutAction::ALL {
         let binding = prefs.shortcuts.get(action);
         out.push_str(&format!(
@@ -346,6 +401,47 @@ pub(super) fn deserialize_preferences(input: &str) -> Result<IdePreferences, Str
             }
             "ui_density" => {
                 prefs.ui_density = UiDensity::from_str_lossy(value);
+            }
+            "assist_auto_activate" => {
+                prefs.assist_auto_activate = parse_bool(value, key)?;
+            }
+            "assist_auto_activate_delay_ms" => {
+                if let Ok(parsed) = value.parse::<u32>() {
+                    prefs.assist_auto_activate_delay_ms = parsed.min(5000);
+                }
+            }
+            "assist_trigger_chars" => {
+                prefs.assist_trigger_chars = unescape_value(value)?;
+            }
+            "assist_confirm_key" => {
+                prefs.assist_confirm_key = AssistConfirmKey::from_str_lossy(value);
+            }
+            "assist_insert_mode" => {
+                prefs.assist_insert_mode = AssistInsertMode::from_str_lossy(value);
+            }
+            "assist_auto_import" => {
+                prefs.assist_auto_import = parse_bool(value, key)?;
+            }
+            "assist_fill_method_args" => {
+                prefs.assist_fill_method_args = parse_bool(value, key)?;
+            }
+            "assist_method_arg_mode" => {
+                prefs.assist_method_arg_mode = AssistMethodArgMode::from_str_lossy(value);
+            }
+            "assist_sort_order" => {
+                prefs.assist_sort_order = AssistSortOrder::from_str_lossy(value);
+            }
+            "assist_match_camel_case" => {
+                prefs.assist_match_camel_case = parse_bool(value, key)?;
+            }
+            "assist_match_subword" => {
+                prefs.assist_match_subword = parse_bool(value, key)?;
+            }
+            "assist_hide_deprecated" => {
+                prefs.assist_hide_deprecated = parse_bool(value, key)?;
+            }
+            "assist_hide_not_visible" => {
+                prefs.assist_hide_not_visible = parse_bool(value, key)?;
             }
             other if other.starts_with("shortcut.") => {
                 let id = &other["shortcut.".len()..];

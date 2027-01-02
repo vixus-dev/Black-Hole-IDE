@@ -5,7 +5,7 @@ use super::{
     CodeEditorEngine,
     buffer::{floor_char_boundary, next_char_boundary, prev_char_boundary},
     cursor::{CursorSelection, EditorViewKey, word_left_boundary, word_right_boundary},
-    history::EditEntry,
+    history::{AppliedDelta, EditEntry, TextDelta},
 };
 use crate::documents::Document;
 use crate::templates::{
@@ -150,6 +150,120 @@ impl CodeEditorEngine {
 
         self.last_edit = Some((doc.id, base_offset));
         self.sync_sibling_panes(key, doc, base_offset, old_len, new_len);
+
+        if let Some(session) = session {
+            self.linked_sessions.insert(key, session);
+        }
+        true
+    }
+
+    /// Aplica uma expansão do Code Assistant junto com edições extras (ex.: auto-import)
+    /// em uma única entrada atômica de histórico (`Undo`/`Redo`), iniciando Linked Edit
+    /// quando houver tabstops.
+    pub(crate) fn apply_assist_edits(
+        &mut self,
+        key: EditorViewKey,
+        doc: &mut Document,
+        main_range: Range<usize>,
+        expansion: TemplateExpansion,
+        extra_edits: Vec<(Range<usize>, String)>,
+        now: Instant,
+    ) -> bool {
+        if !doc.is_text() {
+            return false;
+        }
+        if extra_edits.is_empty() {
+            return self.apply_template_expansion(key, doc, main_range, expansion, now);
+        }
+
+        self.end_linked_edit_preserving_cursor(key, doc.id, None);
+        self.ensure_doc_index(doc);
+        let main_start = floor_char_boundary(&doc.text, main_range.start);
+        let main_end = floor_char_boundary(&doc.text, main_range.end).max(main_start);
+        let cursor_before = self.view_mut(key, doc).selection;
+
+        let mut all_edits: Vec<(Range<usize>, String, bool)> =
+            Vec::with_capacity(extra_edits.len() + 1);
+        let mut main_shift = 0isize;
+        for (raw_range, text) in extra_edits {
+            let s = floor_char_boundary(&doc.text, raw_range.start);
+            let e = floor_char_boundary(&doc.text, raw_range.end).max(s);
+            if e > main_start && s < main_end {
+                continue;
+            }
+            if e <= main_start {
+                main_shift += text.len() as isize - (e - s) as isize;
+            }
+            all_edits.push((s..e, text, false));
+        }
+        all_edits.push((main_start..main_end, expansion.text.clone(), true));
+        all_edits.sort_by(|a, b| {
+            b.0.start
+                .cmp(&a.0.start)
+                .then_with(|| b.0.end.cmp(&a.0.end))
+        });
+
+        let mut deltas = Vec::with_capacity(all_edits.len());
+        let mut applied_deltas = Vec::with_capacity(all_edits.len());
+        let mut min_edit_start = usize::MAX;
+        let mut new_revision = doc.revision;
+
+        for (range, new_text, _) in all_edits {
+            let edit_start = range.start;
+            let old_len = range.end - range.start;
+            let new_len = new_text.len();
+            let deleted_text = doc.text[range.clone()].to_owned();
+            new_revision = doc.replace_text_range(range, &new_text);
+
+            deltas.push(TextDelta {
+                start: edit_start,
+                deleted_text,
+                inserted_text: new_text,
+            });
+            applied_deltas.push(AppliedDelta {
+                start: edit_start,
+                old_len,
+                new_len,
+            });
+            min_edit_start = min_edit_start.min(edit_start);
+        }
+
+        if let Some(index) = self.line_indices.get_mut(&doc.id) {
+            index.sync(&doc.text, new_revision);
+        }
+
+        let final_main_base = (main_start as isize + main_shift).max(0) as usize;
+        let session = LinkedEditSession::from_expansion(final_main_base, &expansion);
+        let exit_offset = (final_main_base + expansion.cursor_offset).min(doc.text.len());
+        let cursor_after = session
+            .as_ref()
+            .and_then(LinkedEditSession::active_selection)
+            .unwrap_or_else(|| CursorSelection::collapsed(exit_offset));
+        let grouped_session = session.is_some();
+
+        self.histories.entry(doc.id).or_default().record(EditEntry {
+            deltas,
+            cursor_before,
+            cursor_after,
+            timestamp: now,
+            coalesceable: false,
+            grouped_session,
+        });
+
+        let view = self.views.entry(key).or_default();
+        view.selection = cursor_after;
+        view.selection.clamp(&doc.text);
+        view.preferred_col = None;
+
+        self.last_edit = Some((
+            doc.id,
+            if min_edit_start == usize::MAX {
+                final_main_base
+            } else {
+                min_edit_start
+            },
+        ));
+        self.sync_sibling_panes_deltas(key, doc, &applied_deltas);
 
         if let Some(session) = session {
             self.linked_sessions.insert(key, session);

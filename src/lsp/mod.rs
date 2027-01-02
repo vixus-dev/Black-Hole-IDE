@@ -46,17 +46,18 @@ pub use jdtls_config::{
 };
 #[allow(unused_imports)]
 pub use protocol::{
-    ClientCapabilities, ClientInfo, CompletionContext, CompletionDocumentation, CompletionItem,
-    CompletionItemClientCapabilities, CompletionItemLabelDetails, CompletionList, CompletionParams,
-    CompletionResponse, CompletionTriggerKind, ConfigurationItem, ConfigurationParams, Diagnostic,
+    COMPLETION_ITEM_TAG_DEPRECATED, ClientCapabilities, ClientInfo, CompletionContext,
+    CompletionDocumentation, CompletionItem, CompletionItemClientCapabilities,
+    CompletionItemLabelDetails, CompletionList, CompletionParams, CompletionResponse,
+    CompletionTextEdit, CompletionTriggerKind, ConfigurationItem, ConfigurationParams, Diagnostic,
     DiagnosticCode, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams,
     DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, IncomingJsonRpc, InitializeParams, InitializeResult, JsonRpcError,
-    JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, LanguageStatusParams,
-    LspPosition, LspRange, LspTextEdit, MarkupContent, ProgressParams, PublishDiagnosticsParams,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    VersionedTextDocumentIdentifier, WorkspaceFolder, WorkspaceFoldersChangeEvent,
-    parse_incoming_jsonrpc,
+    DidSaveTextDocumentParams, INSERT_TEXT_FORMAT_SNIPPET, IncomingJsonRpc, InitializeParams,
+    InitializeResult, JsonRpcError, JsonRpcId, JsonRpcNotification, JsonRpcRequest,
+    JsonRpcResponse, LanguageStatusParams, LspPosition, LspRange, LspTextEdit, MarkupContent,
+    ProgressParams, PublishDiagnosticsParams, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentItem, VersionedTextDocumentIdentifier, WorkspaceFolder,
+    WorkspaceFoldersChangeEvent, parse_incoming_jsonrpc,
 };
 #[allow(unused_imports)]
 pub use session::{LspEvent, LspOpenDocument, LspServerStatus};
@@ -68,8 +69,8 @@ pub use transport::{
 };
 #[allow(unused_imports)]
 pub use utf16::{
-    apply_lsp_text_edits, file_uri_to_path, floor_utf8_boundary, lsp_position_to_utf8_byte,
-    lsp_position_to_utf8_line_col, lsp_range_to_utf8_bytes, path_to_file_uri,
-    utf8_byte_to_lsp_position, utf8_char_col_to_utf16, utf8_line_col_to_lsp_position,
-    utf16_col_to_utf8_char,
+    Utf16LineIndex, apply_lsp_text_edits, file_uri_to_path, floor_utf8_boundary,
+    lsp_position_to_utf8_byte, lsp_position_to_utf8_line_col, lsp_range_to_utf8_bytes,
+    path_to_file_uri, utf8_byte_to_lsp_position, utf8_char_col_to_utf16,
+    utf8_line_col_to_lsp_position, utf16_col_to_utf8_char,
 };
