@@ -1,5 +1,4 @@
 use super::BlackHoleApp;
-use super::code_editor::render::{VirtualEditorRenderParams, render_virtualized_editor};
 use super::explorer::tree::file_icon_for_name;
 use super::markdown::{MarkdownViewMode, markdown_toolbar_ui, render_markdown_preview};
 use super::samples::sample_text;
@@ -156,6 +155,7 @@ impl BlackHoleApp {
         };
         match result {
             Ok(()) => {
+                self.lsp.notify_saved(&self.editor.documents[index]);
                 self.persist_active_workspace();
                 self.ui.notification = Some((
                     format!("{} salvo", self.editor.documents[index].name),
@@ -1180,49 +1180,6 @@ impl BlackHoleApp {
             font_size,
             precomputed_fingerprint,
         );
-    }
-
-    fn render_text_editor_area(
-        &mut self,
-        ui: &mut egui::Ui,
-        pane_id: u64,
-        index: usize,
-        pane_rect: Rect,
-        font_size: f32,
-        precomputed_fingerprint: Option<TextFingerprint>,
-    ) -> Option<TextFingerprint> {
-        let expand_prefix_with_tab = self.ui.preferences.expand_prefix_with_tab;
-        let result = {
-            let editor = &mut self.editor;
-            let doc = &mut editor.documents[index];
-            render_virtualized_editor(
-                ui,
-                VirtualEditorRenderParams {
-                    pane_id,
-                    pane_rect,
-                    font_size,
-                    expand_prefix_with_tab,
-                    precomputed_fingerprint,
-                    pending_jump: &mut editor.pending_jump,
-                    pending_jump_pane: &mut editor.pending_jump_pane,
-                    focused_editor: &mut editor.layout.focused_editor,
-                    doc,
-                    engine: &mut editor.code_editor,
-                    highlight_cache: &mut editor.highlight_cache,
-                    metrics_cache: &mut editor.metrics_cache,
-                },
-            )
-        };
-
-        if let Some(pane) = self.editor.layout.editor_pane_mut(pane_id) {
-            pane.line = result.current_line;
-            pane.column = result.current_col;
-        }
-        if pane_id == self.editor.layout.focused_editor {
-            self.editor.line = result.current_line;
-            self.editor.column = result.current_col;
-        }
-        result.fingerprint_after
     }
 }
 

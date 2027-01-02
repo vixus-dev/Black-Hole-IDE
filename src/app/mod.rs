@@ -1,10 +1,12 @@
 mod chrome_ui;
+mod code_assist;
 mod code_editor;
 mod console;
 mod editor;
 mod execution;
 mod explorer;
 mod java_project_widgets;
+mod lsp_bridge;
 mod markdown;
 mod media;
 mod overlays_ui;
@@ -41,6 +43,8 @@ pub struct BlackHoleApp {
     ui: UiState,
     workspace: WorkspaceState,
     capture: CaptureState,
+    lsp: lsp_bridge::LspBridge,
+    code_assist: code_assist::CodeAssistState,
     notify: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -87,6 +91,7 @@ impl BlackHoleApp {
         store: WorkspaceStore,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
+        let lsp = lsp_bridge::LspBridge::new(Arc::clone(&notify), cfg!(not(test)));
         let mut app = Self {
             editor: EditorState::new_with_samples(Arc::clone(&notify)),
             explorer: ExplorerState::new(Arc::clone(&notify)),
@@ -94,6 +99,8 @@ impl BlackHoleApp {
             ui: UiState::default(),
             workspace: WorkspaceState::new(store, Arc::clone(&notify)),
             capture: CaptureState::default(),
+            lsp,
+            code_assist: code_assist::CodeAssistState::default(),
             notify,
         };
         #[cfg(not(test))]
@@ -139,8 +146,63 @@ impl BlackHoleApp {
                 .has_linked_edit(code_editor::cursor::EditorViewKey::new(pane_id, doc_id))
     }
 
+    pub(super) fn focused_editor_has_code_assist(&self) -> bool {
+        let pane_id = self.editor.layout.focused_editor;
+        let Some(doc_id) = self.editor.layout.editor_pane(pane_id).map(|p| p.active) else {
+            return false;
+        };
+        doc_id != 0
+            && self
+                .code_assist
+                .has_open_popup(code_editor::cursor::EditorViewKey::new(pane_id, doc_id))
+    }
+
+    fn focused_java_doc_active(&self) -> bool {
+        let pane_id = self.editor.layout.focused_editor;
+        let Some(doc_id) = self.editor.layout.editor_pane(pane_id).map(|p| p.active) else {
+            return false;
+        };
+        self.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .is_some_and(|d| d.is_text() && d.language() == "java")
+    }
+
+    pub(super) fn trigger_code_assist_manual(&mut self) -> bool {
+        let pane_id = self.editor.layout.focused_editor;
+        let Some(doc_id) = self.editor.layout.editor_pane(pane_id).map(|p| p.active) else {
+            return false;
+        };
+        let Some(doc) = self.editor.documents.iter().find(|d| d.id == doc_id) else {
+            return false;
+        };
+        let key = code_editor::cursor::EditorViewKey::new(pane_id, doc_id);
+        self.code_assist.open_manual(
+            key,
+            doc,
+            &mut self.editor.code_editor,
+            &self.lsp,
+            &self.ui.preferences,
+        )
+    }
+
+    pub(super) fn sync_lsp_and_code_assist(&mut self) {
+        self.lsp.sync_open_documents(&self.editor.documents);
+        self.lsp.poll(&mut self.code_assist);
+        self.code_assist
+            .sync_popup_after_lsp_events(&self.lsp, &self.ui.preferences);
+    }
+
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let shortcuts = self.ui.preferences.shortcuts.clone();
+        if self.focused_java_doc_active()
+            && !self.ui.palette_open
+            && !self.ui.settings_open
+            && shortcuts.get(ShortcutAction::CodeAssist).consume(ctx)
+        {
+            self.trigger_code_assist_manual();
+        }
         if shortcuts.get(ShortcutAction::Run).consume(ctx) {
             self.trigger_run();
         }
@@ -188,7 +250,8 @@ impl BlackHoleApp {
                 self.request_delete_from_disk(None);
             }
         }
-        let linked_edit_owns_escape = self.focused_editor_has_linked_edit()
+        let linked_edit_owns_escape = (self.focused_editor_has_linked_edit()
+            || self.focused_editor_has_code_assist())
             && !self.ui.palette_open
             && !self.ui.settings_open
             && self.explorer.context_menu.is_none()
@@ -264,6 +327,7 @@ impl eframe::App for BlackHoleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.process_runtime_events();
+        self.sync_lsp_and_code_assist();
         self.poll_background_workspace_tasks();
         self.poll_project_wizard_tasks();
         self.poll_project_props_tasks();
@@ -282,6 +346,7 @@ impl eframe::App for BlackHoleApp {
                 self.ui.pending_close = Some(PendingClose::Window);
             } else {
                 self.persist_active_workspace_and_flush();
+                self.lsp.shutdown();
                 self.exec.runtime.shutdown_all();
             }
         }
@@ -385,6 +450,7 @@ impl eframe::App for BlackHoleApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist_active_workspace_and_flush();
+        self.lsp.shutdown();
         self.exec.runtime.shutdown_all();
     }
 }

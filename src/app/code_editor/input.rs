@@ -7,7 +7,9 @@ use super::{
     highlight::CodeEditorHighlightCache,
     linked_edit::LinkedKeyAction,
 };
+use crate::app::{code_assist::CodeAssistState, lsp_bridge::LspBridge};
 use crate::documents::Document;
+use crate::settings::IdePreferences;
 use eframe::egui::{self, Event, EventFilter, ImeEvent, Key, PointerButton, Pos2, Rect, Vec2};
 use std::ops::Range;
 use std::time::Instant;
@@ -56,7 +58,7 @@ pub(super) struct EditorInputOutcome {
     pub(super) interacted: bool,
 }
 
-pub(super) fn editor_event_filter(linked_edit_active: bool) -> EventFilter {
+pub(in crate::app) fn editor_event_filter(linked_edit_active: bool) -> EventFilter {
     EventFilter {
         tab: true,
         horizontal_arrows: true,
@@ -83,6 +85,8 @@ pub(super) fn handle_pointer(
     engine: &mut CodeEditorEngine,
     highlight_cache: &mut CodeEditorHighlightCache,
     widget_state: &mut CodeEditorWidgetState,
+    code_assist: &mut CodeAssistState,
+    lsp: &LspBridge,
     font_size: f32,
     geom: PointerHitGeometry,
 ) -> EditorInputOutcome {
@@ -90,10 +94,15 @@ pub(super) fn handle_pointer(
     let now_secs = ui.input(|i| i.time);
     let shift = ui.input(|i| i.modifiers.shift);
     let popup_hit = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| {
-        engine.linked_edit_has_open_dropdown(view_key)
+        (engine.linked_edit_has_open_dropdown(view_key)
             && widget_state
                 .linked_edit_popup_rect
-                .is_some_and(|rect| rect.contains(pos))
+                .is_some_and(|rect| rect.contains(pos)))
+            || code_assist.popup.as_ref().is_some_and(|p| {
+                p.view_key == view_key
+                    && (p.popup_rect.is_some_and(|r| r.contains(pos))
+                        || p.docs_rect.is_some_and(|r| r.contains(pos)))
+            })
     });
     let primary_pressed =
         !popup_hit && response.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -101,6 +110,7 @@ pub(super) fn handle_pointer(
         && (ui.is_being_dragged(widget_id) || response.dragged_by(PointerButton::Primary));
 
     if primary_pressed && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+        code_assist.on_cursor_navigated(view_key, lsp);
         response.request_focus();
         widget_state.ime_preedit = None;
         outcome.interacted = true;
@@ -214,9 +224,11 @@ pub(super) fn handle_keyboard_and_ime(
     engine: &mut CodeEditorEngine,
     highlight_cache: &mut CodeEditorHighlightCache,
     widget_state: &mut CodeEditorWidgetState,
+    code_assist: &mut CodeAssistState,
+    lsp: &LspBridge,
+    preferences: &IdePreferences,
     font_size: f32,
     viewport_lines: usize,
-    expand_prefix_with_tab: bool,
 ) -> EditorInputOutcome {
     let mut outcome = EditorInputOutcome::default();
     if !ui.memory(|mem| mem.has_focus(widget_id)) {
@@ -224,7 +236,9 @@ pub(super) fn handle_keyboard_and_ime(
         return outcome;
     }
 
-    let filter = editor_event_filter(engine.has_linked_edit(view_key));
+    let filter = editor_event_filter(
+        engine.has_linked_edit(view_key) || code_assist.has_open_popup(view_key),
+    );
     ui.memory_mut(|mem| mem.set_focus_lock_filter(widget_id, filter));
 
     let owns_ime = ui.memory(|mem| mem.owns_ime_events(widget_id));
@@ -233,6 +247,7 @@ pub(super) fn handle_keyboard_and_ime(
     }
 
     let events = ui.input(|i| i.filtered_events(&filter));
+    let now_secs = ui.input(|i| i.time);
     let now = Instant::now();
 
     for event in &events {
@@ -245,6 +260,7 @@ pub(super) fn handle_keyboard_and_ime(
             }
             Event::Cut => {
                 widget_state.ime_preedit = None;
+                code_assist.close(lsp);
                 if let Some(selected) = engine.selected_text(view_key, doc) {
                     ui.copy_text(selected.to_owned());
                     if engine.replace_selection(view_key, doc, "", false, now) {
@@ -256,6 +272,7 @@ pub(super) fn handle_keyboard_and_ime(
             }
             Event::Paste(text) => {
                 widget_state.ime_preedit = None;
+                code_assist.close(lsp);
                 if !text.is_empty() && engine.replace_selection(view_key, doc, text, false, now) {
                     outcome.text_changed = true;
                     outcome.cursor_moved = true;
@@ -270,6 +287,15 @@ pub(super) fn handle_keyboard_and_ime(
                 {
                     widget_state.ime_preedit = None;
                     if engine.insert_text(view_key, doc, text, now) {
+                        code_assist.on_text_inserted(
+                            view_key,
+                            doc,
+                            engine,
+                            lsp,
+                            preferences,
+                            text,
+                            now_secs,
+                        );
                         outcome.text_changed = true;
                         outcome.cursor_moved = true;
                         outcome.interacted = true;
@@ -277,6 +303,7 @@ pub(super) fn handle_keyboard_and_ime(
                 }
             }
             Event::Ime(ime_event) if owns_ime => {
+                let before_text_changed = outcome.text_changed;
                 apply_ime_event(
                     ime_event,
                     view_key,
@@ -286,6 +313,20 @@ pub(super) fn handle_keyboard_and_ime(
                     now,
                     &mut outcome,
                 );
+                if !before_text_changed
+                    && outcome.text_changed
+                    && let ImeEvent::Commit(committed) = ime_event
+                {
+                    code_assist.on_text_inserted(
+                        view_key,
+                        doc,
+                        engine,
+                        lsp,
+                        preferences,
+                        committed,
+                        now_secs,
+                    );
+                }
             }
             Event::Key {
                 key,
@@ -300,8 +341,10 @@ pub(super) fn handle_keyboard_and_ime(
                     doc,
                     engine,
                     widget_state,
+                    code_assist,
+                    lsp,
+                    preferences,
                     viewport_lines,
-                    expand_prefix_with_tab,
                     now,
                     &mut outcome,
                 );
@@ -310,7 +353,9 @@ pub(super) fn handle_keyboard_and_ime(
         }
     }
 
-    let updated_filter = editor_event_filter(engine.has_linked_edit(view_key));
+    let updated_filter = editor_event_filter(
+        engine.has_linked_edit(view_key) || code_assist.has_open_popup(view_key),
+    );
     ui.memory_mut(|mem| mem.set_focus_lock_filter(widget_id, updated_filter));
 
     if outcome.text_changed
@@ -388,14 +433,42 @@ fn apply_key_press(
     doc: &mut Document,
     engine: &mut CodeEditorEngine,
     widget_state: &mut CodeEditorWidgetState,
+    code_assist: &mut CodeAssistState,
+    lsp: &LspBridge,
+    preferences: &IdePreferences,
     viewport_lines: usize,
-    expand_prefix_with_tab: bool,
     now: Instant,
     outcome: &mut EditorInputOutcome,
 ) {
     let cmd = modifiers.command || modifiers.ctrl;
     let shift = modifiers.shift;
     let alt = modifiers.alt;
+
+    if cmd
+        && !alt
+        && !shift
+        && matches!(key, Key::Tab | Key::Enter)
+        && code_assist.has_open_popup(view_key)
+    {
+        let assist_res = code_assist.handle_key_press(
+            key,
+            shift,
+            true,
+            view_key,
+            doc,
+            engine,
+            lsp,
+            preferences,
+            now,
+        );
+        if assist_res.handled {
+            widget_state.ime_preedit = None;
+            outcome.text_changed |= assist_res.text_changed;
+            outcome.cursor_moved |= assist_res.cursor_moved;
+            outcome.interacted = true;
+            return;
+        }
+    }
 
     if cmd && !alt {
         let mut navigated = false;
@@ -433,6 +506,7 @@ fn apply_key_press(
             _ => false,
         };
         if navigated || edited {
+            code_assist.close(lsp);
             widget_state.ime_preedit = None;
             outcome.text_changed |= edited;
             outcome.cursor_moved = true;
@@ -442,6 +516,25 @@ fn apply_key_press(
     }
 
     if cmd || alt {
+        return;
+    }
+
+    let assist_res = code_assist.handle_key_press(
+        key,
+        shift,
+        cmd,
+        view_key,
+        doc,
+        engine,
+        lsp,
+        preferences,
+        now,
+    );
+    if assist_res.handled {
+        widget_state.ime_preedit = None;
+        outcome.text_changed |= assist_res.text_changed;
+        outcome.cursor_moved |= assist_res.cursor_moved;
+        outcome.interacted = true;
         return;
     }
 
@@ -486,6 +579,7 @@ fn apply_key_press(
         _ => None,
     };
     if let Some(mov) = mov {
+        code_assist.on_cursor_navigated(view_key, lsp);
         widget_state.ime_preedit = None;
         engine.navigate(view_key, doc, mov);
         outcome.cursor_moved = true;
@@ -496,11 +590,19 @@ fn apply_key_press(
     let edited = match key {
         Key::Backspace => {
             widget_state.ime_preedit = None;
-            engine.backspace(view_key, doc, now)
+            let changed = engine.backspace(view_key, doc, now);
+            if changed {
+                code_assist.on_backspace_or_delete(view_key, doc, engine, lsp, preferences);
+            }
+            changed
         }
         Key::Delete => {
             widget_state.ime_preedit = None;
-            engine.delete(view_key, doc, now)
+            let changed = engine.delete(view_key, doc, now);
+            if changed {
+                code_assist.on_backspace_or_delete(view_key, doc, engine, lsp, preferences);
+            }
+            changed
         }
         Key::Enter => {
             widget_state.ime_preedit = None;
@@ -510,8 +612,12 @@ fn apply_key_press(
             widget_state.ime_preedit = None;
             if shift {
                 engine.unindent(view_key, doc, now)
-            } else if engine.try_expand_prefix_with_tab(view_key, doc, expand_prefix_with_tab, now)
-            {
+            } else if engine.try_expand_prefix_with_tab(
+                view_key,
+                doc,
+                preferences.expand_prefix_with_tab,
+                now,
+            ) {
                 true
             } else {
                 engine.indent(view_key, doc, now)
