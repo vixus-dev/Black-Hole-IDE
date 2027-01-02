@@ -1,5 +1,15 @@
 # Conhecimento do projeto
 
+## Code Assistant no Editor (Popup, Javadoc, Filtros, Auto-Import e Postfix) (`issue-interface-016` / GitHub #51) — 2027-01-02
+
+- **Entrega na branch `feat/issue-51-code-assistant` (`v0.8.5`, 5/7 do `epico-004`, `CA-IS-01` a `CA-IS-05`):** implementada `tarefa-interface-016-01` e validada no gate único pré-MR (`APROVADO`).
+- **Decisões arquiteturais consolidadas:**
+  - Módulo `src/app/code_assist/` (`mod, model, matching, lsp_convert, accept, state, ui, editor_hook`) e ponte não bloqueante `src/app/lsp_bridge.rs` sincronizando documentos Java (`didOpen`/`didChange`/`didSave`/`didClose`), detecção assíncrona local de JDT LS/JDK 21+, requisições `textDocument/completion` e `completionItem/resolve` com cancelamento de requisições obsoletas.
+  - Fatiamento preventivo de `src/icons.rs` em `src/icons/{mod, nav, files, java, status, tests}.rs` adicionando ícones vetoriais de símbolos (`JavaAbstractClass`, `SymbolField`, `SymbolParameter`, `SymbolKeyword`, `SymbolConstant`, `TemplatePrefix`, `TemplatePostfix`) e redução de `src/app/editor.rs` (`1322 -> 1279` linhas) com atualização descendente em `scripts/modularity-baseline.json`.
+  - Extensão de `ShortcutAction::CodeAssist` (`Ctrl+Space`) e preferências `assist_*` (`AssistConfirmKey`, `AssistInsertMode`, `AssistMethodArgMode`, `AssistSortOrder`, delay, gatilhos, filtros *camelCase*/*subword*/`@Deprecated`/visibilidade) em `src/settings.rs` e `src/workspace/codec_state.rs`.
+  - Aceitação unificada em `CodeEditorEngine::apply_assist_edits` aplicando `additionalTextEdits` (auto-import) + expansão + `LinkedEditSession` (placeholders de argumentos `ParameterNames`/`BestGuess` e templates Prefix/Postfix `${expr}`) em uma única entrada atômica de `Undo`/`Redo`.
+- **Validação (gate único pré-MR `APROVADO`):** `cargo-local.ps1 fmt --check` (exit 0), `cargo-local.ps1 clippy --locked --all-targets '--' -D warnings` (exit 0), `cargo-local.ps1 test --locked code_assist` (10/10), `cargo-local.ps1 test --locked '--' --test-threads=1` (`286 passed, 1 ignored` por symlink e `1 failed` no sandbox exclusivamente por `mklink /J` em `reparse_point_junction_is_rejected_for_projects_and_libs`, aprovado fora da sandbox com `1 passed`), `check-modularity.ps1` (`Diff` e `WorkingTree`: `0` violações).
+
 ## Edição Vinculada (Linked Edit / Tabstops) e expansão Prefix no Editor (`issue-interface-015` / GitHub #50) — 2027-01-02
 
 - **Entrega na branch `feat/issue-50-linked-edit-templates` (`v0.8.4`, 4/7 do `epico-004`, `CA-IS-01` a `CA-IS-04`):** implementada `tarefa-interface-015-01` via `solaris-worker` e validada no gate único pré-MR por `jacquin-worker` (`APROVADO`).
