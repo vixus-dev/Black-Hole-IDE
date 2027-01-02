@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.8.3",
+        date: "2027-01-02",
+        title: "Motor de Templates de Código Prefix/Postfix, catálogo curado e persistência global (src/templates/)",
+        summary: "Novo módulo de domínio src/templates/ desacoplado de UI implementando motor de templates Prefix e Postfix, sintaxe estilo Eclipse com tabstops espelhados, análise de escopo Java por recência, catálogo curado e persistência global (3/7 do epico-004).",
+        banner_teaser: "Motor de Templates de Código Prefix/Postfix, catálogo Java curado e persistência global (#49)",
+        sections: &[ChangelogSection {
+            title: "Core, Templates e Produtividade Java (#49)",
+            items: &[
+                "Criado módulo puro src/templates/ (mod, model, parser, scope, scope_lexer, scope_java, scope_types, builtins, store, fs_io e tests/) sem dependências de eframe/egui ou crate::app.",
+                "Expansor estilo Eclipse com suporte a ${cursor}, ${expr}, campos espelhados ${<nome>}, ${<nome>:localVar}, ${<nome>:var(Tipo)}, ${element_type}, ${iterable_element} e preservação de indentação/quebras de linha.",
+                "Analisador de escopo Java por recência (última variável compatível citada/declarada em escopo, respeitando fechamento de blocos) e extrator Postfix com filtragem por compatibilidade da expressão.",
+                "Catálogo embutido Prefix (main/psvm, sysout/sout, syserr, soutv, fori/forr, foreach/iter, formap, while, if/ifelse/ifn/inn, try/tryres, switch, psf/psfs) e Postfix (.for/.fori/.forr/.sout/.syserr/.if/.ifn/.inn/.var/.return/.try/.cast/.par) com persistência global atômica em catalog.json.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.8.2",
         date: "2026-12-31",
         title: "Cliente LSP e ciclo de vida do Eclipse JDT LS (src/lsp/)",
