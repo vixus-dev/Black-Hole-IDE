@@ -27,6 +27,22 @@ pub struct ChangelogRelease {
 /// Histórico de versões ordenado da mais recente para a mais antiga.
 pub const CHANGELOG_RELEASES: &[ChangelogRelease] = &[
     ChangelogRelease {
+        version: "0.8.5",
+        date: "2027-01-02",
+        title: "Code Assistant no Editor (Popup, Javadoc, Filtros, Auto-Import e Postfix)",
+        summary: "Integração completa do Code Assistant ao editor virtualizado (5/7 do epico-004): ativação automática por '.' e manual via Ctrl+Space, popup glassmorphism com ícones vetoriais, painel lateral de Javadoc via completionItem/resolve, filtros e ordenação em tempo real, Inserir vs. Sobrescrever (Ctrl), auto-import atômico, placeholders de argumentos e templates Prefix/Postfix.",
+        banner_teaser: "Code Assistant com popup, painel Javadoc, auto-import, argumentos navegáveis e templates Postfix (#51)",
+        sections: &[ChangelogSection {
+            title: "Editor, Code Assistant e LSP (#51)",
+            items: &[
+                "Criado módulo src/app/code_assist/ (mod, model, matching, lsp_convert, accept, state, ui, editor_hook) e ponte não bloqueante src/app/lsp_bridge.rs conectando LspCoordinator ao editor.",
+                "Ativação padrão apenas ao digitar '.' (respeitando delay e bloqueio em comentários/strings) ou manual via Ctrl+Space (ShortcutAction::CodeAssist), com tecla de confirmação configurável (Tab, Enter, Tab ou Enter).",
+                "Popup flutuante com ícones vetoriais por categoria (src/icons/ fatiado em mod/nav/files/java/status/tests), painel lateral de assinatura e Javadoc (completionItem/resolve) e filtros camelCase, subword, @Deprecated e visibilidade.",
+                "Inserção inteligente com modo Inserir vs. Sobrescrever (Ctrl), auto-import atômico via additionalTextEdits, placeholders de argumentos de método via LinkedEditSession e templates Postfix reescrevendo ${expr}.",
+            ],
+        }],
+    },
+    ChangelogRelease {
         version: "0.8.4",
         date: "2027-01-02",
         title: "Edição Vinculada (Linked Edit / Tabstops) e expansão de Templates Prefix no Editor",
