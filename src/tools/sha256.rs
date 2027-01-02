@@ -1,6 +1,6 @@
-use super::types::{ToolCancelHandle, ToolError, ensure_not_link};
+use super::types::{ToolCancelHandle, ToolError, ensure_not_link, is_link_or_reparse};
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
 
 const INITIAL_STATE: [u32; 8] = [
@@ -248,6 +248,9 @@ pub fn sha256_file_with_cancel(
     path: &Path,
     cancel: &ToolCancelHandle,
 ) -> Result<String, ToolError> {
+    if cancel.is_cancelled() {
+        return Err(ToolError::Cancelled);
+    }
     ensure_not_link(path, "arquivo para verificação SHA-256").map_err(ToolError::Io)?;
     let mut file = File::open(path).map_err(|err| {
         ToolError::Io(format!(
@@ -255,18 +258,34 @@ pub fn sha256_file_with_cancel(
             path.display()
         ))
     })?;
+    let meta = file.metadata().map_err(|err| {
+        ToolError::Io(format!(
+            "Não foi possível consultar metadados de {} para verificar SHA-256: {err}.",
+            path.display()
+        ))
+    })?;
+    if is_link_or_reparse(&meta) || !meta.is_file() {
+        return Err(ToolError::Io(format!(
+            "Arquivo inválido ou link simbólico em {} para verificação SHA-256.",
+            path.display()
+        )));
+    }
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
         if cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
-        let read = file.read(&mut buf).map_err(|err| {
-            ToolError::Io(format!(
-                "Erro ao ler {} durante cálculo de SHA-256: {err}.",
-                path.display()
-            ))
-        })?;
+        let read = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                return Err(ToolError::Io(format!(
+                    "Erro ao ler {} durante cálculo de SHA-256: {err}.",
+                    path.display()
+                )));
+            }
+        };
         if read == 0 {
             break;
         }

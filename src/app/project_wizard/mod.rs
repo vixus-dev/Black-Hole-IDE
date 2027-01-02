@@ -14,7 +14,7 @@ use crate::projects::{ProjectCreationMode, ProjectKind};
 use crate::theme::{BORDER, ERROR, SURFACE};
 use crate::workspace::Cluster;
 use chrome::{
-    render_footer, render_subheader, render_top_bar, update_window_drag_and_snap,
+    WindowDragConfig, render_footer, render_subheader, render_top_bar, update_window_drag_and_snap,
 };
 use common_step::render_start_step;
 use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -23,9 +23,9 @@ use maven_step::{render_maven_modules_step, render_maven_organization_step};
 use presets_bar::render_presets_popover;
 use preview_panel::render_preview_panel;
 
-pub(in crate::app) use state::{ProjectWizardState, WizardStep};
 #[cfg(test)]
 pub(in crate::app) use state::{PresetEditorMode, WizardPreviewTab};
+pub(in crate::app) use state::{ProjectWizardState, WizardStep};
 
 impl BlackHoleApp {
     pub(in crate::app) fn project_wizard_ui(&mut self, ctx: &egui::Context) {
@@ -58,12 +58,14 @@ impl BlackHoleApp {
         update_window_drag_and_snap(
             ctx,
             &mut self.ui.project_wizard,
-            screen_rect,
-            default_pos,
-            default_size,
-            win_id,
-            header_id,
-            max_header_id,
+            WindowDragConfig {
+                screen_rect,
+                default_pos,
+                default_size,
+                win_id,
+                header_id,
+                max_header_id,
+            },
         );
 
         let maximized = self.ui.project_wizard.maximized;

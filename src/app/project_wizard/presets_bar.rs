@@ -60,7 +60,12 @@ pub(super) fn render_presets_popover(
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Presets salvos").size(12.0).strong().color(TEXT));
+                    ui.label(
+                        RichText::new("Presets salvos")
+                            .size(12.0)
+                            .strong()
+                            .color(TEXT),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (close_rect, close_resp) =
                             ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
@@ -147,12 +152,7 @@ pub(super) fn render_presets_popover(
                     let can_confirm = !wizard.preset_name_input.trim().is_empty();
 
                     ui.label(RichText::new(prompt).size(11.5).color(SECONDARY));
-                    text_edit_30(
-                        ui,
-                        &mut wizard.preset_name_input,
-                        "Ex.: Faculdade",
-                        inner_w,
-                    );
+                    text_edit_30(ui, &mut wizard.preset_name_input, "Ex.: Faculdade", inner_w);
                     ui.horizontal(|ui| {
                         let btn_w = ((inner_w - 6.0) * 0.5).floor();
                         if ide_primary_button(
@@ -247,13 +247,11 @@ pub(super) fn render_presets_popover(
 
                 if let Some((status_msg, is_err)) = &wizard.preset_status {
                     ui.add(
-                        egui::Label::new(
-                            RichText::new(status_msg).size(11.0).color(if *is_err {
-                                ERROR
-                            } else {
-                                SUCCESS
-                            }),
-                        )
+                        egui::Label::new(RichText::new(status_msg).size(11.0).color(if *is_err {
+                            ERROR
+                        } else {
+                            SUCCESS
+                        }))
                         .wrap(),
                     );
                 }
@@ -291,8 +289,7 @@ fn draw_preset_choice_row(
     } else {
         EDITOR
     };
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(5), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
 
     let inner = rect.shrink2(Vec2::new(8.0, 2.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -302,11 +299,11 @@ fn draw_preset_choice_row(
                 icons::draw_inline(ui, Icon::Check, 11.0, ACCENT);
             }
             ui.add(
-                egui::Label::new(
-                    RichText::new(name)
-                        .size(11.5)
-                        .color(if selected { ACCENT } else { TEXT }),
-                )
+                egui::Label::new(RichText::new(name).size(11.5).color(if selected {
+                    ACCENT
+                } else {
+                    TEXT
+                }))
                 .truncate(),
             );
             if let Some(tag_txt) = tag {

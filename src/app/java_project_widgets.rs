@@ -74,7 +74,9 @@ pub(in crate::app) fn format_detected_jdk_combo_label(
         .iter()
         .filter(|other| {
             other.major_version == jdk.major_version
-                && other.vendor_label().eq_ignore_ascii_case(jdk.vendor_label())
+                && other
+                    .vendor_label()
+                    .eq_ignore_ascii_case(jdk.vendor_label())
         })
         .count()
         > 1;
@@ -216,7 +218,8 @@ pub(in crate::app) fn render_java_version_combo(
     let selected_label = active_detected
         .map(|jdk| format_detected_jdk_combo_label(jdk, detected_jdks))
         .unwrap_or_else(|| java_version.display_label());
-    let hover_tip = active_detected.map(|jdk| format!("JDK {} · {}", jdk.version, jdk.home.display()));
+    let hover_tip =
+        active_detected.map(|jdk| format!("JDK {} · {}", jdk.version, jdk.home.display()));
 
     let combo_resp = egui::ComboBox::from_id_salt(combo_id_salt)
         .width(content_w)
@@ -251,8 +254,11 @@ pub(in crate::app) fn render_java_version_combo(
             }
             for spec in undetected {
                 let is_selected = active_detected.is_none() && java_version == spec;
-                let text = RichText::new(spec.display_label())
-                    .color(if is_selected { ACCENT } else { TEXT });
+                let text = RichText::new(spec.display_label()).color(if is_selected {
+                    ACCENT
+                } else {
+                    TEXT
+                });
                 if ui.selectable_label(is_selected, text).clicked() {
                     selected_next = Some(JavaJdkChoice {
                         version: spec,

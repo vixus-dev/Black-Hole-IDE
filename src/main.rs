@@ -5,6 +5,7 @@ mod changelog;
 mod documents;
 mod explorer_ops;
 mod icons;
+mod lsp;
 mod projects;
 mod runtime;
 mod settings;

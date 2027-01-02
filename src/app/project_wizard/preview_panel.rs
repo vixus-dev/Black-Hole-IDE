@@ -55,8 +55,11 @@ pub(super) fn render_preview_panel(
                                         } else {
                                             egui::Color32::TRANSPARENT
                                         };
-                                        ui.painter()
-                                            .rect_filled(seg_rect, CornerRadius::same(4), fill);
+                                        ui.painter().rect_filled(
+                                            seg_rect,
+                                            CornerRadius::same(4),
+                                            fill,
+                                        );
                                         ui.painter().text(
                                             seg_rect.center(),
                                             egui::Align2::CENTER_CENTER,
@@ -117,8 +120,7 @@ pub(super) fn render_preview_panel(
             }
         });
 
-        let summary_rect =
-            Rect::from_min_max(Pos2::new(rect.left(), box_bottom + 8.0), rect.max);
+        let summary_rect = Rect::from_min_max(Pos2::new(rect.left(), box_bottom + 8.0), rect.max);
         render_summary_card(ui, wizard, summary_rect);
     });
 }

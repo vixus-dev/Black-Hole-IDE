@@ -62,6 +62,11 @@ pub use jdk::{
 pub(crate) use maven::probe_system_maven;
 #[allow(unused_imports)]
 pub use output::InstanceOutputBuffer;
+#[allow(unused_imports)]
+pub(crate) use process_job::kill_process_tree_fallback;
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub(crate) use process_job::win_job::ProcessJob;
 pub use timing::InstanceTimingSnapshot;
 #[allow(unused_imports)]
 pub use types::{

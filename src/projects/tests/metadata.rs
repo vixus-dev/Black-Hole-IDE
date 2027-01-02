@@ -46,7 +46,9 @@ fn supported_java_versions_cover_1_8_through_26_with_exact_lts_flags() {
     assert_eq!(JavaVersionSpec::JAVA_26.javac_release_arg(), "26");
     assert_eq!(JavaVersionSpec::JAVA_26.maven_compiler_version(), "26");
     assert_eq!(JavaVersionSpec::JAVA_26.class_file_major(), 70);
-    assert!(!JavaVersionSpec::JAVA_26.is_lts);
+    const {
+        assert!(!JavaVersionSpec::JAVA_26.is_lts);
+    }
     assert_eq!(JavaVersionSpec::default(), JavaVersionSpec::JAVA_21);
 }
 

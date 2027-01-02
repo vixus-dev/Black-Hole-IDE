@@ -499,11 +499,7 @@ fn ca_is_04_workspace_restore_expands_active_file_project_and_cluster() {
     // Reabre a IDE restaurando o último workspace salvo
     let mut reopened = new_headless_app_with_store(store);
     assert_eq!(
-        reopened
-            .workspace
-            .active
-            .as_ref()
-            .map(|m| m.id.as_str()),
+        reopened.workspace.active.as_ref().map(|m| m.id.as_str()),
         Some(ws_id.as_str())
     );
     reopened.wait_for_tree_scan();

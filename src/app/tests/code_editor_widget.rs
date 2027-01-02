@@ -1,6 +1,8 @@
 use super::code_editor::cursor::EditorViewKey;
 use super::*;
-use eframe::egui::{self, Event, ImeEvent, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2};
+use eframe::egui::{
+    self, Event, ImeEvent, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2,
+};
 
 fn make_large_java_content(lines: usize) -> String {
     let mut out = String::with_capacity(lines * 42);
@@ -147,7 +149,14 @@ fn large_tabs_virtualized_rendering_and_tab_switch_preserves_cursor_and_scroll()
     // Tab B: salta para linha 2200, col 5.
     app.editor.jump_to(doc_b, 2200, 5);
     for step in 1..=6 {
-        run_ws(&mut app, &ctx, screen, Some(step as f64 * 0.25), Modifiers::NONE, vec![]);
+        run_ws(
+            &mut app,
+            &ctx,
+            screen,
+            Some(step as f64 * 0.25),
+            Modifiers::NONE,
+            vec![],
+        );
     }
     let painted_b = app.editor.metrics_cache.last_gutter_painted_rows();
     assert!((10..80).contains(&painted_b));
@@ -164,7 +173,14 @@ fn large_tabs_virtualized_rendering_and_tab_switch_preserves_cursor_and_scroll()
     app.editor.activate(doc_a);
     app.editor.jump_to(doc_a, 1500, 10);
     for step in 7..=12 {
-        run_ws(&mut app, &ctx, screen, Some(step as f64 * 0.25), Modifiers::NONE, vec![]);
+        run_ws(
+            &mut app,
+            &ctx,
+            screen,
+            Some(step as f64 * 0.25),
+            Modifiers::NONE,
+            vec![],
+        );
     }
     let out_a = run_ws(
         &mut app,
@@ -245,7 +261,14 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
     let doc_id = app.editor.active;
     let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0));
 
-    click_at(&mut app, &ctx, screen, 0.1, Pos2::new(90.0, 52.0), Modifiers::NONE);
+    click_at(
+        &mut app,
+        &ctx,
+        screen,
+        0.1,
+        Pos2::new(90.0, 52.0),
+        Modifiers::NONE,
+    );
     app.editor.jump_to(doc_id, 1, 15);
     run_ws(&mut app, &ctx, screen, Some(0.2), Modifiers::NONE, vec![]);
 
@@ -261,8 +284,19 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
             active_range_chars: Some(0..1),
         })],
     );
-    assert!(collect_all_texts(&preedit_out.shapes).iter().any(|t| t.contains("alpha beta^")));
-    assert!(!app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().is_dirty());
+    assert!(
+        collect_all_texts(&preedit_out.shapes)
+            .iter()
+            .any(|t| t.contains("alpha beta^"))
+    );
+    assert!(
+        !app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .is_dirty()
+    );
 
     run_ws(
         &mut app,
@@ -275,7 +309,14 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
             active_range_chars: None,
         })],
     );
-    assert!(!app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().is_dirty());
+    assert!(
+        !app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .is_dirty()
+    );
 
     // Commit IME de acentuação PT-BR + Enter + Tab + Shift+Tab + Undo/Redo.
     run_ws(
@@ -295,7 +336,13 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
             Event::Text("novo".to_owned()),
         ],
     );
-    let doc_text = &app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().text;
+    let doc_text = &app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap()
+        .text;
     assert!(doc_text.starts_with("    alpha beta çãéô\n    novo"));
 
     run_ws(
@@ -306,14 +353,52 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
         Modifiers::SHIFT,
         vec![key_ev(Key::Tab, Modifiers::SHIFT)],
     );
-    assert!(app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().text.contains("\nnovo"));
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .text
+            .contains("\nnovo")
+    );
 
     let ctrl_cmd = Modifiers::CTRL | Modifiers::COMMAND;
-    run_ws(&mut app, &ctx, screen, Some(0.7), ctrl_cmd, vec![key_ev(Key::Z, ctrl_cmd)]);
-    assert!(app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().text.contains("\n    novo"));
+    run_ws(
+        &mut app,
+        &ctx,
+        screen,
+        Some(0.7),
+        ctrl_cmd,
+        vec![key_ev(Key::Z, ctrl_cmd)],
+    );
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .text
+            .contains("\n    novo")
+    );
 
-    run_ws(&mut app, &ctx, screen, Some(0.8), ctrl_cmd, vec![key_ev(Key::Y, ctrl_cmd)]);
-    assert!(app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().text.contains("\nnovo"));
+    run_ws(
+        &mut app,
+        &ctx,
+        screen,
+        Some(0.8),
+        ctrl_cmd,
+        vec![key_ev(Key::Y, ctrl_cmd)],
+    );
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .text
+            .contains("\nnovo")
+    );
 
     // Ctrl+A + Copy + Cut + Paste.
     let copy_out = run_ws(
@@ -324,10 +409,14 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
         ctrl_cmd,
         vec![key_ev(Key::A, ctrl_cmd), Event::Copy],
     );
-    let copied = copy_out.platform_output.commands.iter().find_map(|cmd| match cmd {
-        OutputCommand::CopyText(s) => Some(s.clone()),
-        _ => None,
-    });
+    let copied = copy_out
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            OutputCommand::CopyText(s) => Some(s.clone()),
+            _ => None,
+        });
     assert!(copied.as_deref().is_some_and(|s| s.contains("çãéô")));
 
     run_ws(
@@ -338,7 +427,15 @@ fn keyboard_ime_clipboard_and_undo_redo_parity() {
         Modifiers::NONE,
         vec![Event::Cut, Event::Paste("colado\n".to_owned())],
     );
-    assert_eq!(app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().text, "colado\n");
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .text,
+        "colado\n"
+    );
 }
 
 #[test]
@@ -368,11 +465,24 @@ fn mouse_click_double_triple_shift_click_and_drag_autoscroll() {
     let word_pos = Pos2::new(line0_pos.x + 18.0, line0_pos.y + 8.0);
     click_at(&mut app, &ctx, screen, 0.05, word_pos, Modifiers::NONE);
     click_at(&mut app, &ctx, screen, 0.15, word_pos, Modifiers::NONE);
-    let doc_ref = app.editor.documents.iter().find(|d| d.id == doc_id).unwrap();
-    assert_eq!(app.editor.code_editor.selected_text(view_key, doc_ref), Some("alpha_word"));
+    let doc_ref = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap();
+    assert_eq!(
+        app.editor.code_editor.selected_text(view_key, doc_ref),
+        Some("alpha_word")
+    );
 
     click_at(&mut app, &ctx, screen, 0.25, word_pos, Modifiers::NONE);
-    let doc_ref = app.editor.documents.iter().find(|d| d.id == doc_id).unwrap();
+    let doc_ref = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap();
     assert_eq!(
         app.editor.code_editor.selected_text(view_key, doc_ref),
         Some("alpha_word beta_word gamma_word\n")
@@ -383,7 +493,12 @@ fn mouse_click_double_triple_shift_click_and_drag_autoscroll() {
     click_at(&mut app, &ctx, screen, 1.0, start_pos, Modifiers::NONE);
     let end_pos = Pos2::new(line0_pos.x + 60.0, line0_pos.y + 8.0);
     click_at(&mut app, &ctx, screen, 1.5, end_pos, Modifiers::SHIFT);
-    let doc_ref = app.editor.documents.iter().find(|d| d.id == doc_id).unwrap();
+    let doc_ref = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap();
     assert!(
         app.editor
             .code_editor
@@ -419,9 +534,20 @@ fn mouse_click_double_triple_shift_click_and_drag_autoscroll() {
             vec![Event::PointerMoved(outside_bottom)],
         );
     }
-    let scroll_after_drag = app.editor.code_editor.view(view_key).unwrap().scroll.offset_y;
+    let scroll_after_drag = app
+        .editor
+        .code_editor
+        .view(view_key)
+        .unwrap()
+        .scroll
+        .offset_y;
     assert!(scroll_after_drag > 0.0);
-    let doc_ref = app.editor.documents.iter().find(|d| d.id == doc_id).unwrap();
+    let doc_ref = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap();
     assert!(
         app.editor
             .code_editor
@@ -456,12 +582,20 @@ fn jump_to_utf8_multi_split_editing_and_global_shortcuts_work_together() {
             vec![],
         );
     }
-    assert!(collect_all_texts(&last_out.shapes).iter().any(|t| t == "Ln 1500, Col 14"));
+    assert!(
+        collect_all_texts(&last_out.shapes)
+            .iter()
+            .any(|t| t == "Ln 1500, Col 14")
+    );
 
     // Divide horizontalmente com o mesmo documento nos 2 painéis.
     app.split_focused_pane(super::super::split::SplitAxis::Horizontal);
     let (panes, _) = app.editor.layout.compute_geometry(screen);
-    let editor_panes: Vec<u64> = panes.iter().filter(|p| p.is_editor).map(|p| p.pane_id).collect();
+    let editor_panes: Vec<u64> = panes
+        .iter()
+        .filter(|p| p.is_editor)
+        .map(|p| p.pane_id)
+        .collect();
     assert_eq!(editor_panes.len(), 2);
     let left_pane = editor_panes[0];
     let right_pane = editor_panes[1];
@@ -484,13 +618,25 @@ fn jump_to_utf8_multi_split_editing_and_global_shortcuts_work_together() {
             key_ev(Key::Enter, Modifiers::NONE),
         ],
     );
-    assert!(app.editor.documents.iter().find(|d| d.id == doc_id).unwrap().is_dirty());
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == doc_id)
+            .unwrap()
+            .is_dirty()
+    );
     let right_view = *app
         .editor
         .code_editor
         .view(EditorViewKey::new(right_pane, doc_id))
         .unwrap();
-    let doc_ref = app.editor.documents.iter().find(|d| d.id == doc_id).unwrap();
+    let doc_ref = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.id == doc_id)
+        .unwrap();
     let right_lc = app
         .editor
         .code_editor
@@ -500,10 +646,32 @@ fn jump_to_utf8_multi_split_editing_and_global_shortcuts_work_together() {
 
     // Atalhos globais (Ctrl+P e Ctrl+W) não são bloqueados pelo editor focado.
     let ctrl_cmd = Modifiers::CTRL | Modifiers::COMMAND;
-    run_ide(&mut app, &ctx, screen, Some(2.75), ctrl_cmd, vec![key_ev(Key::P, ctrl_cmd)]);
-    assert!(app.ui.palette_open, "Ctrl+P deve abrir a Paleta mesmo com editor focado");
+    run_ide(
+        &mut app,
+        &ctx,
+        screen,
+        Some(2.75),
+        ctrl_cmd,
+        vec![key_ev(Key::P, ctrl_cmd)],
+    );
+    assert!(
+        app.ui.palette_open,
+        "Ctrl+P deve abrir a Paleta mesmo com editor focado"
+    );
 
     app.ui.palette_open = false;
-    run_ide(&mut app, &ctx, screen, Some(3.0), ctrl_cmd, vec![key_ev(Key::W, ctrl_cmd)]);
-    assert!(!app.editor.layout.editor_pane(left_pane).is_some_and(|p| p.tabs.contains(&doc_id)));
+    run_ide(
+        &mut app,
+        &ctx,
+        screen,
+        Some(3.0),
+        ctrl_cmd,
+        vec![key_ev(Key::W, ctrl_cmd)],
+    );
+    assert!(
+        !app.editor
+            .layout
+            .editor_pane(left_pane)
+            .is_some_and(|p| p.tabs.contains(&doc_id))
+    );
 }

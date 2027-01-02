@@ -1,6 +1,8 @@
 pub(super) use super::code_editor::metrics::{EditorMetricsCache, TextFingerprint};
 use super::code_editor::{
-    CodeEditorEngine, buffer::LineCol, cursor::{CursorSelection, EditorViewKey},
+    CodeEditorEngine,
+    buffer::LineCol,
+    cursor::{CursorSelection, EditorViewKey},
     highlight::CodeEditorHighlightCache,
 };
 pub(super) use super::explorer::NewItemMockKind;
@@ -247,19 +249,15 @@ impl EditorState {
         if let Some(pane) = self.layout.focused_pane() {
             let active_id = pane.active;
             self.active = active_id;
-            let saved_lc = if active_id != 0 {
-                let view_key = EditorViewKey::new(focused_pane_id, active_id);
-                if self.code_editor.view(view_key).is_some()
-                    && let Some(doc) = self.documents.iter().find(|d| d.id == active_id)
-                {
-                    Some(self.code_editor.cursor_line_col(view_key, doc).to_one_based())
-                } else {
-                    None
-                }
+            let key = EditorViewKey::new(focused_pane_id, active_id);
+            let (line, column) = if active_id != 0
+                && self.code_editor.view(key).is_some()
+                && let Some(doc) = self.documents.iter().find(|d| d.id == active_id)
+            {
+                self.code_editor.cursor_line_col(key, doc).to_one_based()
             } else {
-                None
+                (1, 1)
             };
-            let (line, column) = saved_lc.unwrap_or((1, 1));
             if let Some(pane_mut) = self.layout.editor_pane_mut(focused_pane_id) {
                 pane_mut.line = line;
                 pane_mut.column = column;
@@ -300,16 +298,17 @@ impl EditorState {
             .find_pane_showing_doc(id)
             .unwrap_or(self.layout.focused_editor);
         self.activate_in_pane(target_pane, id);
-        let line = line.max(1);
-        let column = column.max(1);
-        let (resolved_line, resolved_col) = if let Some(doc) = self.documents.iter().find(|d| d.id == id) {
-            let key = EditorViewKey::new(target_pane, id);
-            let lc = LineCol::from_one_based(line, column);
-            let byte = self.code_editor.ensure_doc_index(doc).line_col_to_byte(&doc.text, lc);
-            self.code_editor.set_cursor(key, doc, CursorSelection::collapsed(byte));
-            self.code_editor.cursor_line_col(key, doc).to_one_based()
-        } else {
-            (line, column)
+        let (line, column) = (line.max(1), column.max(1));
+        let (resolved_line, resolved_col) = match self.documents.iter().find(|d| d.id == id) {
+            Some(doc) => {
+                let key = EditorViewKey::new(target_pane, id);
+                let idx = self.code_editor.ensure_doc_index(doc);
+                let byte = idx.line_col_to_byte(&doc.text, LineCol::from_one_based(line, column));
+                self.code_editor
+                    .set_cursor(key, doc, CursorSelection::collapsed(byte));
+                self.code_editor.cursor_line_col(key, doc).to_one_based()
+            }
+            None => (line, column),
         };
         if let Some(pane) = self.layout.editor_pane_mut(target_pane) {
             pane.line = resolved_line;

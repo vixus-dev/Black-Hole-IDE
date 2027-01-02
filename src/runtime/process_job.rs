@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
-pub(super) mod win_job {
+pub(crate) mod win_job {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
@@ -137,7 +137,7 @@ pub(super) mod win_job {
     }
 }
 
-fn kill_process_tree_fallback(pid: u32) {
+pub(crate) fn kill_process_tree_fallback(pid: u32) {
     #[cfg(windows)]
     {
         let sysroot_taskkill = std::env::var_os("SystemRoot")

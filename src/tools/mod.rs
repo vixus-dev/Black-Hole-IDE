@@ -32,15 +32,16 @@ pub use curl_downloader::SystemCurlDownloader;
 pub use installer::{ToolInstallOutcome, install_tool_with_staging};
 #[allow(unused_imports)]
 pub use jdtls::{
-    JDTLS_DOWNLOAD_URL, JDTLS_PINNED_VERSION, JDTLS_SHA256, JdtlsDetectionOutcome,
-    JdtlsInstallSource, JdtlsInstallation, JdtlsSearchConfig, JdtlsToolProvider,
-    default_jdtls_managed_dir, default_tools_root, detect_jdtls_installation,
-    detect_jdtls_with_config, standard_jdtls_standalone_dirs, validate_jdtls_home,
+    JDTLS_DOWNLOAD_URL, JDTLS_PINNED_VERSION, JDTLS_SHA256, JdtlsDetectionHandle,
+    JdtlsDetectionOutcome, JdtlsInstallSource, JdtlsInstallation, JdtlsSearchConfig,
+    JdtlsToolProvider, default_jdtls_managed_dir, default_tools_root, detect_jdtls_async,
+    detect_jdtls_installation, detect_jdtls_with_config, standard_jdtls_standalone_dirs,
+    validate_jdtls_home,
 };
 #[allow(unused_imports)]
 pub use jdtls_jdk::{
-    JDTLS_MIN_JDK_MAJOR, JdtlsJdkSelection, select_jdtls_jdk, select_jdtls_jdk_from_discovery,
-    select_jdtls_jdk_in_roots,
+    JDTLS_MIN_JDK_MAJOR, JdtlsJdkSelection, JdtlsJdkSelectionHandle, select_jdtls_jdk,
+    select_jdtls_jdk_async, select_jdtls_jdk_from_discovery, select_jdtls_jdk_in_roots,
 };
 #[allow(unused_imports)]
 pub use manager::{ToolInstallHandle, ToolManager};

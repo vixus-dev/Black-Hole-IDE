@@ -23,7 +23,12 @@ pub(super) fn render_java_organization_step(
     ui.spacing_mut().interact_size.y = 30.0;
 
     render_column_top_label(ui, "Pacote base (opcional)", content_w);
-    text_edit_30(ui, &mut wizard.base_package, "Ex.: com.empresa.app", content_w);
+    text_edit_30(
+        ui,
+        &mut wizard.base_package,
+        "Ex.: com.empresa.app",
+        content_w,
+    );
     ui.label(
         RichText::new("Cada '.' cria uma subpasta em src/ (ex.: com.app → src/com/app).")
             .size(11.0)
@@ -79,7 +84,9 @@ pub(super) fn render_java_libraries_step(
             for cp_action in render_classpath_editor(ui, &wizard.classpath, workspace_libs, inner_w)
             {
                 match cp_action {
-                    ClasspathEditorAction::AddJars => actions.push(JavaStepAction::AddClasspathJars),
+                    ClasspathEditorAction::AddJars => {
+                        actions.push(JavaStepAction::AddClasspathJars)
+                    }
                     ClasspathEditorAction::AddDir => actions.push(JavaStepAction::AddClasspathDir),
                     ClasspathEditorAction::ToggleWorkspaceLib(path) => {
                         actions.push(JavaStepAction::ToggleWorkspaceLib(path));

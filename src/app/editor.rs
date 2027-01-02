@@ -815,10 +815,7 @@ impl BlackHoleApp {
                                 ui.painter().galley(text_pos, galley, text_color);
 
                                 let close_rect = Rect::from_center_size(
-                                    egui::pos2(
-                                        tab_rect.right() - pad_x - 8.0,
-                                        tab_rect.center().y,
-                                    ),
+                                    egui::pos2(tab_rect.right() - pad_x - 8.0, tab_rect.center().y),
                                     Vec2::splat(16.0),
                                 );
                                 let close_key = self
@@ -1007,8 +1004,6 @@ impl BlackHoleApp {
                 if let Some(doc_id) = pick_doc {
                     self.activate_doc_in_pane(pane_id, doc_id);
                     self.persist_active_workspace();
-                } else if close_empty_pane {
-                    self.close_empty_editor_pane_and_persist(pane_id);
                 } else if close_empty_pane {
                     self.close_empty_editor_pane_and_persist(pane_id);
                 }
