@@ -305,7 +305,14 @@ mod tests {
             uri.clone(),
             Some(path.clone()),
             Some(1),
-            vec![make_diag(0, 4, Some(1), "cannot find symbol", None, Some("Java"))],
+            vec![make_diag(
+                0,
+                4,
+                Some(1),
+                "cannot find symbol",
+                None,
+                Some("Java")
+            )],
         ));
         assert_eq!(store.diagnostics_for_uri(&uri).len(), 1);
         assert_eq!(store.counts(), (1, 0, 0));
@@ -315,7 +322,14 @@ mod tests {
             uri.clone(),
             Some(path.clone()),
             Some(2),
-            vec![make_diag(2, 0, Some(2), "unused import", None, Some("Java"))],
+            vec![make_diag(
+                2,
+                0,
+                Some(2),
+                "unused import",
+                None,
+                Some("Java")
+            )],
         ));
         assert_eq!(store.diagnostics_for_uri(&uri).len(), 1);
         assert_eq!(store.diagnostics_for_uri(&uri)[0].message, "unused import");
@@ -393,8 +407,22 @@ mod tests {
             Some(path_a.clone()),
             Some(1),
             vec![
-                make_diag(4, 7, Some(2), "warn in beta", Some(DiagnosticCode::Int(42)), Some("JDT")),
-                make_diag(9, 1, Some(3), "info in beta", Some(DiagnosticCode::Str("I01".into())), None),
+                make_diag(
+                    4,
+                    7,
+                    Some(2),
+                    "warn in beta",
+                    Some(DiagnosticCode::Int(42)),
+                    Some("JDT"),
+                ),
+                make_diag(
+                    9,
+                    1,
+                    Some(3),
+                    "info in beta",
+                    Some(DiagnosticCode::Str("I01".into())),
+                    None,
+                ),
             ],
         );
         store.apply_published(

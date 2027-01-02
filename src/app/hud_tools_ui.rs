@@ -172,8 +172,13 @@ fn status_chip_button(
             border_color.gamma_multiply(0.45)
         },
     );
-    ui.painter()
-        .rect(rect, CornerRadius::same(4), fill, stroke, StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(4),
+        fill,
+        stroke,
+        StrokeKind::Inside,
+    );
     ui.painter().galley(
         egui::pos2(
             rect.center().x - galley.size().x * 0.5,
@@ -235,7 +240,8 @@ impl BlackHoleApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 3.0, view.color);
+                ui.painter()
+                    .circle_filled(dot_rect.center(), 3.0, view.color);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&view.label)
@@ -273,7 +279,8 @@ impl BlackHoleApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 3.0, view.color);
+                ui.painter()
+                    .circle_filled(dot_rect.center(), 3.0, view.color);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&view.label)
